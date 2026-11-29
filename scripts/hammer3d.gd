@@ -2,12 +2,18 @@ extends SubViewport
 class_name Hammer3D
 
 ## 第一人称光标锤：单独的透明 3D 视口，随鼠标绘制，局部旋转交给 main.gd。
-const VIEW_SIZE := 256
+const VIEW_SIZE := 512
 const OBJ_PATH := "res://models/hammer.obj"
 static var use_obj := false # 实验开关：true 时用 OBJ 网格替换程序化酒桶锤（默认关，不影响游戏）
 const GLB_HAND_PATH := "res://assets/models/hand_grip_game.glb"
 static var use_glb_hand := true # 使用可随锤子整体变换的握棍手模型
-static var glb_hand_roll := PI # GLB 手绕柄轴的滚转（弧度）：π=手背朝镜头指节向上（俯视拳头最自然）
+static var glb_hand_roll := 0.0 # 掌心朝向俯视镜头，确保手指围住锤柄而不是被手背遮住
+# 锤子+拳头一体资产（藏青羊角锤 + 珊瑚色握拳，烘焙 AO 贴图），优先于程序化拼装
+const GRIP_ASSET := "res://assets/models/hammer_grip.glb"
+static var use_grip_asset := true
+static var grip_scale := 1.15
+static var grip_yaw_deg := 0.0
+static var grip_pitch_deg := 0.0 # 俯仰：给俯视相机一点立体感，模拟原作的微透视
 
 
 func _pose_fist(skel: Skeleton3D) -> void:
@@ -85,17 +91,26 @@ func _build() -> void:
 	camera.current = true
 	add_child(camera)
 	var key := DirectionalLight3D.new()
-	key.position = Vector3(-3, 5, 4)
-	key.light_energy = 1.5
+	key.position = Vector3(-4.2, 2.4, 3.4)
+	key.light_energy = 2.4
 	key.look_at_from_position(key.position, Vector3.ZERO)
 	add_child(key)
 	var fill := DirectionalLight3D.new()
-	fill.position = Vector3(3, 1, -4)
-	fill.light_energy = 0.65
+	fill.position = Vector3(3.2, 1.6, -4)
+	fill.light_energy = 0.55
 	fill.look_at_from_position(fill.position, Vector3.ZERO)
 	add_child(fill)
+	var rim := DirectionalLight3D.new()
+	rim.position = Vector3(-2.5, 2.0, -3.0)
+	rim.light_energy = 0.9
+	rim.light_color = Color(1.0, 0.86, 0.72)
+	rim.look_at_from_position(rim.position, Vector3.ZERO)
+	add_child(rim)
 	if use_obj and ResourceLoader.exists(OBJ_PATH):
 		_build_obj_hammer()
+		return
+	if use_grip_asset and ResourceLoader.exists(GRIP_ASSET):
+		_build_grip_asset()
 		return
 	var hammer := Node3D.new()
 	# 锤子平放在桌面平面：从上往下看时，锤头在远端、锤柄朝玩家方向延伸。
@@ -122,6 +137,23 @@ func _build() -> void:
 		claw.mesh.size = Vector3(0.50, 0.14, 0.18) # 两根羊角张开成 V，劈口朝远端
 		claw.rotation.z = side * 0.45
 	_build_human_hand(hammer)
+
+
+func _build_grip_asset() -> void:
+	## 一体资产：Blender 建的"羊角锤+握拳"，已在模型空间摆成俯视朝向，贴图为烘焙 AO。
+	var scene: PackedScene = load(GRIP_ASSET)
+	if scene == null:
+		push_warning("握锤资产缺失：" + GRIP_ASSET)
+		return
+	var grip := scene.instantiate() as Node3D
+	grip.name = "GripAsset"
+	var holder := Node3D.new()
+	holder.name = "GripHolder"
+	holder.scale = Vector3.ONE * grip_scale
+	# Blender 俯视平面（XY）导出为 glTF 的 XZ 平面，正好与游戏俯视相机（屏幕右=+X，屏幕上=-Z）对齐
+	holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, 0.0)
+	add_child(holder)
+	holder.add_child(grip)
 
 
 func _build_obj_hammer() -> void:
@@ -163,7 +195,7 @@ func _build_glb_hand(parent: Node3D) -> void:
 		return
 	var hand := scene.instantiate() as Node3D
 	var holder := Node3D.new()
-	holder.position = Vector3(-0.30, 0.22, -0.035)
+	holder.position = Vector3(-0.22, 0.22, -0.035)
 	parent.add_child(holder)
 	holder.add_child(hand)
 	# 将 GLTF 的骨骼坐标映射到游戏中的柄轴/腕掌/手背方向。
