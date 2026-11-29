@@ -91,13 +91,13 @@ func _build() -> void:
 	camera.current = true
 	add_child(camera)
 	var key := DirectionalLight3D.new()
-	key.position = Vector3(-3, 5, 4)
-	key.light_energy = 2.0
+	key.position = Vector3(-4.2, 2.4, 3.4)
+	key.light_energy = 2.4
 	key.look_at_from_position(key.position, Vector3.ZERO)
 	add_child(key)
 	var fill := DirectionalLight3D.new()
-	fill.position = Vector3(3, 1, -4)
-	fill.light_energy = 0.45
+	fill.position = Vector3(3.2, 1.6, -4)
+	fill.light_energy = 0.55
 	fill.look_at_from_position(fill.position, Vector3.ZERO)
 	add_child(fill)
 	var rim := DirectionalLight3D.new()
