@@ -2,7 +2,7 @@ extends SubViewport
 class_name Hammer3D
 
 ## 第一人称光标锤：单独的透明 3D 视口，随鼠标绘制，局部旋转交给 main.gd。
-const VIEW_SIZE := 256
+const VIEW_SIZE := 512
 const OBJ_PATH := "res://models/hammer.obj"
 static var use_obj := false # 实验开关：true 时用 OBJ 网格替换程序化酒桶锤（默认关，不影响游戏）
 const GLB_HAND_PATH := "res://assets/models/hand_grip_game.glb"
@@ -13,6 +13,7 @@ const GRIP_ASSET := "res://assets/models/hammer_grip.glb"
 static var use_grip_asset := true
 static var grip_scale := 1.15
 static var grip_yaw_deg := 0.0
+static var grip_pitch_deg := 0.0 # 俯仰：给俯视相机一点立体感，模拟原作的微透视
 
 
 func _pose_fist(skel: Skeleton3D) -> void:
@@ -150,7 +151,7 @@ func _build_grip_asset() -> void:
 	holder.name = "GripHolder"
 	holder.scale = Vector3.ONE * grip_scale
 	# Blender 俯视平面（XY）导出为 glTF 的 XZ 平面，正好与游戏俯视相机（屏幕右=+X，屏幕上=-Z）对齐
-	holder.rotation_degrees = Vector3(0.0, grip_yaw_deg, 0.0)
+	holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, 0.0)
 	add_child(holder)
 	holder.add_child(grip)
 

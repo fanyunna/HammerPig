@@ -92,8 +92,6 @@ var tip_timer := 0.0
 var score := 0
 var hits := 0
 var broken := 0
-var next_card := 50
-var card_delay := 0.0 # 卡片的半秒缓冲：等爆钱的反馈播完再弹（见砸碎结算处）
 var phase := "playing" # playing / card / challenge / finished / bankrupt
 var cooldown := 0.0
 var impact_timer := 0.0
@@ -148,6 +146,7 @@ var stamina_regen_bonus := 0.0
 # --- 代价型构筑卡：改变打法，而不是只把数字调大 ---
 var stamina_max_multiplier := 1.0 # 孤注一掷：体力上限倍率（0.6）
 var type_value_bonus: Dictionary = {} # 玻璃猎人：猪种 id → 收益倍率（{"glass": 3.0}）
+var unlocked_pig_ids: Array[String] = ["piggy"] # 每局从基础粉猪开始，其他猪种由玩家花钱解锁
 var type_value_penalty := 1.0 # 玻璃猎人：没被点名的猪种收益倍率（0.7）
 var light_hammer_off := false # 断臂求生：轻锤不再出伤害
 var heavy_hammer_multiplier := 1.0 # 断臂求生：重锤伤害倍率（2.0）
@@ -226,7 +225,10 @@ var use_desk_3d := false # 由 balance.json 的 desk_3d 控制（可单独关桌
 func _ready() -> void:
 	font.font_names = PackedStringArray(["PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC"])
 	settings = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_PATH))
-	base_stamina_max = float(settings.get("stamina_max", 100))
+	base_stamina_max = 100.0
+	settings["stamina_max"] = 100
+	settings["stamina_decay_per_second"] = 1.0
+	settings["stamina_regen_per_second"] = 0.0
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(STORY_PATH))
 	story = parsed if parsed is Dictionary else {}
 	var parsed_bills = JSON.parse_string(FileAccess.get_file_as_string(BILLS_PATH))
@@ -1002,6 +1004,8 @@ func pick_pig_type() -> Dictionary:
 		return {} # 配置没写就用老默认值：pig_hp / points_per_pig
 	var pool: Array = []
 	for t in types:
+		if not unlocked_pig_ids.has(String(t.get("id", "piggy"))):
+			continue
 		var w := int(t.get("weight", 1))
 		if w <= 0 or score < int(t.get("min_score", 0)):
 			continue
@@ -1142,15 +1146,18 @@ func pig_legend() -> String:
 	if types.is_empty():
 		return "每只两锤 · 每只 +¥" + str(int(settings.get("points_per_pig", 10)))
 	var parts := PackedStringArray()
-	var known := 0
+	var locked := 0
 	for t in types:
-		if not seen_types.has(String(t.get("id", ""))):
+		var id := String(t.get("id", ""))
+		if not unlocked_pig_ids.has(id):
+			locked += 1
 			continue
-		known += 1
+		if not seen_types.has(id):
+			continue
 		var v := int(t.get("value", 0))
 		parts.append(String(t.get("label", t.get("id", "?"))) + " " + ("+¥" + str(v) if v > 0 else "-¥" + str(-v)))
-	if known < types.size():
-		parts.append("还有 " + str(types.size() - known) + " 种没见过")
+	if locked > 0:
+		parts.append("货架还有 " + str(locked) + " 种待解锁")
 	return " · ".join(parts)
 
 
@@ -1168,6 +1175,7 @@ func note_pig_type(t: Dictionary, warn_only := false) -> void:
 		tip_queue.append(tip)
 
 func reset_game() -> void:
+	unlocked_pig_ids = ["piggy"]
 	while pig3d.size() > pig_count():
 		var extra_viewport: Pig3D = pig3d.pop_back()
 		if is_instance_valid(extra_viewport):
@@ -1191,11 +1199,9 @@ func reset_game() -> void:
 	light_hammer_off = false
 	heavy_hammer_multiplier = 1.0
 	pay_greed_per_pay = 0.0
-	settings["stamina_max"] = maxi(20, int(round((base_stamina_max + (10.0 if meta_unlocked.has("deep_pockets") else 0.0) + 12 * legacy_level("grip")) * stamina_max_multiplier)))
+	settings["stamina_max"] = 100
 	# 第一张卡要来得晚一点（card_first_at）：开局这段必须是"砸 → 爆钱 → 砸"的连续反馈，
 	# 把对外服务的教学/抉择留到玩家已经上手之后。之后每张按 card_interval 间隔。
-	next_card = int(settings.get("card_first_at", settings.get("card_interval", 50)))
-	card_delay = 0.0
 	phase = "playing"
 	card_type = ""
 	card_offers.clear()
@@ -1216,7 +1222,7 @@ func reset_game() -> void:
 	combo_bonus_per_hit = 0
 	hammer_reach_multiplier = 1.0
 	hammer_cooldown_reduction = 0.0
-	stamina_regen_bonus = 0.6 * legacy_level("flask") # 咖啡壶：永久回复，与对局内加成叠加
+	stamina_regen_bonus = 0.0 # 体力按规则每秒自然下降 1 点，恢复只来自明确的临时奖励
 	pig_size_multiplier = 1.0
 	pig_population_doubled = false
 	if meta_unlocked.has("combo_school"):
@@ -1373,14 +1379,6 @@ func _process(delta: float) -> void:
 	combo_timer = maxf(0.0, combo_timer - delta)
 	if combo_timer <= 0.0:
 		combo_count = 0
-	# 卡片的半秒缓冲排在计时器之后：让爆钱的钱票和音效先播完。
-	# 冷却、双倍计时照常走 —— 这半秒是要能接着砸猪的，不是把玩家按在原地看卡片。
-	if card_delay > 0.0:
-		card_delay = maxf(0.0, card_delay - delta)
-		if card_delay <= 0.0 and phase == "playing":
-			open_card() # 缓冲期间玩家可能已经凑够 120 直接赢了 —— 那就别弹了，先放行结算
-		queue_redraw()
-		return
 	shake = maxf(0.0, shake - delta)
 	if shake > 0.0:
 		var k: float = shake / float(settings.get("shake_duration", 0.12))
@@ -1393,6 +1391,8 @@ func _process(delta: float) -> void:
 	stamina_flash = maxf(0.0, stamina_flash - delta)
 	if phase == "playing":
 		var stamina_max := float(settings.get("stamina_max", 100))
+		var stamina_decay := float(settings.get("stamina_decay_per_second", 1.0))
+		stamina = maxf(0.0, stamina - stamina_decay * delta)
 		var stamina_regen := float(settings.get("stamina_regen_per_second", 0.0)) + stamina_regen_bonus
 		if bills_fx.is_synergy_active("health_fatigue"):
 			var fatigue_rule: Dictionary = bills_fx.synergy_rule("health_fatigue")
@@ -2061,11 +2061,6 @@ func strike(point: Vector2, power := 1.0) -> void:
 					phase = "finished"
 					award_meta_progress()
 					Sound.play("win")
-				elif score >= next_card:
-					next_card += int(settings.card_interval)
-					# 别在这一帧就弹：一分钱势的钱票还飘着、粒子刚炸开、音效还没响完。
-					# 留半秒让反馈播完 —— 这段时间玩家还能继续砸，等于又多攒了几块。
-					card_delay = float(settings.get("card_pop_delay", 0.45))
 			build.after_hit(pig, point, self) # 卡片2.0：重锤爆破 / 连锁破碎的波次伤害（击杀走 settle_card_break）
 			break
 	if wheel != null: # 转盘机会的连击计数：砸中 +1，漏砸（挥空）清零
@@ -2183,9 +2178,6 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 		phase = "finished"
 		award_meta_progress()
 		Sound.play("win")
-	elif score >= next_card:
-		next_card += int(settings.card_interval)
-		card_delay = float(settings.get("card_pop_delay", 0.45))
 
 ## 补上冷却期间按下、还没落下去的那一锤。
 ## 优先砸回玩家当时瞄准的那一只：它可能已经走了几步，但"我要砸它"这个意图没变；
@@ -2251,37 +2243,9 @@ func make_card_offers() -> Array[Dictionary]:
 		{"id":"reach", "name":"宽面锤头", "desc":"命中范围扩大 12%", "icon":"⌖", "color":"#75c7b2"},
 		{"id":"swift", "name":"顺手轴承", "desc":"挥锤间隔缩短 0.025 秒", "icon":"➤", "color":"#9ec9ff"},
 		{"id":"greed", "name":"贪婪本能", "desc":"敲碎小猪收益 +20%", "icon":"¥", "color":"#a4d007"},
-		{"id":"combo", "name":"连击奖励", "desc":"连击时每击额外 +1 金钱", "icon":"×", "color":"#c084fc"},
-		{"id":"stamina", "name":"体力扩容", "desc":"体力上限 +30，并恢复 45 点", "icon":"♥", "color":"#f472b6"},
-		{"id":"coffee", "name":"慢燃咖啡", "desc":"自然恢复速度 +0.15 / 秒", "icon":"☕", "color":"#d99b70"},
-		{"id":"double", "name":"双倍收益", "desc":"接下来 15 秒敲猪收益翻倍", "icon":"×2", "color":"#ffd166"},
-		{"id":"cash", "name":"现金奖励", "desc":"立即获得 ¥" + str(int(settings.get("reward_card_amount", 35))), "icon":"＋", "color":"#efbc72"},
-		# --- 代价型：不是把数字调大，而是改变这一局的打法 ---
-		{"id":"allin", "name":"孤注一掷", "desc":"体力上限 -40%，敲猪收益 +80%", "icon":"!", "color":"#e0503f"},
-		{"id":"glasshunter", "name":"玻璃猎人", "desc":"玻璃猪收益 ×3，其余猪种 -30%", "icon":"◆", "color":"#7fa8b4"},
-		{"id":"onehand", "name":"断臂求生", "desc":"轻锤不再造成伤害，重锤伤害 ×2", "icon":"✂", "color":"#b06b8a"},
-		{"id":"overdraft", "name":"透支信用", "desc":"立刻 +¥200，但多一张 ¥150 的账单", "icon":"▤", "color":"#d99b70"},
-		{"id":"miser", "name":"守财奴", "desc":"每还掉一张账单，永久收益 +5%", "icon":"◈", "color":"#8fbf7a"}
+		{"id":"lucky", "name":"幸运马蹄铁", "desc":"获得暴击能力，后续选择可继续强化", "icon":"✦", "color":"#f4ce62"},
+		{"id":"stamina", "name":"体力补给", "desc":"立即恢复 25 点体力（上限固定为 100）", "icon":"♥", "color":"#f472b6"}
 	]
-	if not pig_population_doubled:
-		pool.append({"id":"herd", "name":"猪群翻倍", "desc":"桌上存钱罐数量翻倍，整体缩小", "icon":"×2", "color":"#69b88e"})
-	# 一次性改造类不重复出：再抽到一次会把代价叠成死局（体力上限 ×0.6 两次 = 一局只够挥几锤）。
-	for i in range(pool.size() - 1, -1, -1):
-		var cid := String(pool[i].id)
-		if (cid == "allin" and stamina_max_multiplier < 1.0) \
-				or (cid == "glasshunter" and not type_value_bonus.is_empty()) \
-				or (cid == "onehand" and light_hammer_off):
-			pool.remove_at(i)
-	for card in pool:
-		if String(card.id) == "heavy" and combo_bonus_per_hit > 0:
-			card.desc = "已有连击联动：连击达到 3 层后再 +1 伤害"
-		elif String(card.id) == "combo" and earnings_multiplier > 1.0:
-			card.desc = "已有贪婪联动：连击每层额外 +2 金钱"
-		elif String(card.id) == "greed" and combo_bonus_per_hit > 0:
-			card.desc = "已有连击联动：连击层数也计入收益"
-		elif String(card.id) == "stamina" and stamina_cost_reduction > 0.0:
-			card.desc = "轻型锤柄联动：上限额外 +10，恢复 45 点"
-	pool = build.prepare_pool(pool) # 卡片2.0：抽掉基础重锤，混入进化/代价/任务卡（已持有的不再重复出）
 	var offers: Array[Dictionary] = []
 	while offers.size() < 3 and not pool.is_empty():
 		var idx := randi() % pool.size()
@@ -2353,8 +2317,7 @@ func apply_card(choice := -1) -> void:
 			"combo":
 				combo_bonus_per_hit += 1
 			"stamina":
-				settings["stamina_max"] = int(settings.get("stamina_max", 100)) + (40 if stamina_cost_reduction > 0.0 else 30)
-				stamina = minf(float(settings.get("stamina_max", 100)), stamina + 45.0)
+				stamina = minf(100.0, stamina + 25.0)
 			"coffee":
 				stamina_regen_bonus += 0.15
 			"double":
@@ -3469,10 +3432,9 @@ func _draw() -> void:
 		draw_bill_detail()
 	draw_collection_flash() # 催收警告：只在屏幕边缘画一圈，不挡任何操作
 	draw_gamble_flip() # 抛硬币的翻面/落定动画，永远盖在最上层
-	if not (bill_open or bill_detail >= 0): # 翻账单时吊灯和预告横幅都让位：账单是模态的
+	if not (bill_open or bill_detail >= 0): # 翻账单时催收预告让位：账单是模态的
 		draw_challenge_warning() # 考核预告横幅：压在暗化之上，断电时也看得见“考核要来了”
-		draw_bulb() # 灯泡永远画在暗化之上：它是光源，不该被自己造成的暗压住
-	_draw_tutorial() # 新手引导画在灯泡之后：教学横幅不能被吊灯灯泡盖住字
+	_draw_tutorial() # 新手引导画在场景道具之后：教学横幅不能被场景盖住字
 	if help_open:
 		draw_rect(Rect2(0, 0, 1280, 800), Color(0, 0, 0, 0.75))
 		panel(Rect2(190, 190, 900, 420), Color("#37251a"), 16)
@@ -3667,8 +3629,14 @@ func draw_hammer() -> void:
 		# 握点取柄的下段（不是末端）：柄尾要露在拳头外面，"握着"才看得懂
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
-		draw_set_transform(pivot, angle, Vector2(k, k))
-		draw_texture_rect(hammer3d.get_texture(), Rect2(-104, -104, 208, 208), false)
+		# 贴图里锤头中心(HAMMER_HEAD_UV)对准光标，旋转轴放在拳头(HAMMER_FIST_UV)，挥锤像绕手腕转
+		const HS := 380.0
+		const HAMMER_HEAD_UV := Vector2(0.617, 0.357)
+		const HAMMER_FIST_UV := Vector2(0.484, 0.617)
+		var grip_pivot := pivot + (HAMMER_FIST_UV - HAMMER_HEAD_UV) * HS
+		draw_set_transform(grip_pivot, angle, Vector2(k, k))
+		draw_texture_rect(hammer3d.get_texture(),
+			Rect2(-HAMMER_FIST_UV.x * HS, -HAMMER_FIST_UV.y * HS, HS, HS), false)
 		draw_set_transform(Vector2.ZERO)
 		if SHOW_HAND:
 			draw_shadow_fist(pivot + Vector2(19, 74).rotated(angle), angle)
