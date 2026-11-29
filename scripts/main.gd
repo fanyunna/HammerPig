@@ -1464,7 +1464,18 @@ func _process(delta: float) -> void:
 		card_pop += delta
 	queue_redraw()
 
+func _input(event: InputEvent) -> void:
+	# 输入探针：设 HAMMERPIG_INPUT_DEBUG=1 启动时打印收到的原始输入事件（诊断"点击没反应"用）
+	if OS.get_environment("HAMMERPIG_INPUT_DEBUG") != "1":
+		return
+	if event is InputEventMouseButton and event.pressed:
+		print("INPUT-DEBUG 鼠标点击 pos=", event.position)
+	elif event is InputEventKey and event.pressed and not event.echo:
+		print("INPUT-DEBUG 按键 ", event.keycode)
+
 func _unhandled_input(event: InputEvent) -> void:
+	if OS.get_environment("HAMMERPIG_INPUT_DEBUG") == "1" and event is InputEventMouseButton and event.pressed:
+		print("INPUT-DEBUG unhandled 收到点击 phase=", phase, " intro_open=", intro_open, " story_page=", story_page)
 	if shop != null and shop.is_open(): # 道具商店/背包打开：输入全转发给 shop（购买/拖拽、T/I/Esc 关闭）
 		shop.handle_input(event)
 		return

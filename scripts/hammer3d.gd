@@ -5,6 +5,30 @@ class_name Hammer3D
 const VIEW_SIZE := 256
 const OBJ_PATH := "res://models/hammer.obj"
 static var use_obj := false # 实验开关：true 时用 OBJ 网格替换程序化酒桶锤（默认关，不影响游戏）
+const GLB_HAND_PATH := "res://assets/models/hand_grip_game.glb"
+static var use_glb_hand := true # 使用可随锤子整体变换的握棍手模型
+static var glb_hand_roll := PI # GLB 手绕柄轴的滚转（弧度）：π=手背朝镜头指节向上（俯视拳头最自然）
+
+
+func _pose_fist(skel: Skeleton3D) -> void:
+	## 把解剖手骨架掰成攥柄拳：掌指→近节→中节→远节 逐节递增弯。
+	var flex := {
+		"index": [0.25, 0.95, 1.15, 0.65],
+		"midd": [0.25, 1.0, 1.2, 0.7],
+		"ring": [0.3, 0.95, 1.1, 0.6],
+		"pinky": [0.35, 0.85, 1.0, 0.55],
+		"thumb": [0.2, 0.5, 0.6, 0.35],
+	}
+	for finger in flex:
+		var angles: Array = flex[finger]
+		var segs := ["meta", "prox", "midd", "dist"]
+		for i in range(segs.size()):
+			var idx := skel.find_bone(finger + "_" + segs[i])
+			if idx < 0:
+				continue # 拇指没有 midd
+			var rest := skel.get_bone_rest(idx).basis.get_rotation_quaternion()
+			skel.set_bone_pose_rotation(idx, rest * Quaternion(Vector3(1, 0, 0), angles[i]))
+
 
 func _ready() -> void:
 	size = Vector2i(VIEW_SIZE, VIEW_SIZE)
@@ -86,13 +110,15 @@ func _build() -> void:
 	_mesh(hammer, _cylinder(0.11, 1.15), handle_red, Vector3(0, 0.32, 0))
 	_mesh(hammer, _cylinder(0.125, 0.14), handle_red, Vector3(0, -0.22, 0)) # 柄头防脱的加粗节
 	# 锤头：打击面（六棱柱，低多边形棱角）→ 楔形头身 → V 形羊角，头轴垂直于柄。
-	var face := _mesh(hammer, _cylinder(0.27, 0.34, 6), navy_light, Vector3(-0.55, -0.30, 0))
-	face.rotation.z = PI / 2.0
-	_mesh(hammer, _cylinder(0.17, 0.14, 6), navy, Vector3(-0.32, -0.30, 0)) # 面与头身之间的收颈
-	var cheek := _mesh(hammer, BoxMesh.new(), navy, Vector3(0.02, -0.30, 0))
+	# 把圆形击打面转为朝桌面（世界 -Y）；头部抬高，让击打圆面刚好落到桌面高度。
+	var face := _mesh(hammer, _cylinder(0.27, 0.34, 6), navy_light, Vector3(-0.55, -0.30, -0.17))
+	face.rotation.x = PI / 2.0
+	var neck := _mesh(hammer, _cylinder(0.17, 0.14, 6), navy, Vector3(-0.32, -0.30, -0.17))
+	neck.rotation.x = PI / 2.0 # 圆头连接颈同样沿竖直击打轴
+	var cheek := _mesh(hammer, BoxMesh.new(), navy, Vector3(0.02, -0.30, -0.17))
 	cheek.mesh.size = Vector3(0.80, 0.30, 0.24) # 头身：从打击面向羊角渐宽的楔块
 	for side in [-1.0, 1.0]:
-		var claw := _mesh(hammer, BoxMesh.new(), navy, Vector3(0.36, -0.30 + side * 0.14, 0))
+		var claw := _mesh(hammer, BoxMesh.new(), navy, Vector3(0.36, -0.30 + side * 0.14, -0.17))
 		claw.mesh.size = Vector3(0.50, 0.14, 0.18) # 两根羊角张开成 V，劈口朝远端
 		claw.rotation.z = side * 0.45
 	_build_human_hand(hammer)
@@ -129,9 +155,42 @@ func _segment(parent: Node3D, a: Vector3, b: Vector3, radius: float, mat: Materi
 	return item
 
 
+func _build_glb_hand(parent: Node3D) -> void:
+	## 导入带骨骼的握棍手模型，作为锤子节点的子物体随位置和旋转一起变换。
+	var scene: PackedScene = load(GLB_HAND_PATH)
+	if scene == null:
+		push_warning("握棍手模型尚未导入：" + GLB_HAND_PATH)
+		return
+	var hand := scene.instantiate() as Node3D
+	var holder := Node3D.new()
+	holder.position = Vector3(-0.30, 0.22, -0.035)
+	parent.add_child(holder)
+	holder.add_child(hand)
+	# 将 GLTF 的骨骼坐标映射到游戏中的柄轴/腕掌/手背方向。
+	hand.scale = Vector3.ONE * 6.0
+	hand.quaternion = Quaternion(Vector3.ONE.normalized(), TAU / 3.0)
+	if absf(glb_hand_roll) > 0.001:
+		hand.quaternion = Quaternion(Vector3.UP, glb_hand_roll) * hand.quaternion
+	var skin := StandardMaterial3D.new()
+	skin.albedo_color = Color("#e89a73")
+	skin.roughness = 0.78
+	skin.metallic = 0.0
+	_apply_hand_material(hand, skin)
+
+
+func _apply_hand_material(node: Node, skin: StandardMaterial3D) -> void:
+	if node is MeshInstance3D:
+		(node as MeshInstance3D).material_override = skin
+	for child in node.get_children():
+		_apply_hand_material(child, skin)
+
+
 func _build_human_hand(parent: Node3D) -> void:
 	## 攥柄拳头：手背整块 + 四指各三节指骨（关节球做指节凸起）+ 两节斜扣拇指 + 黑护腕。
 	## 局部约定：柄轴 = Y（+Y 朝玩家），镜头在 -Z 一侧，锤头在 -X。
+	if use_glb_hand:
+		_build_glb_hand(parent)
+		return
 	var skin := _material(Color("#eda57f"), 0.75)
 	var joint_mat := _material(Color("#e2946e"), 0.8) # 关节略深一档，指节分段才看得清
 	var sphere := SphereMesh.new()
