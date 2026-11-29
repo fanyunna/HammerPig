@@ -5,14 +5,15 @@ extends Node2D
 
 const SHOP_PATH := "res://data/shop.json"
 const Icons3DScript := preload("res://scripts/shop_icons_3d.gd")
+const ShelfScene := preload("res://assets/models/shop/product_shelf_prototype.tscn")
 
 # 面板几何
-const SHOP_TITLE_POS := Vector2(640, 100)          # 标题中心
-const SHOP_TABS := [Rect2(455, 148, 185, 48), Rect2(660, 148, 185, 48)]  # 锤子区 / 技能区
-const SHOP_SHELF := Rect2(150, 210, 980, 350)      # 货架外框
-const SHOP_CELLS := [Rect2(170, 230, 300, 310), Rect2(490, 230, 300, 310), Rect2(810, 230, 300, 310)]  # 3 格
-const SHOP_DIVIDERS := [Rect2(466, 212, 24, 346), Rect2(786, 212, 24, 346)]  # 隔板
-const SHOP_CLOSE := Rect2(540, 686, 200, 52)
+const SHOP_TITLE_POS := Vector2(640, 76)
+const SHOP_TABS := [Rect2(610, 132, 190, 46), Rect2(810, 132, 190, 46), Rect2(1010, 132, 190, 46)]
+const SHOP_SHELF := Rect2(62, 145, 500, 545)
+const SHOP_CELLS := [Rect2(600, 198, 610, 132), Rect2(600, 347, 610, 132), Rect2(600, 496, 610, 132)]
+const SHOP_DIVIDERS: Array[Rect2] = []
+const SHOP_CLOSE := Rect2(1000, 690, 210, 46)
 const BACKPACK_PANEL := Rect2(240, 150, 800, 470)
 const BACKPACK_CLOSE := Rect2(540, 596, 200, 46)
 
@@ -62,6 +63,7 @@ var box_result_override := -1
 
 # 3D 模型图标渲染器（模型缺失时 get_texture 返回 null，自动回退占位图）
 var icons_3d = null
+var shelf_viewport: SubViewport = null
 
 
 func setup(host) -> void:
@@ -85,7 +87,19 @@ func setup(host) -> void:
 	icons_3d = Icons3DScript.new()
 	add_child(icons_3d)
 	icons_3d.setup(self, data)
+	_setup_shelf_viewport()
 	reset_run()
+
+
+func _setup_shelf_viewport() -> void:
+	shelf_viewport = SubViewport.new()
+	shelf_viewport.name = "ShopShelfViewport"
+	shelf_viewport.size = Vector2i(560, 610)
+	shelf_viewport.own_world_3d = true
+	shelf_viewport.transparent_bg = false
+	shelf_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(shelf_viewport)
+	shelf_viewport.add_child(ShelfScene.instantiate())
 
 
 func reset_run() -> void:
@@ -144,7 +158,7 @@ func close_all() -> void:
 
 
 func _set_tab(tab: int) -> void:
-	shop_tab = clampi(tab, 0, 1)
+	shop_tab = clampi(tab, 0, 2)
 	queue_redraw()
 
 
@@ -443,10 +457,13 @@ func _on_release(point: Vector2) -> void:
 func _buy_cell(index: int) -> void:
 	if shop_tab == 0:
 		buy_hammer(index)
-	elif index < 2:
-		buy_skill(index)
-	else:
-		buy_box()
+	elif shop_tab == 1:
+		_notice("小猪展示区暂不开放购买")
+	elif shop_tab == 2:
+		if index < 2:
+			buy_skill(index)
+		else:
+			buy_box()
 
 
 func _slot_at(point: Vector2) -> Dictionary:
@@ -550,15 +567,14 @@ func _draw_shop() -> void:
 	# 深色外围背景
 	draw_rect(Rect2(0, 0, 1280, 800), Color(0.03, 0.02, 0.015, 0.78))
 	# 顶部：标题（居中）+ 金币（右侧，禁用 ¥ 与「余额」字样）
-	_text_center("道具商店", SHOP_TITLE_POS.x, SHOP_TITLE_POS.y, 42, Color("#efbc72"))
+	_text_center("赌徒补给铺", SHOP_TITLE_POS.x, SHOP_TITLE_POS.y, 38, Color("#efbc72"))
 	_draw_coin(Vector2(1000, SHOP_TITLE_POS.y), 15)
 	_text("金币：" + str(main.score), Vector2(1026, SHOP_TITLE_POS.y + 9), 23, Color("#ffe092"))
-	# 切换标签
+	# 左侧是真正的 3D 货架视口；右侧是与现有购买逻辑相连的目录。
+	_draw_shelf()
 	for i in range(SHOP_TABS.size()):
 		_draw_tab(SHOP_TABS[i], i)
-	# 木质货架
-	_draw_shelf()
-	# 悬停气泡
+	_draw_product_list()
 	_draw_tooltip()
 	# 关闭按钮
 	_button(SHOP_CLOSE, "关闭商店", true, Color("#c98d4e"))
@@ -588,7 +604,7 @@ func _draw_coin(c: Vector2, r: float) -> void:
 func _draw_tab(rect: Rect2, index: int) -> void:
 	# 选中标签高亮，未选中淡化
 	var selected: bool = shop_tab == index
-	var label := "锤子区" if index == 0 else "技能区"
+	var label: String = ["锤子区", "小猪区", "技能区"][index]
 	var fs := 22
 	var baseline: float = rect.get_center().y + (main.font.get_ascent(fs) - main.font.get_descent(fs)) * 0.5
 	if selected:
@@ -600,22 +616,59 @@ func _draw_tab(rect: Rect2, index: int) -> void:
 
 
 func _draw_shelf() -> void:
-	# 复古分层棕木纹货架：背板 + 木纹横线 + 顶/底厚木板 + 隔板
-	_panel(SHOP_SHELF, Color("#4a3018"), 16, 4, Color("#7a5230"))
-	for i in range(7):
-		var y: float = SHOP_SHELF.position.y + 34 + i * 47
-		draw_line(Vector2(SHOP_SHELF.position.x + 16, y), Vector2(SHOP_SHELF.end.x - 16, y), Color(0.26, 0.16, 0.08, 0.45), 2.0)
-	_panel(Rect2(SHOP_SHELF.position.x, SHOP_SHELF.position.y, SHOP_SHELF.size.x, 14), Color("#5d3d21"), 10)
-	_panel(Rect2(SHOP_SHELF.position.x, SHOP_SHELF.end.y - 18, SHOP_SHELF.size.x, 18), Color("#3d2715"), 8)
-	for d in SHOP_DIVIDERS:
-		_panel(d, Color("#5d3d21"), 8, 1, Color("#7a5532"))
+	_panel(SHOP_SHELF.grow(5), Color("#24170f"), 16, 2, Color("#8a6a42"))
+	if shelf_viewport != null and shelf_viewport.get_texture() != null:
+		draw_texture_rect(shelf_viewport.get_texture(), SHOP_SHELF, false)
+	else:
+		_panel(SHOP_SHELF, Color("#163e32"), 14)
+		_text_center("正在准备 3D 陈列架…", SHOP_SHELF.get_center().x, SHOP_SHELF.get_center().y, 18, Color("#e6c789"))
+
+
+func _draw_product_list() -> void:
+	var pigs := [
+		{"name": "粉彩存钱猪", "desc": "普通存钱猪 · 轻敲即可获得基础收益"},
+		{"name": "金猪老板", "desc": "高价值稀有猪 · 击碎后有更高收益"},
+		{"name": "幸运猪", "desc": "幸运款存钱猪 · 金币掉落更显眼"},
+	]
 	for i in range(SHOP_CELLS.size()):
+		var rect: Rect2 = SHOP_CELLS[i]
+		_panel(rect, Color("#38271a", 0.96), 14, 1, Color("#8a6a42"))
+		var title := ""
+		var desc := ""
+		var price := -1
+		var can_buy := false
 		if shop_tab == 0:
-			_draw_shelf_hammer(SHOP_CELLS[i], i)
-		elif i < 2:
-			_draw_shelf_skill(SHOP_CELLS[i], i)
+			var hid := String(hammer_stock[i]) if i < hammer_stock.size() else ""
+			var def: Dictionary = data.get("hammers", {}).get(hid, {})
+			title = String(def.get("name", "锤子"))
+			desc = String(def.get("desc", "升级锤子"))
+			price = int(data.get("hammer_price", 220))
+			can_buy = main.score >= price
+		elif shop_tab == 1:
+			var pig: Dictionary = pigs[i]
+			title = String(pig.name)
+			desc = String(pig.desc)
 		else:
-			_draw_shelf_box(SHOP_CELLS[i])
+			if i < 2:
+				var sid := String(skill_stock[i]) if i < skill_stock.size() else ""
+				var skill_def: Dictionary = data.get("skills", {}).get(sid, {})
+				title = String(skill_def.get("name", "技能"))
+				desc = String(skill_def.get("desc", "技能道具"))
+				price = int(data.get("skill_price", 180))
+				can_buy = main.score >= price and backpack.size() < int(data.get("backpack_capacity", 3))
+			else:
+				title = String(data.get("box", {}).get("name", "神秘盲盒"))
+				desc = "随机获得锤子、技能或金币奖励"
+				price = int(data.get("box_price", 200))
+				can_buy = main.score >= price
+		_text(title, rect.position + Vector2(24, 40), 23, Color("#ffe2a1"))
+		_text(desc, rect.position + Vector2(24, 76), 16, Color("#c9b08a"))
+		if shop_tab == 1:
+			var tag := Rect2(rect.end.x - 190, rect.position.y + 39, 164, 46)
+			_panel(tag, Color("#4a443c"), 10)
+			_text_center("展示中", tag.get_center().x, tag.get_center().y + 7, 17, Color("#d2c3a5"))
+		else:
+			_buy_button(Rect2(rect.end.x - 202, rect.position.y + 42, 178, 46), price, can_buy)
 
 
 func _icon_shadow(ic: Vector2) -> void:
@@ -680,6 +733,8 @@ func _cell_tip(index: int) -> String:
 	if shop_tab == 0:
 		var hid := String(hammer_stock[index]) if index < hammer_stock.size() else ""
 		return String(data.get("hammers", {}).get(hid, {}).get("tip", ""))
+	if shop_tab == 1:
+		return "小猪展示区：陈列普通猪、金猪和幸运猪模型，当前版本暂不开放购买。"
 	if index < 2:
 		var sid := String(skill_stock[index]) if index < skill_stock.size() else ""
 		return String(data.get("skills", {}).get(sid, {}).get("tip", ""))

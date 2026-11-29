@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://assets/models/shop/product_shelf_prototype.tscn" id="1_shelf"]
+
+[node name="ProductShelfPreview" type="Node3D"]
+
+[node name="ProductShelfPrototype" parent="." instance=ExtResource("1_shelf")]

@@ -4,3 +4,5 @@ export/
 *.log
 tmp_*.png
 tmp_*.png.import
+*.blend1
+
