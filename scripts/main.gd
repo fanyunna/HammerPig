@@ -15,7 +15,7 @@ const DETAIL_RECT := Rect2(430, 110, 420, 570) # 单张账单放大的样子（�
 const DETAIL_PAY := Rect2(464, 560, 160, 54) # 大账单上的「还 ¥xx」
 const DETAIL_CLOSE := Rect2(656, 560, 160, 54) # 大账单上的「放回」
 const CARD_RECT := Rect2(510, 290, 260, 250)
-const UPGRADE_CARD_RECTS := [Rect2(150, 270, 290, 300), Rect2(495, 270, 290, 300), Rect2(840, 270, 290, 300)]
+const UPGRADE_CARD_RECTS := [Rect2(150, 252, 290, 390), Rect2(495, 252, 290, 390), Rect2(840, 252, 290, 390)]
 const CONTINUE_RECT := Rect2(535, 563, 210, 52)
 const LEGACY_SHOP_RECT := Rect2(400, 563, 120, 52) # 结算面板上的「传承商店」按钮（在再来一轮左边）
 const INTRO_SHOP_RECT := Rect2(116, 586, 234, 44) # 序幕上的入口（在「任意键开始」下方）
@@ -153,6 +153,8 @@ var heavy_hammer_multiplier := 1.0 # 断臂求生：重锤伤害倍率（2.0）
 var pay_greed_per_pay := 0.0 # 守财奴：每还掉一张账单，永久收益 +这么多
 var pig_size_multiplier := 1.0
 var pig_population_doubled := false
+const SaloonCards = preload("res://scripts/saloon_cards.gd")
+var card_ui = SaloonCards.new()
 var card_pop := 0.0 # 卡片弹出动画的计时（0 → 0.16 秒内放大到位）
 var challenge_streak := 0
 var bill_amount := 30
@@ -1178,6 +1180,8 @@ func note_pig_type(t: Dictionary, warn_only := false) -> void:
 		tip_queue.append(tip)
 
 func reset_game() -> void:
+	card_ui.receipt.clear()
+	card_ui.hover.assign([0.0, 0.0, 0.0])
 	unlocked_pig_ids = ["piggy"]
 	while pig3d.size() > pig_count():
 		var extra_viewport: Pig3D = pig3d.pop_back()
@@ -1306,6 +1310,7 @@ func reset_game() -> void:
 	queue_redraw()
 
 func _process(delta: float) -> void:
+	card_ui.tick(delta, get_global_mouse_position(), UPGRADE_CARD_RECTS, phase == "card")
 	quick_paid_timer = maxf(0.0, quick_paid_timer - delta)
 	sync_cursor() # 必须排在所有提前 return 之前：翻账本时整局是停的，但箭头得还回来
 	if hammer3d == null and not DisplayServer.get_name().contains("headless"):
@@ -1694,7 +1699,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif phase == "card":
 			if card_type == "reward" and card_offers.size() == 3:
 				for i in range(UPGRADE_CARD_RECTS.size()):
-					if UPGRADE_CARD_RECTS[i].has_point(point):
+					if card_ui.choice_rect(UPGRADE_CARD_RECTS[i], i, card_pop).has_point(point):
 						Sound.play("click")
 						apply_card(i)
 						break
@@ -2310,6 +2315,7 @@ func apply_card(choice := -1) -> void:
 		if choice < 0 or choice >= card_offers.size():
 			choice = 0
 		var offer: Dictionary = card_offers[choice]
+		card_ui.remember(offer)
 		build.acquire(String(offer.id), self) # 卡片2.0：进化/代价/任务卡的等级与一次性效果在 build 里记账
 		match String(offer.id):
 			"heavy":
@@ -3457,6 +3463,8 @@ func _draw() -> void:
 	if bill_detail >= 0:
 		draw_bill_detail()
 	draw_collection_flash() # 催收警告：只在屏幕边缘画一圈，不挡任何操作
+	if phase == "playing":
+		card_ui.draw_receipt(self)
 	draw_gamble_flip() # 抛硬币的翻面/落定动画，永远盖在最上层
 	if not (bill_open or bill_detail >= 0): # 翻账单时催收预告让位：账单是模态的
 		draw_challenge_warning() # 考核预告横幅：压在暗化之上，断电时也看得见“考核要来了”
@@ -3871,30 +3879,7 @@ func draw_card() -> void:
 
 
 func draw_upgrade_choices() -> void:
-	draw_rect(Rect2(0, 0, 1280, 800), Color(0.015, 0.025, 0.035, 0.82))
-	text_center("选择一张卡，决定这一局的打法", 640, 195, 30, Color("#ffe092"))
-	text_center("点击卡片选择 · 按 1 / 2 / 3 快速选择", 640, 226, 17, Color("#b8c7c1"))
-	for i in range(card_offers.size()):
-		var card: Dictionary = card_offers[i]
-		var rect: Rect2 = UPGRADE_CARD_RECTS[i]
-		var accent := Color(String(card.color))
-		panel(Rect2(rect.position + Vector2(3, 8), rect.size), Color(0.01, 0.02, 0.025, 0.7), 20)
-		panel(rect, accent.darkened(0.55), 18)
-		panel(rect.grow(-5), Color("#182522"), 15)
-		panel(Rect2(rect.position.x + 5, rect.position.y + 5, rect.size.x - 10, 48), accent.darkened(0.3), 13)
-		text_center(String(card.name), rect.get_center().x, rect.position.y + 38, 23, Color("#fff1d0"))
-		draw_circle(Vector2(rect.get_center().x, rect.position.y + 140), 48, accent.darkened(0.35))
-		draw_circle(Vector2(rect.get_center().x, rect.position.y + 140), 40, accent)
-		text_center(String(card.icon), rect.get_center().x, rect.position.y + 155, 42, Color("#fff8e8"))
-		var description := TextParagraph.new()
-		description.width = rect.size.x - 36.0
-		description.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		description.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-		description.max_lines_visible = 3
-		description.add_string(String(card.desc), font, 17)
-		var description_top := rect.position.y + 231.0 - description.get_size().y * 0.5
-		description.draw(get_canvas_item(), Vector2(rect.position.x + 18.0, description_top), Color("#e2e9e4"))
-		text_center("选择 " + str(i + 1), rect.get_center().x, rect.end.y - 22, 16, accent.lightened(0.3))
+	card_ui.draw_choices(self, UPGRADE_CARD_RECTS)
 
 ## —— 顶部 HUD：一条酒馆木梁，上面钉四块统一小铜牌 ——
 ## 统一的容器感是 HUD 不显廉价的关键：同一底色、同一铜边、同一两级字号。

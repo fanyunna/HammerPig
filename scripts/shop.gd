@@ -3,6 +3,12 @@ extends Node2D
 ## 作为 main 的最上层子节点挂载，负责全部数据与 UI；main 只调少量查询/钩子接口。
 ## 货币统一用 main.score（余额）。
 
+const SaloonCards = preload("res://scripts/saloon_cards.gd")
+var card_skin = SaloonCards.new()
+var ui_age := 1.0
+var ui_notice_age := 1.0
+var slot_hover: Array[float] = [0.0,0.0,0.0,0.0,0.0,0.0]
+
 const SHOP_PATH := "res://data/shop.json"
 const Icons3DScript := preload("res://scripts/shop_icons_3d.gd")
 const ShelfScene := preload("res://assets/models/shop/product_shelf_prototype.tscn")
@@ -103,6 +109,9 @@ func _setup_shelf_viewport() -> void:
 
 
 func reset_run() -> void:
+	ui_age = 1.0
+	ui_notice_age = 1.0
+	slot_hover.assign([0.0,0.0,0.0,0.0,0.0,0.0])
 	shop_open = false
 	backpack_open = false
 	hammer_stock = (data.get("hammer_pool", []) as Array).duplicate()
@@ -133,6 +142,7 @@ func is_open() -> bool:
 # ---------- 商店 / 背包开关 ----------
 
 func try_open_shop() -> void:
+	ui_age = 0.0
 	if shop_open:
 		shop_open = false
 	else:
@@ -143,6 +153,7 @@ func try_open_shop() -> void:
 
 
 func try_open_backpack() -> void:
+	ui_age = 0.0
 	if backpack_open:
 		backpack_open = false
 	else:
@@ -158,6 +169,7 @@ func close_all() -> void:
 
 
 func _set_tab(tab: int) -> void:
+	ui_age = 0.0
 	shop_tab = clampi(tab, 0, 2)
 	queue_redraw()
 
@@ -489,6 +501,7 @@ func _slot_item(slot: Dictionary) -> Variant:
 
 
 func _notice(text: String) -> void:
+	ui_notice_age = 0.0
 	notice = text
 	notice_timer = 1.8
 
@@ -496,6 +509,13 @@ func _notice(text: String) -> void:
 # ---------- 绘制 ----------
 
 func _process(_delta: float) -> void:
+	ui_age += _delta
+	ui_notice_age += _delta
+	card_skin.tick(_delta, get_local_mouse_position(), SHOP_CELLS, shop_open and shop_tab == 2)
+	for i in range(6):
+		var rect: Rect2 = BP_SLOTS[i] if i < 3 else QB_SLOTS[i-3]
+		var target := 1.0 if backpack_open and rect.has_point(get_local_mouse_position()) else 0.0
+		slot_hover[i] = move_toward(slot_hover[i], target, _delta * 7.0)
 	if shop_open or backpack_open:
 		queue_redraw()
 	elif main != null and main.phase == "playing" and not main.intro_open:
@@ -512,6 +532,8 @@ func _draw() -> void:
 	if backpack_open:
 		_draw_backpack()
 	if notice_timer > 0.0 and notice != "":
+		var glow := maxf(0.0,1.0-ui_notice_age/0.4)
+		_panel(Rect2(300,704,680,52),Color("#3c281b"),7,1,SaloonCards.GOLD.lightened(glow*0.4))
 		_text_center(notice, 640, 736, 20, Color("#ffe092"))
 
 
@@ -582,7 +604,7 @@ func _draw_shop() -> void:
 
 func _draw_backpack() -> void:
 	draw_rect(Rect2(0, 0, 1280, 800), Color(0.03, 0.02, 0.015, 0.72))
-	_panel(BACKPACK_PANEL, Color("#2b1c11"), 18)
+	_panel(BACKPACK_PANEL, Color("#342218"), 12, 2, SaloonCards.GOLD)
 	_text_center("背包 · 技能道具", 640, 186, 26, Color("#efbc72"))
 	_text_center("背包（未装配，容量 " + str(int(data.get("backpack_capacity", 3))) + "）", 640, 216, 16, Color("#c9b08a"))
 	for i in range(BP_SLOTS.size()):
@@ -632,7 +654,11 @@ func _draw_product_list() -> void:
 	]
 	for i in range(SHOP_CELLS.size()):
 		var rect: Rect2 = SHOP_CELLS[i]
-		_panel(rect, Color("#38271a", 0.96), 14, 1, Color("#8a6a42"))
+		if shop_tab == 2:
+			SaloonCards.paper(self, rect, card_skin.hover[i])
+			draw_line(rect.position+Vector2(15,16),rect.position+Vector2(15,rect.size.y-16),SaloonCards.RED,3)
+		else:
+			_panel(rect, Color("#38271a", 0.96), 14, 1, Color("#8a6a42"))
 		var title := ""
 		var desc := ""
 		var price := -1
@@ -661,14 +687,25 @@ func _draw_product_list() -> void:
 				desc = "随机获得锤子、技能或金币奖励"
 				price = int(data.get("box_price", 200))
 				can_buy = main.score >= price
-		_text(title, rect.position + Vector2(24, 40), 23, Color("#ffe2a1"))
-		_text(desc, rect.position + Vector2(24, 76), 16, Color("#c9b08a"))
+		if shop_tab == 2:
+			var reveal := clampf((ui_age - i * 0.075) / 0.25, 0.0, 1.0)
+			SaloonCards.text(self,main.font,title,Rect2(rect.position+Vector2(26,22),Vector2(350,32)),23,SaloonCards.INK,false)
+			SaloonCards.text(self,main.font,desc,Rect2(rect.position+Vector2(26,62),Vector2(355,56)),15,Color("#715136"),false)
+			draw_line(rect.position+Vector2(26,rect.size.y-15),rect.position+Vector2(26+340*reveal,rect.size.y-15),SaloonCards.GOLD,2)
+		else:
+			_text(title, rect.position + Vector2(24, 40), 23, Color("#ffe2a1"))
+			_text(desc, rect.position + Vector2(24, 76), 16, Color("#c9b08a"))
 		if shop_tab == 1:
 			var tag := Rect2(rect.end.x - 190, rect.position.y + 39, 164, 46)
 			_panel(tag, Color("#4a443c"), 10)
 			_text_center("展示中", tag.get_center().x, tag.get_center().y + 7, 17, Color("#d2c3a5"))
 		else:
-			_buy_button(Rect2(rect.end.x - 202, rect.position.y + 42, 178, 46), price, can_buy)
+			if shop_tab == 2:
+				var button_rect := Rect2(rect.end.x-202,rect.position.y+42,178,46)
+				_panel(button_rect,Color("#78432e") if can_buy else Color("#776b59"),4,1,SaloonCards.GOLD)
+				_text_center(("购买 " if can_buy else "需 ") + str(price) + " 金币",button_rect.get_center().x,button_rect.get_center().y+7,18,Color("#f9e9c6") if can_buy else Color("#d4c3a3"))
+			else:
+				_buy_button(Rect2(rect.end.x - 202, rect.position.y + 42, 178, 46), price, can_buy)
 
 
 func _icon_shadow(ic: Vector2) -> void:
@@ -807,12 +844,15 @@ func _draw_slot(rect: Rect2, kind: String, index: int) -> void:
 		_text_center(str(index + 1), rect.get_center().x, rect.get_center().y + 8, 18, Color("#6d675c"))
 		return
 	var cooling: bool = float(item.get("cd", 0.0)) > 0.0
-	_panel(rect, Color("#3a2c1c"), 10, 2, Color("#4a443c") if cooling else Color("#8a6a3a"))
+	var hover_index := index if kind == "backpack" else index + 3
+	SaloonCards.paper(self, rect, slot_hover[hover_index])
+	SaloonCards.text(self,main.font,"技能契据",Rect2(rect.position+Vector2(4,8),Vector2(rect.size.x-8,20)),12,SaloonCards.RED)
 	_draw_skill_icon(rect.get_center() + Vector2(0, -14), 36, String(item.get("id", "")))
 	if cooling:
 		draw_rect(rect.grow(-2), Color(0, 0, 0, 0.5))
-		_text_center(str(int(ceilf(float(item.get("cd", 0.0))))) + "s", rect.get_center().x, rect.end.y - 12, 13, Color("#e7a6a4"))
-	_text_center(skill_name(String(item.get("id", ""))), rect.get_center().x, rect.position.y + 112, 15, Color("#fff1d0"))
+		_panel(Rect2(rect.position+Vector2(8,72),Vector2(rect.size.x-16,23)),Color("#493226"),3)
+		_text_center(str(int(ceilf(float(item.get("cd", 0.0))))) + "s", rect.get_center().x, rect.position.y + 89, 13, Color("#ffe3a3"))
+	SaloonCards.fit_text(self,main.font,skill_name(String(item.get("id", ""))),Rect2(rect.position+Vector2(8,106),Vector2(rect.size.x-16,26)),14)
 
 
 # 图标（程序化自绘，风格统一）
