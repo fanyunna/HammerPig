@@ -35,5 +35,14 @@ func run() -> void:
 	game.impact_broken = false
 	game.impact_position = Vector2(620, 420)
 	await snap("tmp_play_swing.png")
+	# 移动倾斜：连续 warp 模拟真实拖动，让 update_hammer_lean 自己算出倾角
+	for i in range(10):
+		Input.warp_mouse(Vector2(830 + i * 12, 560))
+		await process_frame
+	await snap("tmp_play_lean_r.png")
+	for i in range(10):
+		Input.warp_mouse(Vector2(950 - i * 14, 540))
+		await process_frame
+	await snap("tmp_play_lean_l.png")
 	print("DONE")
 	quit(0)

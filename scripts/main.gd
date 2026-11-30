@@ -137,6 +137,8 @@ var bonus_timer := 0.0 # 支付电费后的挥锤冷却减免还剩多久
 var blackout_fade := 0.0 # 停电暗化的渐入进度（0→1，避免闪进闪出）
 var collection_flash := 0.0 # 房东催收的红色警告脉冲
 var hammer_position := Vector2(1030, 540)
+var hammer_lean := 0.0 # 移动倾斜：手+锤随光标水平速度平滑倾摆（原作的手臂拖拽感），锤头始终平贴桌面
+var hammer_lean_prev := Vector2(1030, 540) # 上一帧锤子位置，用于估算移动速度
 ## 命中点相对锤头中心的偏移：锤头画在鼠标处，真正的判定点在锤头左下的击打面上。
 ## 准心画在判定点 —— 指哪打哪；锤头悬在命中点的右上，视觉上正要砸下去。
 const AIM_OFFSET := Vector2(-42, 38)
@@ -1413,6 +1415,7 @@ func _process(delta: float) -> void:
 		stamina_regen = maxf(0.0, stamina_regen)
 		stamina = minf(stamina_max, stamina + stamina_regen * delta)
 		hammer_position = get_global_mouse_position()
+		update_hammer_lean(delta)
 		for i in range(pigs.size()):
 			var pig: Dictionary = pigs[i]
 			pig.flash = maxf(0.0, pig.flash - delta)
@@ -1434,6 +1437,7 @@ func _process(delta: float) -> void:
 			end_round_exhausted()
 	elif phase == "challenge":
 		hammer_position = get_global_mouse_position()
+		update_hammer_lean(delta)
 		if card_type == "collect":
 			update_collect(delta) # 摆钱凑整：bill_timer 是"本轮倒计时"，由它自己推进
 		else:
@@ -3665,6 +3669,13 @@ func _draw_aim_reticle() -> void:
 	draw_circle(aim, 2.0, aim_color)
 
 
+## 移动倾斜：光标水平速度 → 手+锤整组倾角（原作手感：手臂拖拽，往哪挪往哪倾）。
+## 只在屏幕面内旋转，锤头始终平贴桌面（垂直于桌面的打击姿态不因移动而翻滚）。
+func update_hammer_lean(delta: float) -> void:
+	var mvx := (hammer_position.x - hammer_lean_prev.x) / maxf(delta, 1e-4)
+	hammer_lean = lerpf(hammer_lean, clampf(mvx * 0.0006, -0.35, 0.35), minf(1.0, delta * 10.0))
+	hammer_lean_prev = hammer_position
+
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
 	var swing_progress := clampf(1.0 - swing / 0.16, 0.0, 1.0)
@@ -3672,7 +3683,7 @@ func draw_hammer() -> void:
 	if swing > 0.0:
 		# Instant impact, then an eased rebound; keep the click responsive.
 		punch = pow(1.0 - swing_progress, 2.0)
-	var angle := 0.28 * punch - sin(swing_progress * PI) * 0.42 # 静止斜角由 3D 模型本身负责，挥锤只叠加动画角度
+	var angle := hammer_lean + 0.28 * punch - sin(swing_progress * PI) * 0.42 # 移动倾斜打底，挥锤再叠加动画角度；锤头永远平贴桌面，只在屏幕面内转
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
 	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch
 	if impact_timer > 0.0:
