@@ -11,9 +11,9 @@ static var glb_hand_roll := 0.0 # 掌心朝向俯视镜头，确保手指围住�
 # 锤子+拳头一体资产（藏青羊角锤 + 珊瑚色握拳，烘焙 AO 贴图），优先于程序化拼装
 const GRIP_ASSET := "res://assets/models/hammer_grip.glb"
 static var use_grip_asset := true
-static var grip_scale := 1.15
-static var grip_yaw_deg := 0.0
-static var grip_pitch_deg := 0.0 # 俯仰：给俯视相机一点立体感，模拟原作的微透视
+static var grip_scale := 0.65
+static var grip_yaw_deg := -25.0 # 配合 pitch=-90 当作屏幕内滚转：头在右上、臂伸左下，对齐原作构图
+static var grip_pitch_deg := -90.0 # 新资产在 Blender 里竖着建（柄沿 Z），-90 让锤头朝屏幕上方
 
 
 func _pose_fist(skel: Skeleton3D) -> void:
@@ -92,17 +92,17 @@ func _build() -> void:
 	add_child(camera)
 	var key := DirectionalLight3D.new()
 	key.position = Vector3(-4.2, 2.4, 3.4)
-	key.light_energy = 2.4
+	key.light_energy = 0.9
 	key.look_at_from_position(key.position, Vector3.ZERO)
 	add_child(key)
 	var fill := DirectionalLight3D.new()
 	fill.position = Vector3(3.2, 1.6, -4)
-	fill.light_energy = 0.55
+	fill.light_energy = 0.25
 	fill.look_at_from_position(fill.position, Vector3.ZERO)
 	add_child(fill)
 	var rim := DirectionalLight3D.new()
 	rim.position = Vector3(-2.5, 2.0, -3.0)
-	rim.light_energy = 0.9
+	rim.light_energy = 0.45
 	rim.light_color = Color(1.0, 0.86, 0.72)
 	rim.look_at_from_position(rim.position, Vector3.ZERO)
 	add_child(rim)

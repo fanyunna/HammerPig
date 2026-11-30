@@ -15,6 +15,9 @@ func _arg(name: String, def: float) -> float:
 func run() -> void:
 	Hammer3D.glb_hand_roll = _arg("roll", PI)
 	Hammer3D.use_glb_hand = _arg("glb", 1.0) > 0.5 # glb=0 渲染原版程序化拳头
+	Hammer3D.grip_pitch_deg = _arg("pitch", 0.0)
+	Hammer3D.grip_yaw_deg = _arg("yaw", 0.0)
+	Hammer3D.grip_scale = _arg("scale", 1.15)
 	var h := Hammer3D.new()
 	h.size = Vector2i(512, 512)
 	root.add_child(h)

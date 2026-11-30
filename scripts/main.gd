@@ -24,6 +24,10 @@ const LEGACY_PANEL := Rect2(240, 80, 800, 584) # 传承商店全屏面板
 const LEGACY_CLOSE_RECT := Rect2(585, 600, 110, 40) # 商店关闭按钮（鼠标玩家的出口；键盘 B/Esc 也行）
 const INTRO_RECT := Rect2(112, 476, 234, 52) # 开场序幕的「敲开第一只」按钮
 const RESET_RECT := Rect2(1090, 36, 140, 46)
+const SHOP_BUTTON_RECT := Rect2(454, 151, 118, 48)
+const DAY_END_SHOP_RECT := Rect2(450, 634, 170, 48)
+const DAY_END_NEXT_RECT := Rect2(634, 634, 196, 48)
+const MONEY_STACK_POS := Vector2(1018.0, 190.0)
 const COLLECT_BOARD_RECT := Rect2(446, 152, 130, 70) # 催收预警牌：挂在体力牌和日历牌之间。只报信不可点 —— 躲债只由条件触发
 const PIG_BOUNDS := Rect2(270, 320, 740, 310) # 小猪在赌桌上的活动范围；同时决定 3D 桌板大小。
 # ↑ 纵向从 230 撑到 310：小猪要铺满整张桌子，挤在中间一条带子里看不出"满桌都是猪"
@@ -90,6 +94,9 @@ var tip_queue: Array = [] # 排队待显示的说明，一条一条放，别一�
 var tip_text := ""
 var tip_timer := 0.0
 var score := 0
+var hud_coin_balance := 0.0 # 余额金币堆的视觉进度；猪的收入通过飞币逐枚入账
+var coin_flights: Array[Dictionary] = []
+var coin_land_pulse := 0.0
 var hits := 0
 var broken := 0
 var phase := "playing" # playing / card / challenge / finished / bankrupt
@@ -114,7 +121,6 @@ var collection_mode := false # 本次考核是房东上门躲债：赢了是房�
 var swing := 0.0
 const BillManagerScript := preload("res://scripts/bill_manager.gd")
 const Hammer3DScript := preload("res://scripts/hammer3d.gd")
-const WheelScript := preload("res://scripts/lucky_wheel.gd")
 const CardBuildScript := preload("res://scripts/card_build.gd")
 const DayEventsScript := preload("res://scripts/day_events.gd")
 const EscapeScript := preload("res://scripts/escape.gd")
@@ -275,9 +281,6 @@ func _ready() -> void:
 	if not DisplayServer.get_name().contains("headless"):
 		hammer3d = Hammer3DScript.new()
 		add_child(hammer3d)
-	wheel = WheelScript.new()
-	add_child(wheel) # 最后挂上：画在所有东西之上（抽奖按钮 / 弹窗 / 金币特效）
-	wheel.setup(self)
 	reset_game()
 
 
@@ -396,10 +399,12 @@ func mark_bill_overdue(bill: Dictionary) -> void:
 	Sound.play("stamp", 0.75)
 
 
-func advance_calendar() -> void:
+func advance_calendar(force_new_day := false) -> void:
 	# 每收入 ¥135 推进一天；时间跟着玩家的游戏进度走，不依赖现实等待。
 	var income_per_day := maxf(1.0, float(bill_data.get("income_per_game_day", 30)))
 	var target_day := 1 + int(earned_total / income_per_day)
+	if force_new_day:
+		target_day = maxi(target_day, game_day + 1)
 	var challenge_cap := int(bill_data.get("challenge_max_per_run", 3))
 	var gave_chance := false # 这一次推进里已经给过一张票考核机会了（大额收入常一次跨好几天）
 	while game_day < target_day:
@@ -1191,6 +1196,9 @@ func reset_game() -> void:
 	meta_rewarded = false
 	roll_bills() # 里面会 bills_fx.reset() 并按新账单重建效果来源
 	score = meta_starting_cash() + legacy_level("watch") * 20 # 旧怀表：开局资金
+	hud_coin_balance = float(score)
+	coin_flights.clear()
+	coin_land_pulse = 0.0
 	last_observed_score = score
 	# 代价型卡的加成必须在算体力上限之前清掉：否则"孤注一掷"会把上限一路压低到下一局。
 	stamina_max_multiplier = 1.0
@@ -1312,6 +1320,10 @@ func _process(delta: float) -> void:
 	if wheel != null and wheel.is_open(): # 转盘弹窗：整局暂停（猪停刷、不能砸）；转盘自己的 _process 继续转
 		queue_redraw()
 		return
+	if phase == "day_end": # 当天收工：停住桌面，允许玩家逛商店后再进入下一天
+		update_coin_flights(delta) # 最后一锤的金币仍要飞完并落到账堆
+		queue_redraw()
+		return
 	if bill_open or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()): # 翻账单/看构筑/小游戏弹窗/传承商店/道具商店：整局都停下来
 		queue_redraw()
 		return
@@ -1337,6 +1349,7 @@ func _process(delta: float) -> void:
 		if hit_stop > 0.0: # 还没解冻：这一帧定格。大步长（卡顿后的补帧/测试跳帧）一次耗完就照常走
 			queue_redraw()
 			return
+	update_coin_flights(delta)
 	if score > last_observed_score: # 累计每笔新增收入；还账扣款不会倒扣进度
 		earned_total += score - last_observed_score
 	last_observed_score = score
@@ -1568,7 +1581,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			save_meta()
 			queue_redraw()
 			return
-		if phase == "playing" and shop != null and not bill_open and bill_detail < 0 and not help_open and not build.panel_open:
+		if phase in ["playing", "day_end"] and shop != null and not bill_open and bill_detail < 0 and not help_open and not build.panel_open:
 			# 道具商店的三个入口：商店/背包/快捷栏技能。只在真正的游玩阶段生效，不抢其他界面的键
 			if event.keycode == KEY_T:
 				shop.try_open_shop()
@@ -1627,6 +1640,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
 			if phase == "card":
 				apply_card()
+			elif phase == "day_end":
+				start_next_day()
 			elif phase == "finished" or phase == "bankrupt":
 				reset_game()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
@@ -1641,6 +1656,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var point := get_global_mouse_position()
+		if phase in ["playing", "day_end"] and shop != null and SHOP_BUTTON_RECT.has_point(point):
+			shop.try_open_shop()
+			Sound.play("click")
+			sync_cursor()
+			queue_redraw()
+			return
 		if gamble_state == "flip" or gamble_state == "result": # 硬币在空中 / 结果还没看完：点了也没用
 			queue_redraw()
 			return
@@ -1685,6 +1706,16 @@ func _unhandled_input(event: InputEvent) -> void:
 				start_gamble() # 点硬币本身也算抛
 				queue_redraw()
 				return
+		if phase == "day_end" and DAY_END_SHOP_RECT.has_point(point):
+			if shop != null:
+				shop.try_open_shop()
+			Sound.play("click")
+			sync_cursor()
+			queue_redraw()
+			return
+		if phase == "day_end" and DAY_END_NEXT_RECT.has_point(point):
+			start_next_day()
+			return
 		if RESET_RECT.has_point(point):
 			Sound.play("click")
 			reset_game()
@@ -1711,6 +1742,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif CONTINUE_RECT.has_point(point):
 				Sound.play("click")
 				reset_game()
+		elif phase == "day_end":
+			return # 日终选择期间不挥锤
 		else: # playing：桌边那枚硬币的按钮在前面已经处理过，这里就只剩挥锤了
 			if wheel != null and wheel.handle_click(point): # 抽奖按钮：点到了就不挥锤
 				queue_redraw()
@@ -1722,11 +1755,31 @@ func _unhandled_input(event: InputEvent) -> void:
 			charge_pig = pig_index(strike_target(point + AIM_OFFSET)) # 按下那一刻瞄的是准心处的猪
 
 func end_round_exhausted() -> void:
-	# 体力见底：本轮结束（不是破产，余额保留，R 重开）
+	# 体力见底只是当天收工：余额、账单、猪和升级全部保留。
+	stamina = 0.0
 	end_reason = "exhausted"
-	phase = "finished"
-	award_meta_progress()
-	Sound.play("round_end") # 梅泽伟录的一轮收尾音，比原来的失败音更贴"本轮结束"的语义
+	phase = "day_end"
+	charging = false
+	pending_strike = {}
+	charge_pig = -1
+	Sound.play("round_end")
+
+
+func start_next_day() -> void:
+	if phase != "day_end":
+		return
+	phase = "playing"
+	stamina = float(settings.get("stamina_max", 100))
+	stamina_flash = 0.0
+	combo_count = 0
+	combo_timer = 0.0
+	cooldown = 0.0
+	charging = false
+	pending_strike = {}
+	# 进入新的一天后处理到期账单；逾期账单仍有现有的催收/滞纳逻辑。
+	advance_calendar(true)
+	Sound.play("click")
+	queue_redraw()
 
 
 ## 转盘 buff 的当前倍率。速度同时作用于小猪移动与重生倒计时；得分与卡片双倍相互独立
@@ -1807,6 +1860,7 @@ func _resolve_wheel_gold_hit(pig: Dictionary) -> void:
 	pig.gold_squash = 0.34
 	var gain := 200
 	score += gain
+	spawn_balance_coin_flight(pig.position, gain)
 	if gain > best_gain:
 		best_gain = gain # 转盘金猪往往就是本局之最
 	shake = maxf(shake, float(settings.get("shake_duration", 0.12)))
@@ -2024,6 +2078,8 @@ func strike(point: Vector2, power := 1.0) -> void:
 					score += gain
 					if gain > best_gain:
 						best_gain = gain # 结算高光：本局最豪的一锤
+					if gain > 0:
+						spawn_balance_coin_flight(pig.position, gain)
 				broken += 1
 				build.progress("hunter", self) # 猎猪执照：击碎计数成长
 				spawn_particles(pig.position, kind, gain)
@@ -2147,6 +2203,8 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 		if shop != null:
 			gain = roundi(float(gain) * shop.score_mul())
 		score += gain
+		if gain > 0:
+			spawn_balance_coin_flight(pig.position, gain)
 	broken += 1
 	if tutorial_step == 2: # 新手引导：第一只猪碎了，收尾横幅展示入账金额
 		tutorial_step = 3
@@ -2853,10 +2911,10 @@ func draw_gamble_coin() -> void:
 ## 齿边和"¥"留给桌上/抛起的那几枚 —— 它们在镜头前停着，弹出去的金币是看不清细节的。
 ## 每枚省 13 次绘制，狂热时满桌金币才不会掉帧。sx 是横向压缩，模拟绕竖轴翻滚。
 # Airborne coins: solid rim, embossed face and highlights that change on rotation.
-func draw_burst_coin(c: Vector2, spin: float, alpha: float) -> void:
+func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0) -> void:
 	var facing := cos(spin)
 	var width := maxf(absf(facing), 0.08)
-	var radius := 12.0
+	var radius: float = coin_radius
 	var tilt := sin(spin * 0.43) * 0.45
 	var edge := Color("#805013", alpha)
 	var rim := Color("#e5aa35", alpha)
@@ -3328,7 +3386,6 @@ func _draw() -> void:
 			# 画面停在序幕 —— 玩家点哪都没反应，像"进不了游戏"（十三轮踩坑）。
 			draw_legacy_shop()
 		return
-	text_at(String(story.get("title", "敲猪还债")), Vector2(54, 71), 36)
 	var stamina_max := float(settings.get("stamina_max", 100))
 	var low := stamina <= stamina_max * 0.15
 	var bar_color := Color("#e06c5c") if low or stamina_flash > 0.0 else Color("#8fd0a8")
@@ -3343,12 +3400,11 @@ func _draw() -> void:
 	if not intro_open: # 商店按钮：结算面板（finished/bankrupt）上可见
 		if phase == "finished" or phase == "bankrupt":
 			button(LEGACY_SHOP_RECT, "传承商店")
-	# —— 顶部横梁：一条酒馆木梁 + 四块统一小铜牌（余额 / 体力 / 房东挂牌 / 日历） ——
-	draw_beam(Rect2(52, 137, 1176, 98))
-	draw_money_plate(Rect2(68, 150, 128, 72))
-	draw_stamina_plate(Rect2(210, 150, 222, 72), stamina_max, bar_color)
-	draw_date_plate(Rect2(592, 150, 98, 72))
-	draw_collect_board() # 挂钉木牌最后画：晃起来的时候压在梁上才对
+	# —— 顶部栏只保留体力、日期和商店；现金用桌边实体金币表现 ——
+	draw_beam(Rect2(52, 137, 560, 76))
+	draw_stamina_plate(Rect2(66, 134, 242, 62), stamina_max, bar_color)
+	draw_date_plate(Rect2(318, 144, 124, 62))
+	button(SHOP_BUTTON_RECT, "商店")
 	# 猪的价目表移到底部整行：中部这块只有 220px 宽，四种猪的名字加金额会被账单纸压住
 	# 右上角原来写着「目标 ¥120 摆脱破产」+ 一条进度条，去掉了：把目标写在脸上，玩家就是在为数字打工，
 	# 而不是"再敲一只就够"。round_target 仍然生效（攒够即结算），只是不让玩家盯着倒计时。
@@ -3367,6 +3423,7 @@ func _draw() -> void:
 			text_at("狂热！", Vector2(597, 264), 18, Color("#ffe092"))
 	for i in range(pigs.size()):
 		draw_pig_shaken(pigs[i], i)
+	draw_table_money_stack()
 	for p in particles:
 		var pp: Vector2 = p.position
 		if shake > 0.0:
@@ -3391,6 +3448,7 @@ func _draw() -> void:
 	# 凑钱关的飘字（+¥18 / 多一张账）要盖在卡面之上，所以那一关留到最后由 draw_collect 自己画。
 	if not (phase == "challenge" and card_type == "collect"):
 		draw_popups()
+	draw_coin_flights()
 	build.draw_effects(self) # 卡片2.0：连锁/爆破的闪电连线
 	panel(Rect2(0, 664, 1280, 136), Color(0.06, 0.09, 0.09, 0.24), 0) # 3D 桌面是暖色，底部说明要压一条暗底才看得清
 	if phase == "playing":
@@ -3415,7 +3473,7 @@ func _draw() -> void:
 			draw_collect()
 		else:
 			escape.draw(self) # 逃跑场面：横版 2D 自绘，不走 3D 舞台（十五轮）
-	else:
+	elif phase != "day_end":
 		draw_rect(Rect2(0, 0, 1280, 800), Color(0.04, 0.07, 0.07, 0.78))
 		if phase == "card":
 			draw_card()
@@ -3451,6 +3509,8 @@ func _draw() -> void:
 	day_events.draw(self) # 天数小游戏弹窗（当铺/赌桌/电话）：盖在一切之上，输入已被转发
 	if shop_open:
 		draw_legacy_shop() # 传承商店：最顶层。商店只在序幕/结算画面打开，不会和小游戏弹窗同时存在
+	if phase == "day_end" and not shop_open and (shop == null or not shop.is_open()):
+		draw_day_end()
 
 func draw_pig(pig: Dictionary, index: int) -> void:
 	if bool(pig.get("wheel_gold", false)):
@@ -3631,8 +3691,8 @@ func draw_hammer() -> void:
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
 		# 贴图里锤头中心(HAMMER_HEAD_UV)对准光标，旋转轴放在拳头(HAMMER_FIST_UV)，挥锤像绕手腕转
 		const HS := 380.0
-		const HAMMER_HEAD_UV := Vector2(0.617, 0.357)
-		const HAMMER_FIST_UV := Vector2(0.484, 0.617)
+		const HAMMER_HEAD_UV := Vector2(0.540, 0.297)
+		const HAMMER_FIST_UV := Vector2(0.441, 0.589)
 		var grip_pivot := pivot + (HAMMER_FIST_UV - HAMMER_HEAD_UV) * HS
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
@@ -3836,14 +3896,85 @@ func draw_hud_plate(rect: Rect2) -> void:
 		Color(0.85, 0.70, 0.45, 0.22), 1.5) # 左上一线受光
 
 
-func draw_money_plate(rect: Rect2) -> void:
-	draw_hud_plate(rect)
-	var coin := rect.position + Vector2(27, 36)
-	draw_circle(coin, 15.0, Color("#a8742a"))
-	draw_circle(coin, 11.0, Color("#efbc72"))
-	text_center("¥", coin.x, coin.y + 5.0, 12, Color("#7a4d16"))
-	text_at("余额", rect.position + Vector2(50, 28), 13, Color("#c9b08a"))
-	text_at("¥" + str(score), rect.position + Vector2(50, 58), 24, Color("#ffe092"))
+func draw_table_money_stack() -> void:
+	# 桌边只画一摞较大的金币，避开小猪活动区；余额数字贴着钱堆显示。
+	var total_coins := balance_coin_total(hud_coin_balance)
+	var base := MONEY_STACK_POS
+	draw_set_transform(base + Vector2(0.0, 5.0), 0.0, Vector2(1.0, 0.34))
+	draw_circle(Vector2.ZERO, 24.0, Color(0.05, 0.035, 0.02, 0.48))
+	draw_set_transform(Vector2.ZERO)
+	for layer in range(total_coins):
+		var center := base - Vector2(0.0, float(layer) * 5.2)
+		draw_balance_coin(center, 16.0 + coin_land_pulse * 1.2, layer == total_coins - 1)
+	var label_y := base.y - float(maxi(total_coins, 1)) * 5.2 - 10.0
+	text_fit_center("¥" + str(score), base.x, label_y, 18, 100.0, Color("#ffe092"))
+
+
+func balance_coin_total(balance: float) -> int:
+	if balance <= 0.0:
+		return 0
+	return clampi(ceili(log(balance + 1.0) * 1.5), 1, 12)
+
+
+func draw_balance_coin(center: Vector2, radius: float, is_top: bool) -> void:
+	draw_set_transform(center, 0.0, Vector2(1.0, 0.48))
+	draw_circle(Vector2(0, 2.0), radius, Color("#805013"))
+	draw_circle(Vector2.ZERO, radius * 0.92, Color("#d69a29"))
+	draw_circle(Vector2(0, -0.5), radius * 0.73, Color("#ffe18a"))
+	draw_arc(Vector2(0, -0.5), radius * 0.60, -2.9, -0.7, 10, Color("#fff0ae"), 1.1)
+	if is_top:
+		draw_line(Vector2(-2.5, 0.0), Vector2(2.5, 0.0), Color("#a8742a"), 1.0)
+	draw_set_transform(Vector2.ZERO)
+
+
+func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
+	if value <= 0:
+		return
+	var displayed_total := balance_coin_total(hud_coin_balance)
+	var pending_count := coin_flights.size()
+	var target_total := balance_coin_total(float(score))
+	var count := clampi(target_total - displayed_total - pending_count, 1, 4)
+	var assigned := 0
+	for i in range(count):
+		var portion := int(value / count) if i < count - 1 else value - assigned
+		assigned += portion
+		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
+		var target := MONEY_STACK_POS - Vector2(0.0, float(slot) * 5.2)
+		coin_flights.append({
+			"from": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
+			"to": target, "value": portion, "elapsed": 0.0,
+			"duration": randf_range(0.48, 0.72), "arc": randf_range(75.0, 125.0),
+			"spin": randf_range(0.0, TAU)
+		})
+
+
+func update_coin_flights(delta: float) -> void:
+	coin_land_pulse = maxf(0.0, coin_land_pulse - delta * 3.5)
+	for i in range(coin_flights.size() - 1, -1, -1):
+		var flight: Dictionary = coin_flights[i]
+		flight["elapsed"] = float(flight.get("elapsed", 0.0)) + delta
+		if float(flight["elapsed"]) >= float(flight["duration"]):
+			hud_coin_balance = minf(float(score), hud_coin_balance + float(flight["value"]))
+			coin_land_pulse = 0.34
+			coin_flights.remove_at(i)
+		else:
+			coin_flights[i] = flight
+	if hud_coin_balance > float(score):
+		hud_coin_balance = float(score)
+	if coin_flights.is_empty():
+		var difference := float(score) - hud_coin_balance
+		hud_coin_balance = move_toward(hud_coin_balance, float(score), maxf(1.0, absf(difference) * delta * 2.2))
+
+
+func draw_coin_flights() -> void:
+	for flight in coin_flights:
+		var t := clampf(float(flight["elapsed"]) / float(flight["duration"]), 0.0, 1.0)
+		var eased := 1.0 - pow(1.0 - t, 2.0)
+		var start: Vector2 = flight["from"]
+		var finish: Vector2 = flight["to"]
+		var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
+		var pos := start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
+		draw_burst_coin(pos, float(flight["spin"]) + elapsed * 16.0, 1.0, 17.0)
 
 
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
@@ -4085,10 +4216,7 @@ func draw_heart(pos: Vector2) -> void:
 
 func draw_finished() -> void:
 	panel(Rect2(355, 268, 570, 380), Color("#2a475e"), 25)
-	if end_reason == "exhausted":
-		text_center("体力耗尽！", 640, 345, 36, Color("#efbc72"))
-		text_wrap_center(story_line("exhausted_line", "手停下来了。账单还在桌上。"), 640, 400, 22, 520)
-	elif end_reason == "coin": # 靠抛硬币翻上去的：赢了，但是赢在运气上
+	if end_reason == "coin": # 靠抛硬币翻上去的：赢了，但是赢在运气上
 		text_center("正面。", 640, 345, 36, Color("#ffe092"))
 		text_wrap_center(story_line("win_coin_line", "一把就到手了 —— 你不会觉得这是运气，你会觉得自己有手感。"), 640, 400, 22, 520)
 	else:
@@ -4100,6 +4228,18 @@ func draw_finished() -> void:
 	text_fit_center("永久成长：" + meta_unlock_summary() + "　·　碎片 " + str(meta_shards), 640, 550, 15, 520, Color("#efbc72"))
 	button(LEGACY_SHOP_RECT, "传承商店")
 	button(CONTINUE_RECT, "再来一轮")
+
+
+## 体力耗尽只结束这一天：保留桌面与账单，短暂收工后可购物并继续。
+func draw_day_end() -> void:
+	draw_rect(Rect2(0, 0, 1280, 800), Color(0.035, 0.025, 0.018, 0.46))
+	var rect := Rect2(340, 520, 600, 190)
+	panel(rect, Color("#38271a"), 18)
+	draw_rect(rect.grow(-3), Color("#a97845"), false, 2.0)
+	text_center("今天收工了", 640, 565, 30, Color("#efbc72"))
+	text_center("休息后继续还账。余额、账单和桌上的猪都会保留。", 640, 600, 17, Color("#e5d0ad"))
+	button(DAY_END_SHOP_RECT, "锤子商店 [T]")
+	button(DAY_END_NEXT_RECT, "休息，进入下一天")
 
 
 ## —— 结算高光：本局之最，让每一局都有值得记住的瞬间 ——
