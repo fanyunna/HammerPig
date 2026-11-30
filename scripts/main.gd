@@ -1961,7 +1961,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 		end_round_exhausted()
 		return
 	hammer_position = point - AIM_OFFSET # 锤头悬在命中点的右上（AIM_OFFSET 的反方向）
-	swing = 0.16
+	swing = 0.30
 	cooldown = build.cooldown(self) # 卡片2.0：过载引擎/狂战士/赊账/马刺的冷却修正都算在里面
 	stamina -= cost
 	if shop != null and shop.current_hammer_id == "gravity": # 重力锤：蓄力越久伤害与范围越大，落地硬直
@@ -3659,11 +3659,11 @@ func ui_hover_at(p: Vector2) -> bool:
 	return bill_open or bill_detail >= 0 # 翻账本时手本来就该放下
 
 
-func _draw_aim_reticle() -> void:
-	# 准心画在锤子左下的击打面处（= 真正的命中判定点），且画在锤子之上才看得见
+func _draw_aim_reticle(at := Vector2.INF) -> void:
+	# 准心画在圆打击面中心（= 真正的命中判定点），且画在锤子之上才看得见；2D 备用分支退回旧偏移
 	if phase != "playing" or ui_hover_at(hammer_position):
 		return
-	var aim := hammer_position + AIM_OFFSET
+	var aim := at if at != Vector2.INF else hammer_position + AIM_OFFSET
 	var aim_color := Color("#ffe092") if not strike_target(aim).is_empty() else Color(1, 1, 1, 0.65)
 	draw_arc(aim, 7.0, 0.0, TAU, 24, aim_color, 1.5, true)
 	draw_circle(aim, 2.0, aim_color)
@@ -3678,12 +3678,15 @@ func update_hammer_lean(delta: float) -> void:
 
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
-	var swing_progress := clampf(1.0 - swing / 0.16, 0.0, 1.0)
+	var swing_progress := clampf(1.0 - swing / 0.30, 0.0, 1.0)
+	# punch: 1=放平砸在桌上，0=翘起待机。砸平后贴住桌面 40% 时长，再弹回
+	var rec := 1.0
 	var punch := 0.0
 	if swing > 0.0:
-		# Instant impact, then an eased rebound; keep the click responsive.
-		punch = pow(1.0 - swing_progress, 2.0)
-	var angle := hammer_lean + 0.28 * punch - sin(swing_progress * PI) * 0.42 # 移动倾斜打底，挥锤再叠加动画角度；锤头永远平贴桌面，只在屏幕面内转
+		rec = clampf((swing_progress - 0.4) / 0.6, 0.0, 1.0)
+		punch = 1.0 - rec * rec
+	# 回弹阶段才带弧线摆动；贴桌期间 angle=0，打击面钉在命中点上
+	var angle := hammer_lean - 0.36 * sin(rec * PI)
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
 	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch
 	if impact_timer > 0.0:
@@ -3700,20 +3703,31 @@ func draw_hammer() -> void:
 		# 握点取柄的下段（不是末端）：柄尾要露在拳头外面，"握着"才看得懂
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
-		# 抬锤-砸下：待机时锤子翘起45°像真握锤，砸击瞬间放平到 -90°让圆面垂直拍在桌上，随后弹回
+		# 抬锤-砸下：待机翘起45°，点击瞬间放平到 -90°拍在桌上，贴住再弹回
 		hammer3d.grip_pitch_deg = lerpf(-45.0, -90.0, punch)
-		# 贴图里锤头中心(HAMMER_HEAD_UV)对准光标，旋转轴放在拳头(HAMMER_FIST_UV)，挥锤像绕手腕转
 		const HS := 380.0
-		const HAMMER_HEAD_UV := Vector2(0.520, 0.347) # 翘起45°姿态实测（pitch=-45/yaw=-25/scale=0.72）
-		const HAMMER_FIST_UV := Vector2(0.432, 0.603)
-		var grip_pivot := pivot + (HAMMER_FIST_UV - HAMMER_HEAD_UV) * HS
+		# 对齐 UV 随姿态插值（两组均为实机截图实测）：翘起(punch=0) / 放平(punch=1)
+		const HEAD_UP := Vector2(0.520, 0.347)
+		const HEAD_FLAT := Vector2(0.547, 0.280)
+		const FIST_UP := Vector2(0.432, 0.603)
+		const FIST_FLAT := Vector2(0.430, 0.624)
+		const FACE_UP := Vector2(0.452, 0.319)   # 圆打击面中心：真正砸中猪的位置
+		const FACE_FLAT := Vector2(0.476, 0.258)
+		var head_uv := HEAD_UP.lerp(HEAD_FLAT, punch)
+		var fist_uv := FIST_UP.lerp(FIST_FLAT, punch)
+		var face_uv := FACE_UP.lerp(FACE_FLAT, punch)
+		var anchor := hammer_position + AIM_OFFSET # 命中判定点
+		if over:
+			anchor += Vector2(58, 46)
+		# 圆打击面对准命中点（不是锤头质心）——砸中的就是这面
+		var grip_pivot := anchor + (fist_uv - face_uv) * HS
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
-			Rect2(-HAMMER_FIST_UV.x * HS, -HAMMER_FIST_UV.y * HS, HS, HS), false)
+			Rect2(-fist_uv.x * HS, -fist_uv.y * HS, HS, HS), false)
 		draw_set_transform(Vector2.ZERO)
 		if SHOW_HAND:
-			draw_shadow_fist(pivot + Vector2(19, 74).rotated(angle), angle)
-		_draw_aim_reticle()
+			draw_shadow_fist(grip_pivot, angle)
+		_draw_aim_reticle(grip_pivot + (face_uv - fist_uv).rotated(angle) * HS * k)
 		return
 	draw_set_transform(pivot, angle, Vector2(k, k))
 	panel(Rect2(11, -2, 17, 100), Color("#5e412f"), 6)

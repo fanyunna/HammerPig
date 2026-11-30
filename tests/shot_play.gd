@@ -35,8 +35,10 @@ func run() -> void:
 	game.impact_broken = false
 	game.impact_position = Vector2(620, 420)
 	await snap("tmp_play_swing.png")
-	game.swing = 0.155 # 砸击瞬间：punch≈0.94，pitch 接近 -90（锤子放平拍在桌上）
+	game.swing = 0.30 # 砸击瞬间：snap 等4帧后 swing≈0.23，仍在贴桌阶段（progress<0.4，pitch=-90）
 	await snap("tmp_play_impact.png")
+	game.swing = 0.16 # 回弹阶段：snap 时 swing≈0.09，progress≈0.7，punch≈0.6
+	await snap("tmp_play_swing.png")
 	game.swing = 0.0
 	# 移动倾斜：连续 warp 模拟真实拖动，让 update_hammer_lean 自己算出倾角
 	for i in range(10):
