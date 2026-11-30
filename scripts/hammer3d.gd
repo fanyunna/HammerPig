@@ -11,9 +11,9 @@ static var glb_hand_roll := 0.0 # 掌心朝向俯视镜头，确保手指围住�
 # 锤子+拳头一体资产（藏青羊角锤 + 珊瑚色握拳，烘焙 AO 贴图），优先于程序化拼装
 const GRIP_ASSET := "res://assets/models/hammer_grip.glb"
 static var use_grip_asset := true
-static var grip_scale := 0.65
-static var grip_yaw_deg := -25.0 # 配合 pitch=-90 当作屏幕内滚转：头在右上、臂伸左下，对齐原作构图
-static var grip_pitch_deg := -90.0 # 新资产在 Blender 里竖着建（柄沿 Z），-90 让锤头朝屏幕上方
+static var grip_scale := 0.72
+static var grip_yaw_deg := -25.0 # 头在右上、臂伸左下，对齐原作构图
+static var grip_pitch_deg := -45.0 # 待机：锤子像真握锤一样翘起45°（能看到锤头侧面/爪），砸击时由 main.gd 放平到 -90 让圆面拍在桌上
 
 
 func _pose_fist(skel: Skeleton3D) -> void:
@@ -148,12 +148,20 @@ func _build_grip_asset() -> void:
 	var grip := scene.instantiate() as Node3D
 	grip.name = "GripAsset"
 	var holder := Node3D.new()
+	_holder = holder
 	holder.name = "GripHolder"
 	holder.scale = Vector3.ONE * grip_scale
 	# Blender 俯视平面（XY）导出为 glTF 的 XZ 平面，正好与游戏俯视相机（屏幕右=+X，屏幕上=-Z）对齐
 	holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, 0.0)
 	add_child(holder)
 	holder.add_child(grip)
+
+var _holder: Node3D
+
+func _process(_delta: float) -> void:
+	## 每帧同步角度，main.gd 可以在挥锤时实时改 grip_pitch_deg 做"抬锤-砸下"
+	if _holder != null:
+		_holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, 0.0)
 
 
 func _build_obj_hammer() -> void:

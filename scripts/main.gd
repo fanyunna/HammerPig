@@ -3700,10 +3700,12 @@ func draw_hammer() -> void:
 		# 握点取柄的下段（不是末端）：柄尾要露在拳头外面，"握着"才看得懂
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
+		# 抬锤-砸下：待机时锤子翘起45°像真握锤，砸击瞬间放平到 -90°让圆面垂直拍在桌上，随后弹回
+		hammer3d.grip_pitch_deg = lerpf(-45.0, -90.0, punch)
 		# 贴图里锤头中心(HAMMER_HEAD_UV)对准光标，旋转轴放在拳头(HAMMER_FIST_UV)，挥锤像绕手腕转
 		const HS := 380.0
-		const HAMMER_HEAD_UV := Vector2(0.540, 0.297)
-		const HAMMER_FIST_UV := Vector2(0.441, 0.589)
+		const HAMMER_HEAD_UV := Vector2(0.520, 0.347) # 翘起45°姿态实测（pitch=-45/yaw=-25/scale=0.72）
+		const HAMMER_FIST_UV := Vector2(0.432, 0.603)
 		var grip_pivot := pivot + (HAMMER_FIST_UV - HAMMER_HEAD_UV) * HS
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
