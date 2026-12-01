@@ -471,11 +471,22 @@ func _color(t: Dictionary, key: String, fallback: String) -> Color:
 	return Color(String(raw)) if typeof(raw) != TYPE_COLOR else raw
 
 
-## 每帧刷新：呼吸起伏、受伤变色、被打闪白、朝向随游走速度偏转
+## 每帧刷新：走路弹跳、呼吸起伏、受伤变色、被打闪白、朝向随游走速度偏转
 func update_visual(pig: Dictionary, elapsed: float) -> void:
 	var seed_v := float(pig.seed)
+	var vel: Vector2 = pig.velocity
+	var speed := vel.length()
+	# 走路弹跳：与贴图猪同款 hop_phase 正弦；权重随速度趋零，站定时稳稳贴桌不悬空
+	var hop_k := clampf(speed / 60.0, 0.0, 1.0)
+	var bounce := absf(sin(float(pig.get("hop_phase", 0.0)))) * hop_k
+	# 受击大跳：pig.hop 是 0.24s 倒计时，正弦包络腾空（2D 路径同款公式；26px≈0.39 世界单位）
+	var hit_hop := float(pig.get("hop", 0.0))
+	var lift := bounce * 0.13 + (sin(hit_hop / 0.24 * PI) * 0.38 if hit_hop > 0.0 else 0.0)
+	_root3d.position.y = -0.05 + lift
+	# 卡通跳法：腾空拉长、落地回弹压扁（呼吸起伏叠加其上）
+	var stretch := 1.0 + 0.12 * bounce
 	var breath := 1.0 + 0.04 * sin(elapsed * 2.2 + seed_v)
-	_body.scale = _body_base_scale * Vector3(1.0, breath, 1.0)
+	_body.scale = _body_base_scale * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
 
 	var col := _base_color
 	var max_hp: float = float(pig.get("max_hp", 2))
@@ -488,6 +499,5 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 	if _body_mat.emission_enabled: # 金猪自发光持续明暗闪烁
 		_body_mat.emission_energy_multiplier = 0.8 + 0.5 * (0.5 + 0.5 * sin(elapsed * 5.0 + seed_v))
 
-	var vel: Vector2 = pig.velocity
 	_root3d.rotation.y = clampf(vel.x / 160.0, -0.45, 0.45) + 0.12 * sin(elapsed * 1.6 + seed_v)
 	_root3d.rotation.x = -0.05 + clampf(vel.y / 260.0, -0.12, 0.12)
