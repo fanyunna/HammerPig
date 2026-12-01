@@ -126,6 +126,9 @@ const DayEventsScript := preload("res://scripts/day_events.gd")
 const EscapeScript := preload("res://scripts/escape.gd")
 const ItemShopScript := preload("res://scripts/shop.gd") # 徐欣雨的道具商店：锤子/技能/背包/快捷栏
 var bills_fx # 账单效果：电费停电 / 信用卡利息 / 房租催收（BillManagerScript 实例）
+const Coin3DScript := preload("res://scripts/coin3d.gd") # 用户的雕塑硬币（金/银）3D 渲染器
+var coin3d_gold # 金币纹理：飞向账堆的余额币
+var coin3d_silver # 银币纹理：砸猪时爆出的小币
 var hammer3d # 独立透明视口中的立体锤光标
 var earned_total := 0 # 本局累计赚到的钱（房租催收按它跨阈值触发）
 var last_observed_score := 0
@@ -283,6 +286,12 @@ func _ready() -> void:
 	if not DisplayServer.get_name().contains("headless"):
 		hammer3d = Hammer3DScript.new()
 		add_child(hammer3d)
+		coin3d_gold = Coin3DScript.new()
+		coin3d_gold.variant = "gold"
+		add_child(coin3d_gold)
+		coin3d_silver = Coin3DScript.new()
+		coin3d_silver.variant = "silver"
+		add_child(coin3d_silver)
 	reset_game()
 
 
@@ -1319,6 +1328,14 @@ func _process(delta: float) -> void:
 		# 编辑器热重载不会重跑 _ready()；运行中的窗口也要能补建新加入的 3D 锤子视口。
 		hammer3d = Hammer3DScript.new()
 		add_child(hammer3d)
+	if coin3d_gold == null and not DisplayServer.get_name().contains("headless"):
+		coin3d_gold = Coin3DScript.new()
+		coin3d_gold.variant = "gold"
+		add_child(coin3d_gold)
+	if coin3d_silver == null and not DisplayServer.get_name().contains("headless"):
+		coin3d_silver = Coin3DScript.new()
+		coin3d_silver.variant = "silver"
+		add_child(coin3d_silver)
 	if wheel != null and wheel.is_open(): # 转盘弹窗：整局暂停（猪停刷、不能砸）；转盘自己的 _process 继续转
 		queue_redraw()
 		return
@@ -2915,7 +2932,23 @@ func draw_gamble_coin() -> void:
 ## 齿边和"¥"留给桌上/抛起的那几枚 —— 它们在镜头前停着，弹出去的金币是看不清细节的。
 ## 每枚省 13 次绘制，狂热时满桌金币才不会掉帧。sx 是横向压缩，模拟绕竖轴翻滚。
 # Airborne coins: solid rim, embossed face and highlights that change on rotation.
-func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0) -> void:
+func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver") -> void:
+	# 用户雕塑的 3D 硬币（银/金）渲成纹理绘制；headless 没有渲染视口时回退到 2D 手绘币
+	var viewport: SubViewport = coin3d_silver if variant == "silver" else coin3d_gold
+	if viewport == null:
+		_draw_burst_coin_2d(c, spin, alpha, coin_radius)
+		return
+	var facing := cos(spin)
+	var width := maxf(absf(facing), 0.08)
+	var tilt := sin(spin * 0.43) * 0.45
+	# 视口 256px 中硬币直径约占 87%（相机 size 2.3 / 币径 2.0），换算屏幕直径
+	var d: float = coin_radius * 2.0 * (256.0 / 230.0)
+	var tex := viewport.get_texture()
+	draw_set_transform(c, tilt, Vector2(width, 1.0))
+	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(1, 1, 1, alpha))
+	draw_set_transform(Vector2.ZERO)
+
+func _draw_burst_coin_2d(c: Vector2, spin: float, alpha: float, coin_radius := 12.0) -> void:
 	var facing := cos(spin)
 	var width := maxf(absf(facing), 0.08)
 	var radius: float = coin_radius
@@ -4012,7 +4045,7 @@ func draw_coin_flights() -> void:
 		var finish: Vector2 = flight["to"]
 		var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
 		var pos := start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
-		draw_burst_coin(pos, float(flight["spin"]) + elapsed * 16.0, 1.0, 17.0)
+		draw_burst_coin(pos, float(flight["spin"]) + elapsed * 16.0, 1.0, 17.0, "gold")
 
 
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
