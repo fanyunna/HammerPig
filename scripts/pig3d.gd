@@ -13,8 +13,10 @@ const VIEW_SIZE := 192
 
 ## 相机俯角（弧度）。桌面 desk3d 与猪必须用同一档，否则猪会像立在桌面上。
 ## 调试时截图脚本可改 pig3d.cam_pitch_override 一次跑多个角度对照。
-const CAM_PITCH := 1.012 # 58°：比桌面 60° 浅 3°，猪略微"立"一点才有立体感（原版观感）
+const CAM_PITCH := 1.047 # 60°：与桌面 62° 接近，保留一点猪的立体轮廓。
 const CAM_DIST := 4.949 # 相机到目标点的距离
+const BANK_ASSET := "res://assets/models/pig_bank.glb" # 用户雕塑的存钱罐（2.8万面，脸朝 +Z，条纹烘在顶点色里）
+const BANK_SCALE := 1.12 # 雕塑在视口里的整体缩放（原尺寸深度 2.0，画面里占比偏小）
 static var cam_pitch_override := 0.0
 
 
@@ -284,126 +286,52 @@ func _part(parent: Node3D, mesh: Mesh, mat: StandardMaterial3D, pos: Vector3, sc
 
 
 func _build_bank(parent: Node3D) -> void:
-	_body_mat = _glazed(_base_color)
-	_accent_mat = _glazed(_hurt_color) # 鼻 / 耳 / 腿：同釉面陶件，整身换色时一起换
-	var dark := _glazed(Color("#5a4a42"), 0.7, false) # 蹄 / 尾：深暖灰陶件（不上釉贴图）
-	_eye_mat = _ceramic(Color("#332a21"), 0.3, false) # 眼珠：手绘黑釉点，轻微抛光
-	_blush_mat = _ceramic(Color("#e8a49e"), 0.55) # 腮红：褪色手绘粉漆
-	var slot_mat := _ceramic(Color("#4a3a30"), 0.7) # 投币口：刻刀凿出的深槽
-	var gold_mat := _ceramic(Color("#e0b552"), 0.4, false) # 金币：哑光黄铜（不动）
+	# 材质仍按猪种换色；色釉磨损贴图不再用（雕塑无 UV，纹理采样会塌成单点）
+	_body_mat = _glazed(_base_color, 0.55, false)
+	_accent_mat = _glazed(_hurt_color, 0.55, false)
+	_eye_mat = _ceramic(Color("#332a21"), 0.3, false)
+	_blush_mat = _ceramic(Color("#e8a49e"), 0.55)
 	_inner = _build_inner_coins(parent) # 只有玻璃罐才把它打开
 
-	# 罐体：按参考图做成更矮、更宽的圆润存钱罐轮廓
-	# （用户明确要求：外形轮廓/体型一个顶点都不能动，只换材质）
-	var body_mesh := SphereMesh.new()
-	body_mesh.radius = 1.0
-	body_mesh.height = 1.72
-	body_mesh.radial_segments = 32
-	body_mesh.rings = 20
-	_body_base_scale = Vector3(1.19, 0.90, 1.04)
-	_body = _part(parent, body_mesh, _body_mat, Vector3(0.0, 0.03, 0.0), _body_base_scale)
+	# 用户雕塑的存钱罐：单网格自带怒眉/耳朵/鼻孔/投币口/四条腿，减面 2.8 万。
+	# glTF 坐标系里脸朝 +Z、头顶 +Y（Blender -Y 脸经导出器自动转换，无需手动旋转）。
+	var scene: PackedScene = load(BANK_ASSET)
+	var bank: Node3D = scene.instantiate()
+	bank.name = "BankSculpt"
+	bank.scale = Vector3.ONE * BANK_SCALE
+	parent.add_child(bank)
+	_body = _find_first_mesh(bank)
+	if _body != null:
+		_body.material_override = _body_mat # 覆盖雕塑自带材质，猪种换色走这里
+	_body_base_scale = Vector3.ONE # 呼吸缩放的基准（update_visual 会乘上去）
 
-	# 顶部投币口：细长凹槽（存钱罐的标志）
-	var slot_mesh := BoxMesh.new()
-	slot_mesh.size = Vector3(0.58, 0.1, 0.2)
-	_part(parent, slot_mesh, slot_mat, Vector3(0.0, 0.93, 0.1))
-
-	# 投币口上插着的硬币：一眼看出是存钱罐
+	# 投币口上插着的硬币：雕塑自带投币口凹槽（头顶 y≈0.66），金币插在上面一眼看出是存钱罐
+	var gold_mat := _ceramic(Color("#e0b552"), 0.4, false) # 哑光黄铜
 	var coin_mesh := CylinderMesh.new()
-	coin_mesh.top_radius = 0.23
-	coin_mesh.bottom_radius = 0.23
+	coin_mesh.top_radius = 0.20
+	coin_mesh.bottom_radius = 0.20
 	coin_mesh.height = 0.05
 	coin_mesh.radial_segments = 22
-	_coin = _part(parent, coin_mesh, gold_mat, Vector3(0.02, 1.03, 0.1)) # 催债猪要把它藏起来：它不是存钱罐
+	_coin = _part(parent, coin_mesh, gold_mat, Vector3(0.0, 0.74, 0.02)) # 催债猪要把它藏起来
 	_coin.rotation = Vector3(PI / 2.0, 0.0, 0.26)
-
-	# 猪鼻：宽圆木鼻盘，朝向镜头；两枚深色鼻孔用木珠点表现
-	var snout_mesh := SphereMesh.new()
-	snout_mesh.radius = 0.34
-	snout_mesh.height = 0.40
-	snout_mesh.radial_segments = 24
-	var snout := _part(parent, snout_mesh, _accent_mat, Vector3(0.0, -0.10, 1.00), Vector3(1.0, 0.82, 0.52))
-	# 鼻盘外沿加一圈浅浮雕，缩小到游戏尺寸后仍能和脸部分开
-	var snout_rim_mesh := TorusMesh.new()
-	snout_rim_mesh.inner_radius = 0.27
-	snout_rim_mesh.outer_radius = 0.32
-	snout_rim_mesh.rings = 12
-	snout_rim_mesh.ring_segments = 24
-	var snout_rim := _part(parent, snout_rim_mesh, _body_mat, Vector3(0.0, -0.10, 1.19), Vector3(1.0, 0.82, 0.5))
-	snout_rim.rotation.x = PI / 2.0
-	for i in range(2):
-		var hole_mesh := SphereMesh.new()
-		hole_mesh.radius = 0.065
-		hole_mesh.height = 0.11
-		_part(parent, hole_mesh, _eye_mat, Vector3(-0.13 + 0.26 * float(i), -0.10, 1.22), Vector3(0.72, 1.0, 0.7))
-
-	# 耳朵：压扁的小球，立在头顶两侧
-	for i in range(2):
-		var side := -1.0 if i == 0 else 1.0
-		var ear_mesh := SphereMesh.new()
-		ear_mesh.radius = 0.24
-		ear_mesh.height = 0.48
-		var ear := _part(parent, ear_mesh, _body_mat, Vector3(0.62 * side, 0.62, 0.02), Vector3(0.88, 1.18, 0.48))
-		ear.rotation.z = -0.42 * side
-		ear.rotation.y = 0.3 * side
-		var inner_ear_mesh := SphereMesh.new()
-		inner_ear_mesh.radius = 0.13
-		inner_ear_mesh.height = 0.30
-		var inner_ear := _part(parent, inner_ear_mesh, _accent_mat, Vector3(0.62 * side, 0.65, 0.205), Vector3(0.72, 1.0, 0.26))
-		inner_ear.rotation.z = -0.42 * side
-
-	# 四条短粗小猪腿：腿根埋进圆罐体，露出圆润的小蹄子
-	for i in range(4):
-		var sx := -0.62 if i % 2 == 0 else 0.62
-		var sz := -0.43 if i < 2 else 0.43
-		var leg_mesh := SphereMesh.new()
-		leg_mesh.radius = 0.22
-		leg_mesh.height = 0.38
-		_part(parent, leg_mesh, _accent_mat, Vector3(sx, -0.64, sz), Vector3(0.88, 1.0, 0.9))
-		var hoof_mesh := SphereMesh.new()
-		hoof_mesh.radius = 0.17
-		hoof_mesh.height = 0.14
-		_part(parent, hoof_mesh, dark, Vector3(sx, -0.79, sz + 0.015), Vector3(0.94, 0.55, 0.9))
-
-	# 眼睛：抛光木珠 + 一点高光白
-	for i in range(2):
-		var side := -1.0 if i == 0 else 1.0
-		var eye_mesh := SphereMesh.new()
-		eye_mesh.radius = 0.085
-		eye_mesh.height = 0.17
-		_part(parent, eye_mesh, _eye_mat, Vector3(0.34 * side, 0.25, 0.90))
-		var gl_mesh := SphereMesh.new()
-		gl_mesh.radius = 0.03
-		gl_mesh.height = 0.06
-		var glint := _ceramic(Color.WHITE, 0.05, false)
-		_part(parent, gl_mesh, glint, Vector3(0.37 * side, 0.29, 0.95))
-
-	# 腮红：两片贴在脸颊上的手绘粉漆（旧玩具漆色褪了一档），强化“猪”的辨识
-	for i in range(2):
-		var side := -1.0 if i == 0 else 1.0
-		var blush_mesh := SphereMesh.new()
-		blush_mesh.radius = 0.12
-		blush_mesh.height = 0.22
-		var cheek_mesh := SphereMesh.new()
-		cheek_mesh.radius = 0.21
-		cheek_mesh.height = 0.32
-		_part(parent, cheek_mesh, _body_mat, Vector3(0.54 * side, -0.08, 0.72), Vector3(1.0, 0.9, 0.42))
-		_part(parent, blush_mesh, _blush_mat, Vector3(0.64 * side, -0.12, 0.76), Vector3(1.0, 0.75, 0.3))
-
-	# 卷尾巴：立在屁股后面的小圆环
-	var tail_mesh := TorusMesh.new()
-	tail_mesh.inner_radius = 0.09
-	tail_mesh.outer_radius = 0.16
-	tail_mesh.rings = 12
-	tail_mesh.ring_segments = 14
-	var tail := _part(parent, tail_mesh, dark, Vector3(0.0, 0.24, -1.0))
-	tail.rotation = Vector3(0.1, 0.0, 0.7)
 
 	_build_western(parent) # 西部配件一次建好、默认全藏，apply_type 按种类开关
 
 
+## 找到 GLB 实例里的第一个网格节点（雕塑是单网格）
+func _find_first_mesh(node: Node) -> MeshInstance3D:
+	if node is MeshInstance3D:
+		return node
+	for child in node.get_children():
+		var found := _find_first_mesh(child)
+		if found != null:
+			return found
+	return null
+
+
 ## 西部酒馆配件：牛仔帽、红三角巾、警长星。每只猪都在 _build_bank 里建好一份存成成员变量，
 ## 默认隐藏；apply_type 按 pig_types 的布尔键（hat / bandana / star）开关 —— 换种类不重建网格。
+## 位置/尺寸按雕塑体型重新校准（雕塑比旧程序化猪体矮胖：头顶 y≈0.66，胸面 z≈0.85）。
 func _build_western(parent: Node3D) -> void:
 	var leather := _ceramic(Color("#8a5a2e"), 0.9, false) # 帽子的粗糙皮革
 	var leather_dark := _ceramic(Color("#5d3b1e"), 0.9, false) # 帽带
@@ -413,8 +341,9 @@ func _build_western(parent: Node3D) -> void:
 	# 牛仔帽：压扁球帽冠 + 扁圆柱帽檐 + 一圈帽带，歪一点扣在头顶
 	_hat = Node3D.new()
 	_hat.visible = false
-	_hat.position = Vector3(-0.08, 0.90, -0.24) # 稍往后靠，给鼻子留出生位
+	_hat.position = Vector3(-0.07, 0.80, -0.22) # 扣在雕塑头顶（bank 缩放后头顶 y≈0.74），稍往后靠
 	_hat.rotation = Vector3(-0.12, 0.0, 0.16) # 牛仔帽要歪一点才有味道
+	_hat.scale = Vector3.ONE * 0.92 # 雕塑头比旧程序化猪体小一圈
 	parent.add_child(_hat)
 	var crown_mesh := SphereMesh.new()
 	crown_mesh.radius = 0.34
@@ -443,22 +372,22 @@ func _build_western(parent: Node3D) -> void:
 	neck_mesh.outer_radius = 0.95
 	neck_mesh.rings = 12
 	neck_mesh.ring_segments = 28
-	var neck := _part(_bandana, neck_mesh, fabric, Vector3(0.0, -0.30, 0.12), Vector3(1.18, 1.0, 1.04))
-	neck.rotation.x = PI / 2.0 - 0.25 # 平放再前倾，贴着圆罐体的弧线
+	var neck := _part(_bandana, neck_mesh, fabric, Vector3(0.0, -0.34, 0.10), Vector3(0.82, 0.78, 0.80))
+	neck.rotation.x = PI / 2.0 - 0.25 # 平放再前倾，贴着罐体的弧线
 	var knot_mesh := CylinderMesh.new()
 	knot_mesh.top_radius = 0.0
 	knot_mesh.bottom_radius = 0.13
 	knot_mesh.height = 0.34
 	knot_mesh.radial_segments = 12
-	var knot := _part(_bandana, knot_mesh, fabric, Vector3(0.0, -0.50, 0.80), Vector3(1.0, 1.0, 0.5))
+	var knot := _part(_bandana, knot_mesh, fabric, Vector3(0.0, -0.52, 0.72), Vector3(0.8, 0.8, 0.5))
 	knot.rotation.x = PI # 尖角朝下：三角巾打结后垂下来的那个角
 
 	# 警长星：中心小圆 + 五个小锥体拼出五角星，整体压扁贴在胸口弧面上
 	_star = Node3D.new()
 	_star.visible = false
-	_star.position = Vector3(0.0, -0.38, 0.92)
+	_star.position = Vector3(0.0, -0.30, 0.86)
 	_star.rotation.x = -0.42 # 顺着胸口弧度往后仰
-	_star.scale = Vector3(1.0, 1.0, 0.4) # 压扁：锥体截面成椭圆，像徽章贴在身上
+	_star.scale = Vector3(0.8, 0.8, 0.32) # 压扁：锥体截面成椭圆，像徽章贴在身上
 	parent.add_child(_star)
 	var hub_mesh := SphereMesh.new()
 	hub_mesh.radius = 0.10
@@ -490,12 +419,18 @@ func apply_type(t: Dictionary) -> void:
 	_blush_mat.albedo_color = _color(t, "blush", "#f2a0a4")
 	_root3d.scale = Vector3.ONE * float(t.get("scale", 1.0))
 
-	if bool(t.get("striped", false)): # 搪瓷条纹：贴图乘在底色上，所以贴图里两种颜色都给全
-		_body_mat.albedo_texture = _stripe_texture(_base_color, _color(t, "stripe", "#4f7d8c"))
-		_body_mat.uv1_scale = Vector3(3.0, 1.2, 1.2) # 横向拉密一点才是条纹，不是色块
+	if bool(t.get("striped", false)): # 搪瓷条纹烘在顶点色里（雕塑无 UV，贴图路线不可用）
+		# 顶点色已带真实条纹色（奶油白/青灰），albedo 用纯白让顶点色原样显示；
+		# 受击压暗走 albedo 乘法：白色=不改变条纹，变灰=整猪跟着变暗
+		_base_color = Color.WHITE
+		_hurt_color = Color(0.72, 0.72, 0.72)
+		_body_mat.vertex_color_use_as_albedo = true
+		_body_mat.albedo_texture = null
+		_body_mat.albedo_color = Color.WHITE
 	else:
-		_body_mat.albedo_texture = _glaze_pig_texture() # 默认：旧陶瓷釉面+磨损掉漆
-		_body_mat.uv1_scale = Vector3.ONE
+		_body_mat.vertex_color_use_as_albedo = false
+		_body_mat.albedo_texture = null # 雕塑无 UV：釉面/条纹贴图采样会塌成单点，一律关掉
+		_body_mat.albedo_color = _base_color
 
 	if bool(t.get("glass", false)):
 		_glassify(_body_mat, float(t.get("alpha", 0.42)))

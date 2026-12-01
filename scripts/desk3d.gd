@@ -12,7 +12,7 @@ class_name Desk3D
 const VIEW_W := 1280.0
 const VIEW_H := 800.0
 const FOV := 48.0 # 放宽视野，保留赌场桌面的纵深和房间环境。
-const PITCH := 0.873 # 俯角约50°：兼顾桌面可见度、墙窗比例和桌腿轮廓。
+const PITCH := 1.082 # 俯角约62°：更明显地从上往下看桌面，接近原版砸猪视角。
 static var pitch_override := 0.0 # 调试用：>0 时覆盖 PITCH（截图脚本拿它跑多角度对照原版）
 static var fov_override := 0.0 # 调试用：>0 时覆盖 FOV
 static var dist_override := 0.0 # 调试用：>0 时覆盖 CAM_DIST
@@ -349,9 +349,9 @@ func _build_scene() -> void:
 	# 桌板投影控制在画面内侧，给四条桌沿和角部装饰留出完整安全边距。
 	# Match the reference framing: the tabletop fills almost the whole image, with a
 	# narrow band above it reserved for the lower part of the rear window.
-	var area := Rect2(55.0, 145.0, VIEW_W - 110.0, VIEW_H - 205.0)
+	var area := Rect2(55.0, 145.0, VIEW_W - 110.0, VIEW_H - 240.0)
 	var frame := _desk_frame(area) # 桌板本体
-	var desk_w: float = frame.w * 1.06
+	var desk_w: float = frame.w * 0.92
 	frame["w"] = desk_w
 	var desk_d: float = frame.d
 	var desk_cz: float = frame.cz

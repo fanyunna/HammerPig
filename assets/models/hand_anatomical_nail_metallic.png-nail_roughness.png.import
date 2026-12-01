@@ -2,14 +2,11 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b8dqopvgdhnhv"
+uid="uid://b5xgxg0db3m3b"
 path.s3tc="res://.godot/imported/hand_anatomical_nail_metallic.png-nail_roughness.png-3acf20c600e988f9f2f702056f98bde1.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
-}
-generator_parameters={
-"md5": "d925b488988140471a6ccf13eb1358dc"
 }
 
 [deps]
