@@ -3467,8 +3467,8 @@ func _draw() -> void:
 			pp += Vector2(shake_x, shake_y)
 		var alpha: float = minf(1.0, p.life * 2.0) # 最后半秒淡出，不然是一堆碎片凭空消失
 		if p.coin:
-			# 独立绘制厚度和币面，侧身时保留金属边缘。
-			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha)
+			# 砸猪爆出的撒币也用清晰的 3D 金币（用户反馈银色小币看着像灰点）
+			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 13.0, "gold")
 			continue
 		var color := Color("#e7a6a4") # 陶片：碎的是罐子，颜色跟着罐子走
 		match String(p.get("tint", "")):
@@ -4018,7 +4018,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 			"from": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
 			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
-			"duration": randf_range(0.60, 0.72),
+			"duration": randf_range(0.80, 0.95), # 拉长总时长：桌上停留要看得清
 			"delay": float(i) * 0.09, # 三枚错开弹出，看得清是一枚一枚蹦出来
 			"arc": randf_range(75.0, 125.0),
 			"spin": randf_range(0.0, TAU)
@@ -4044,7 +4044,7 @@ func update_coin_flights(delta: float) -> void:
 
 
 func draw_coin_flights() -> void:
-	## 两段式：前 40% 从猪弹到桌上（小抛物线，落桌即“砸出来的硬币”），后 60% 弧线飞向钱堆
+	## 三段式：弹出（小抛物线落桌）→ 桌上躺一拍（币面朝上，明显可见）→ 弧线飞向钱堆
 	for flight in coin_flights:
 		var delay := float(flight.get("delay", 0.0))
 		var raw_t := (float(flight["elapsed"]) - delay) / float(flight["duration"])
@@ -4055,15 +4055,20 @@ func draw_coin_flights() -> void:
 		var finish: Vector2 = flight["to"]
 		var spin := float(flight["spin"]) + elapsed * 16.0
 		var pos: Vector2
+		var face_on := false # 躺在桌上时币面正对镜头，清晰展示 3D 模型
 		if flight.has("table_spot"):
 			var table_spot: Vector2 = flight["table_spot"]
-			var table_t := 0.40
-			if t < table_t:
-				var k := t / table_t
+			var pop_t := 0.28 # 弹出段结束：落在桌上
+			var rest_t := 0.50 # 桌面停留段结束：起飞
+			if t < pop_t:
+				var k := t / pop_t
 				k = 1.0 - pow(1.0 - k, 2.0) # 弹出缓动：先快后慢落在桌上
-				pos = start.lerp(table_spot, k) + Vector2(0.0, -38.0 * sin(k * PI))
+				pos = start.lerp(table_spot, k) + Vector2(0.0, -42.0 * sin(k * PI))
+			elif t < rest_t:
+				pos = table_spot # 明显地躺在桌上停一拍
+				face_on = true
 			else:
-				var k2 := (t - table_t) / (1.0 - table_t)
+				var k2 := (t - rest_t) / (1.0 - rest_t)
 				var eased := 1.0 - pow(1.0 - k2, 2.0)
 				var control := table_spot.lerp(finish, 0.5) + Vector2(0.0, -90.0)
 				pos = table_spot * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
@@ -4072,7 +4077,8 @@ func draw_coin_flights() -> void:
 			var eased := 1.0 - pow(1.0 - t, 2.0)
 			var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
 			pos = start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
-		draw_burst_coin(pos, spin, 1.0, 17.0, "gold")
+		# 躺桌上时传 spin=0（币面正对镜头）；飞行时加大到 21px 更醒目
+		draw_burst_coin(pos, 0.0 if face_on else spin, 1.0, 21.0, "gold")
 
 
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
