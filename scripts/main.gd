@@ -3215,22 +3215,22 @@ func _make_vignette() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-## 聚光灯遮罩：中央桌面是透明光池，越往外越暗，四角压到近黑（原作那种"只有一盏灯"的氛围）。
+## 聚光灯遮罩：中央桌面是透明光池，越往外越暗，四周保留可见环境（原作那种"一盏灯"的氛围）。
 ## 椭圆光池按 1280×800 比例拉：横半径比竖半径大，正好罩住桌面猪群；smoothstep 过渡不留硬边。
 func _make_spotlight() -> ImageTexture:
 	var w := 192
 	var h := 120
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var ink := Color(0.016, 0.010, 0.006) # 近黑的暖棕：压暗但保留一点木桌色
+	var ink := Color(0.016, 0.010, 0.006) # 暖棕近黑：边缘压暗后仍能看清桌沿和墙面
 	for y in range(h):
 		for x in range(w):
 			var nx := (float(x) + 0.5) / float(w) * 2.0 - 1.0
 			var ny := (float(y) + 0.5) / float(h) * 2.0 - 1.0
-			var dx := nx / 0.80
-			var dy := (ny + 0.03) / 0.76
+			var dx := nx / 1.05
+			var dy := (ny + 0.03) / 1.00
 			var d := sqrt(dx * dx + dy * dy)
-			var t := clampf((d - 0.34) / 0.62, 0.0, 1.0)
-			var a := t * t * (3.0 - 2.0 * t) * 0.96 # 中心全透、边缘近黑
+			var t := clampf((d - 0.30) / 0.72, 0.0, 1.0)
+			var a := t * t * (3.0 - 2.0 * t) * 0.72 # 中心全透、边缘压暗但保留三成可见度
 			img.set_pixel(x, y, Color(ink.r, ink.g, ink.b, a))
 	return ImageTexture.create_from_image(img)
 
@@ -3574,13 +3574,13 @@ func _draw() -> void:
 		draw_popups()
 	draw_coin_flights()
 	build.draw_effects(self) # 卡片2.0：连锁/爆破的闪电连线
-	# 聚光灯：四周压到近黑、桌面中央留一圈亮池，UI 在这之后绘制所以保持清晰。
+	# 聚光灯：四周压暗但保留可见环境、桌面中央留一圈更大的亮池，UI 在这之后绘制所以保持清晰。
 	# 亮池再叠一层暖光，模拟头顶那盏灯把猪和锤子一起照亮；不画实体灯泡（原作只见面光）。
 	if spotlight_tex != null:
 		draw_texture_rect(spotlight_tex, Rect2(0, 0, 1280, 800), false)
 	if glow_tex != null:
-		draw_texture_rect(glow_tex, Rect2(640 - 400, 400 - 310, 800, 620), false,
-			Color(1.0, 0.82, 0.50, 0.22 * bulb_brightness()))
+		draw_texture_rect(glow_tex, Rect2(640 - 500, 400 - 380, 1000, 760), false,
+			Color(1.0, 0.82, 0.50, 0.20 * bulb_brightness()))
 	panel(Rect2(0, 664, 1280, 136), Color(0.06, 0.09, 0.09, 0.24), 0) # 3D 桌面是暖色，底部说明要压一条暗底才看得清
 	if phase == "playing":
 		draw_gamble_hint() # 赌徒心理的实时诱导，放在底部信息栏第一行
