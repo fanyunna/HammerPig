@@ -57,6 +57,6 @@ func _ready() -> void:
 			if m is StandardMaterial3D:
 				m.metallic = 0.25
 				m.roughness = 0.38
-				m.specular = 0.55
+				m.metallic_specular = 0.55
 				if variant == "gold":
 					m.albedo_color = Color(0.96, 0.70, 0.14) # 提饱和：小尺寸下也要一眼看出是金币
