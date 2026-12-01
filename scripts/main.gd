@@ -1854,7 +1854,7 @@ func spawn_wheel_gold_pigs(count: int) -> void:
 			pig3d.append(vp)
 			vp.apply_type(t)
 	popups.append({"position": Vector2(640, 300), "life": 1.6,
-		"text": "金猪降临！每只 +¥200", "color": Color("#ffd76a")})
+		"text": "粉猪降临！每只 +¥200", "color": Color("#ffd76a")})
 	Sound.play("crit")
 
 ## 给金猪挑个落脚处：多采几个候选点，留一个离现有猪群最远的，避免叠在一起

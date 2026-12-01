@@ -37,7 +37,7 @@ const SECTORS := [
 	{"label": "小猪变慢", "color": "#4f8fd0", "desc": "20 秒内小猪刷新与移动变慢"},
 	{"label": "还5张账单", "color": "#5aa860", "desc": "直接偿还最便宜的 5 张账单"},
 	{"label": "小猪变快", "color": "#9a6ad0", "desc": "10 秒内小猪刷新与移动加快"},
-	{"label": "金猪降临", "color": "#e07840", "desc": "生成 5 只金猪，每砸中一只 +¥200"},
+	{"label": "金猪降临", "color": "#e07840", "desc": "生成 5 只粉猪，每砸中一只 +¥200"},
 ]
 
 var main # 主游戏节点（main.gd），setup() 注入
@@ -196,12 +196,13 @@ func score_multiplier() -> float:
 	return 2.0 if double_left > 0.0 else 1.0
 
 
-## 转盘金猪的种类描述：体型与普通猪一致（scale 1.0），金色 + 自发光
+## 转盘奖励猪：只保留粉猪外观（用户要求桌上只有粉猪），金光环和 +¥200 奖励不变。
+## id 用 piggy 让它走粉猪贴图材质；wheel_gold 标志仍由 main.gd 挂在 pig 字典上结算。
 func gold_pig_type() -> Dictionary:
-	return {"id": "wheel_gold", "label": "转盘金猪", "hp": 1, "value": GOLD_PIG_VALUE,
+	return {"id": "piggy", "label": "转盘粉猪", "hp": 1, "value": GOLD_PIG_VALUE,
 		"speed": 1.0, "scale": 1.0, "glow": true,
-		"color": "#ffd76a", "accent": "#e8b23a", "eye": "#5a3a10",
-		"blush": "#ffe9a8", "rough": 0.3}
+		"color": "#f2999b", "accent": "#e79aa0", "eye": "#2f2a29",
+		"blush": "#f2a0a4", "rough": 0.55}
 
 
 func _grant(reason: String) -> void:
