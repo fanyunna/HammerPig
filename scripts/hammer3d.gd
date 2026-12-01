@@ -13,7 +13,8 @@ const GRIP_ASSET := "res://assets/models/hammer_grip.glb"
 static var use_grip_asset := true
 static var grip_scale := 0.72
 static var grip_yaw_deg := -25.0 # 头在右上、臂伸左下，对齐原作构图
-static var grip_pitch_deg := -55.0 # 待机：锤头翘起在上方（3/4 视角）；砸击时由 main.gd 抡到 +90（锤头甩到下方圆面拍桌）
+static var grip_pitch_deg := -55.0 # 待机：锤头翘起在上方（3/4 视角）；砸击时由 main.gd 驱动 yaw/roll 完成挥砸
+static var grip_roll_deg := 0.0 # 屏面内绕纵轴的旋转：砸击末端把圆打击面转到贴桌朝向
 
 
 func _pose_fist(skel: Skeleton3D) -> void:
@@ -152,16 +153,16 @@ func _build_grip_asset() -> void:
 	holder.name = "GripHolder"
 	holder.scale = Vector3.ONE * grip_scale
 	# Blender 俯视平面（XY）导出为 glTF 的 XZ 平面，正好与游戏俯视相机（屏幕右=+X，屏幕上=-Z）对齐
-	holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, 0.0)
+	holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, grip_roll_deg)
 	add_child(holder)
 	holder.add_child(grip)
 
 var _holder: Node3D
 
 func _process(_delta: float) -> void:
-	## 每帧同步角度，main.gd 可以在挥锤时实时改 grip_pitch_deg 做"抬锤-砸下"
+	## 每帧同步角度，main.gd 可以在挥锤时实时改 pitch/yaw/roll 做"抬锤-挥砸"
 	if _holder != null:
-		_holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, 0.0)
+		_holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, grip_roll_deg)
 
 
 func _build_obj_hammer() -> void:

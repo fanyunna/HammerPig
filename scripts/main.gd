@@ -3708,18 +3708,23 @@ func draw_hammer() -> void:
 		# 握点取柄的下段（不是末端）：柄尾要露在拳头外面，"握着"才看得懂
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
-		# 抬锤-砸下：待机翘起（pitch=-55，锤头在上方 3/4 视角），点击后锤头沿弧线
-		# 抡下去：-55 → 0（抡平）→ +90（拳头举在上方、锤头甩到下方圆面拍在桌上）。
-		# 实测：正 pitch 才是把锤头往桌面方向砸（负 pitch 是原地立起/躺倒）。
-		hammer3d.grip_pitch_deg = lerpf(-55.0, 90.0, punch)
+		# 挥锤下砸（对齐原作 contact 帧）：pitch 全程保持翘起不变（杜绝"向前倾倒/翻转"），
+		# 只转 yaw 让锤头以手为支点沿屏面圆弧从上（10点半）经左（9点）挥到正下（6点）最低点，
+		# 圆打击面朝下压在目标上；羊角爪翘起避开。UV 锚定保证圆面全程钉在准心上。
+		hammer3d.grip_pitch_deg = -55.0
+		hammer3d.grip_yaw_deg = lerpf(-25.0, 155.0, punch)
 		const HS := 380.0
-		# 对齐 UV 随姿态插值（两组均为 uv_probe 实测）：翘起(punch=0, pitch=-55) / 砸实(punch=1, pitch=+90)
-		const FIST_UP := Vector2(0.426, 0.583)
-		const FIST_FLAT := Vector2(0.509, 0.406)
-		const FACE_UP := Vector2(0.420, 0.225)   # 圆打击面中心：真正砸中猪的位置
-		const FACE_FLAT := Vector2(0.262, 0.672)
-		var fist_uv := FIST_UP.lerp(FIST_FLAT, punch)
-		var face_uv := FACE_UP.lerp(FACE_FLAT, punch)
+		# 圆打击面 UV 随 yaw 走圆弧（直线插值会切角脱靶）：5 个 yaw 关键帧
+		# (-25/20/65/110/155) 分段线性插值，均为 uv_probe 十字实测。
+		const FACE_KEYS := [
+			Vector2(0.420, 0.225), Vector2(0.240, 0.344), Vector2(0.223, 0.555),
+			Vector2(0.332, 0.742), Vector2(0.557, 0.762),
+		]
+		const FIST_UP := Vector2(0.426, 0.583) # 拳头 UV（在锚点恒等式里相消，不参与定位）
+		var seg := clampf(punch * 4.0, 0.0, 3.999)
+		var fi := int(seg)
+		var face_uv: Vector2 = FACE_KEYS[fi].lerp(FACE_KEYS[fi + 1], seg - float(fi))
+		var fist_uv := FIST_UP
 		var anchor := hammer_position + AIM_OFFSET # 命中判定点
 		if over:
 			anchor += Vector2(58, 46)

@@ -35,6 +35,7 @@ func _cross(img: Image, uv: Vector2, col: Color) -> void:
 func run() -> void:
 	Hammer3D.grip_pitch_deg = _arg("pitch", 0.0)
 	Hammer3D.grip_yaw_deg = _arg("yaw", -25.0)
+	Hammer3D.grip_roll_deg = _arg("roll", 0.0)
 	Hammer3D.grip_scale = _arg("scale", 0.72)
 	var h := Hammer3D.new()
 	h.size = Vector2i(512, 512)
