@@ -2760,7 +2760,7 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 		var vy := -randf_range(0.45, 1.0) * speed
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
 			"life": randf_range(1.0, 1.5) if not is_coin else randf_range(0.6, 1.0), "coin": is_coin, "tint": kind,
-			"size": randf_range(0.8, 1.35) if not is_coin else 1.0,
+			"size": randf_range(1.2, 1.9) if not is_coin else 1.0,
 			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
 
 
@@ -2774,7 +2774,7 @@ func spawn_hit_shards(center: Vector2, tint := "") -> void:
 		var vy := -randf_range(0.4, 0.9) * speed
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
 			"life": randf_range(0.5, 0.8), "coin": false, "tint": tint,
-			"size": randf_range(0.7, 1.0),
+			"size": randf_range(1.0, 1.4),
 			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0)})
 
 

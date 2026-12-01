@@ -58,7 +58,7 @@
   "burst_coin_base": 5,
   "burst_coin_per": 6,
   "burst_coin_max": 10,
-  "burst_shards": 14,
+  "burst_shards": 20,
   "shake_intensity": 4.0,
   "combo_pitch_step": 0.05,
   "hit_stop_hit": 0.06,
