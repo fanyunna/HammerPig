@@ -226,6 +226,7 @@ var end_reason := "" # "target" / "exhausted"
 var font: Font = SystemFont.new() # Font 基类：可换成 FontFile 加载得意黑
 
 var pig_tex: Dictionary = {} # 猪贴图：id → Texture2D（缺的键 = 素材还没生成，静默回退原路径）
+var pig_cover_tex: Texture2D = null # 标题封面的猪：用 3D 雕塑渲染图（piggy_3d_cover.png），旧 AI 素材只作缺失兜底
 var hammer_tex: Texture2D = null # 握锤的手贴图；null = 用回 3D 锤
 var bg_tex: Texture2D = null # 西部酒馆背景；null = 用回纯色底
 var pig3d: Array[Pig3D] = [] # 每只猪一个 SubViewport（3D）
@@ -317,6 +318,9 @@ func _load_art_textures() -> void:
 		var tex := _load_png_texture(ART_DIR + String(PIG_TEXTURE_FILES[id]) + ".png")
 		if tex != null:
 			pig_tex[id] = tex
+	pig_cover_tex = _load_png_texture(ART_DIR + "piggy_3d_cover.png") # 3D 雕塑粉猪封面
+	if pig_cover_tex == null:
+		pig_cover_tex = pig_tex.get("piggy") # 渲染图缺失时退回旧素材
 	hammer_tex = _load_png_texture(ART_DIR + "hammer_hand.png")
 	bg_tex = _load_png_texture(ART_DIR + "bg_western.png")
 	bulb_tex = _load_png_texture(ART_DIR + "bulb_lit.png")
@@ -3329,7 +3333,7 @@ func draw_intro() -> void:
 	draw_set_transform(Vector2(940, 560), 0.0, Vector2(1.0, 0.23))
 	draw_circle(Vector2.ZERO, 146.0, Color("#170e0a99"))
 	draw_set_transform(Vector2.ZERO)
-	var pig_cover: Texture2D = pig_tex.get("piggy")
+	var pig_cover: Texture2D = pig_cover_tex
 	if pig_cover != null:
 		draw_cover_texture(pig_cover, Vector2(921, 445), 308.0)
 	if hammer_tex != null:
