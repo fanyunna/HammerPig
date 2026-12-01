@@ -15,7 +15,8 @@ const VIEW_SIZE := 192
 ## 调试时截图脚本可改 pig3d.cam_pitch_override 一次跑多个角度对照。
 const CAM_PITCH := 0.78 # 45°：桌面 desk3d 是 62°，但太陡会把整张脸压到画面底边——45° 眼珠/鼻孔才可读
 const CAM_DIST := 4.949 # 相机到目标点的距离
-const BANK_ASSET := "res://assets/models/pig_bank.glb" # 用户雕塑的存钱罐（2.8万面，脸朝 +Z，条纹烘在顶点色里）
+const BANK_ASSET := "res://assets/models/pig_bank.glb" # 用户雕塑的存钱罐（2.8万面，脸朝 +Z；UV+4096 烘焙贴图，条纹另烘在顶点色里）
+const PINK_ALBEDO := "res://assets/models/pig_bank_albedo.webp" # 雕塑自带 albedo：粉猪用它，怒眉/眼珠/鼻孔都是画上去的
 const BANK_SCALE := 1.45 # 雕塑在视口里的整体缩放（1.32 用户仍嫌小；1.45+眼珠细节无裁边）
 static var cam_pitch_override := 0.0
 
@@ -44,6 +45,8 @@ var _hat: Node3D # 西部牛仔帽（pig_types 里 "hat": true 才显示）
 var _bandana: Node3D # 红三角巾（"bandana": true）
 var _star: Node3D # 胸前警长星（"star": true）
 var _body_base_scale := Vector3(1.13, 0.99, 1.04) # 轻微不对称，手工陶器不会是完美椭球
+var _detail_parts: Array[MeshInstance3D] = [] # 程序化瞳孔/鼻孔：粉猪用贴图里的细节，要隐藏这些球
+static var _pink_tex: Texture2D # 雕塑自带 albedo（4096 烘焙：怒眉/眼珠/鼻孔/耳内粉）
 static var _grain_tex: ImageTexture # 雕刻颗粒法线贴图（8 只猪共用一份）
 static var _pig_glaze_tex: ImageTexture # 旧陶瓷釉面+磨损掉漆贴图（全部猪共用一份）
 var _base_color := Color("#f2999b") # 陶瓷粉（原 #f7c2bf 太淡发白，用户要求加深）
@@ -314,14 +317,18 @@ func _build_bank(parent: Node3D) -> void:
 	pupil_mesh.radial_segments = 16
 	pupil_mesh.rings = 8
 	for sx in [-0.188, 0.188]:
-		_part(bank, pupil_mesh, _eye_mat, Vector3(sx, 0.17, 0.90))
+		_detail_parts.append(_part(bank, pupil_mesh, _eye_mat, Vector3(sx, 0.17, 0.90)))
 	var nostril_mesh := SphereMesh.new()
 	nostril_mesh.radius = 0.065
 	nostril_mesh.height = 0.13
 	nostril_mesh.radial_segments = 12
 	nostril_mesh.rings = 6
 	for sx in [-0.105, 0.105]:
-		_part(bank, nostril_mesh, _eye_mat, Vector3(sx, -0.05, 0.92))
+		_detail_parts.append(_part(bank, nostril_mesh, _eye_mat, Vector3(sx, -0.05, 0.92)))
+
+	# 粉猪用雕塑自带贴图（怒眉/眼珠/鼻孔画在 4096 图里，比几何球精致）；其余猪种纯色换皮
+	if _pink_tex == null:
+		_pink_tex = load(PINK_ALBEDO) as Texture2D
 
 	# 投币口上插着的硬币：雕塑自带投币口凹槽（头顶 y≈0.66），金币插在上面一眼看出是存钱罐
 	var gold_mat := _ceramic(Color("#e0b552"), 0.4, false) # 哑光黄铜
@@ -437,7 +444,17 @@ func apply_type(t: Dictionary) -> void:
 	_blush_mat.albedo_color = _color(t, "blush", "#f2a0a4")
 	_root3d.scale = Vector3.ONE * float(t.get("scale", 1.0))
 
-	if bool(t.get("striped", false)): # 搪瓷条纹烘在顶点色里（雕塑无 UV，贴图路线不可用）
+	if id == "piggy" and _pink_tex != null:
+		# 粉猪用用户 GLB 自带的 4096 烘焙贴图：怒眉/眼珠/鼻孔/耳内粉都画在图上，
+		# 比程序化球精致。albedo_color 保持纯白不染贴图；受击压暗走灰色乘法。
+		_body_mat.albedo_texture = _pink_tex
+		_body_mat.vertex_color_use_as_albedo = false
+		_base_color = Color.WHITE
+		_hurt_color = Color(0.72, 0.72, 0.72)
+		_body_mat.albedo_color = Color.WHITE
+		for part in _detail_parts: # 贴图已有五官，程序化瞳孔/鼻孔球不能叠加
+			part.visible = false
+	elif bool(t.get("striped", false)): # 搪瓷条纹烘在顶点色里
 		# 顶点色已带真实条纹色（奶油白/青灰），albedo 用纯白让顶点色原样显示；
 		# 受击压暗走 albedo 乘法：白色=不改变条纹，变灰=整猪跟着变暗
 		_base_color = Color.WHITE
@@ -445,10 +462,14 @@ func apply_type(t: Dictionary) -> void:
 		_body_mat.vertex_color_use_as_albedo = true
 		_body_mat.albedo_texture = null
 		_body_mat.albedo_color = Color.WHITE
+		for part in _detail_parts:
+			part.visible = true
 	else:
 		_body_mat.vertex_color_use_as_albedo = false
-		_body_mat.albedo_texture = null # 雕塑无 UV：釉面/条纹贴图采样会塌成单点，一律关掉
+		_body_mat.albedo_texture = null # 纯色换皮：贴图是粉色烘焙的，不能让金猪/黑猪染上粉
 		_body_mat.albedo_color = _base_color
+		for part in _detail_parts:
+			part.visible = true
 
 	if bool(t.get("glass", false)):
 		_glassify(_body_mat, float(t.get("alpha", 0.42)))
