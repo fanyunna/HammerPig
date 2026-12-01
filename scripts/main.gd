@@ -3988,6 +3988,19 @@ func balance_coin_total(balance: float) -> int:
 
 
 func draw_balance_coin(center: Vector2, radius: float, is_top: bool) -> void:
+	# 钱堆也用用户的 3D 金币模型纹理：纵向压扁堆出摞起来的透视感
+	var viewport: SubViewport = coin3d_gold
+	if viewport == null:
+		_draw_balance_coin_2d(center, radius, is_top)
+		return
+	var d: float = radius * 2.0 * (256.0 / 230.0)
+	var tex := viewport.get_texture()
+	draw_set_transform(center, 0.0, Vector2(1.0, 0.48))
+	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false)
+	draw_set_transform(Vector2.ZERO)
+
+
+func _draw_balance_coin_2d(center: Vector2, radius: float, is_top: bool) -> void:
 	draw_set_transform(center, 0.0, Vector2(1.0, 0.48))
 	draw_circle(Vector2(0, 2.0), radius, Color("#805013"))
 	draw_circle(Vector2.ZERO, radius * 0.92, Color("#d69a29"))
