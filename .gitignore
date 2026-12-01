@@ -13,6 +13,6 @@ HammerPig/
 03-工程项目/
 # 建模迭代中间产物
 assets/models/*.py
-assets/models/hand_structure_review_views_*/
+assets/models/hand_structure_review_views*/
 crop_*.png
 crop_*.png.import
