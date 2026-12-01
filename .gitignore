@@ -6,3 +6,13 @@ tmp_*.png
 tmp_*.png.import
 *.blend1
 
+
+# 用户资料副本目录（不入库，2026-12-01 确认）
+HammerPig/
+01-团队协作/
+03-工程项目/
+# 建模迭代中间产物
+assets/models/*.py
+assets/models/hand_structure_review_views_*/
+crop_*.png
+crop_*.png.import
