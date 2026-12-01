@@ -16,7 +16,7 @@ const VIEW_SIZE := 192
 const CAM_PITCH := 1.047 # 60°：与桌面 62° 接近，保留一点猪的立体轮廓。
 const CAM_DIST := 4.949 # 相机到目标点的距离
 const BANK_ASSET := "res://assets/models/pig_bank.glb" # 用户雕塑的存钱罐（2.8万面，脸朝 +Z，条纹烘在顶点色里）
-const BANK_SCALE := 1.12 # 雕塑在视口里的整体缩放（原尺寸深度 2.0，画面里占比偏小）
+const BANK_SCALE := 1.32 # 雕塑在视口里的整体缩放（1.12 时画面占比偏小，用户要求放大）
 static var cam_pitch_override := 0.0
 
 
@@ -46,7 +46,7 @@ var _star: Node3D # 胸前警长星（"star": true）
 var _body_base_scale := Vector3(1.13, 0.99, 1.04) # 轻微不对称，手工陶器不会是完美椭球
 static var _grain_tex: ImageTexture # 雕刻颗粒法线贴图（8 只猪共用一份）
 static var _pig_glaze_tex: ImageTexture # 旧陶瓷釉面+磨损掉漆贴图（全部猪共用一份）
-var _base_color := Color("#f7c2bf") # 陶瓷粉
+var _base_color := Color("#f2999b") # 陶瓷粉（原 #f7c2bf 太淡发白，用户要求加深）
 var _hurt_color := Color("#d98f95") # 裂了以后暗一号
 
 
@@ -407,7 +407,7 @@ func _build_western(parent: Node3D) -> void:
 ## t 是 balance.json 里 pig_types 的一项（空字典 = 用默认的脏粉釉面陶猪）。
 func apply_type(t: Dictionary) -> void:
 	var id := String(t.get("id", "piggy"))
-	_base_color = _color(t, "color", "#f7c2bf")
+	_base_color = _color(t, "color", "#f2999b")
 	# 玻璃罐的透明度要写进 _base_color：update_visual 每帧都拿 _base_color 覆盖材质颜色，
 	# 只改材质的话第一帧之后就被刷回不透明了
 	_base_color.a = float(t.get("alpha", 0.42)) if bool(t.get("glass", false)) else 1.0
