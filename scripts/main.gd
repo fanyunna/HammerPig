@@ -126,6 +126,8 @@ var bills_fx # 账单效果：电费停电 / 信用卡利息 / 房租催收（Bi
 const Coin3DScript := preload("res://scripts/coin3d.gd") # 用户的雕塑硬币（金/银）3D 渲染器
 var coin3d_gold # 金币纹理：飞向账堆的余额币
 var coin3d_silver # 银币纹理：砸猪时爆出的小币
+var coin3d_gold_back # 金币背面：掉落币正反面混搭
+var coin3d_silver_back # 银币背面：掉落币正反面混搭
 var hammer3d # 独立透明视口中的立体锤光标
 var earned_total := 0 # 本局累计赚到的钱（房租催收按它跨阈值触发）
 var last_observed_score := 0
@@ -297,6 +299,14 @@ func _ready() -> void:
 		coin3d_silver = Coin3DScript.new()
 		coin3d_silver.variant = "silver"
 		add_child(coin3d_silver)
+		coin3d_gold_back = Coin3DScript.new()
+		coin3d_gold_back.variant = "gold"
+		coin3d_gold_back.back_face = true
+		add_child(coin3d_gold_back)
+		coin3d_silver_back = Coin3DScript.new()
+		coin3d_silver_back.variant = "silver"
+		coin3d_silver_back.back_face = true
+		add_child(coin3d_silver_back)
 	reset_game()
 
 
@@ -1284,6 +1294,16 @@ func _process(delta: float) -> void:
 		coin3d_silver = Coin3DScript.new()
 		coin3d_silver.variant = "silver"
 		add_child(coin3d_silver)
+	if coin3d_gold_back == null and not DisplayServer.get_name().contains("headless"):
+		coin3d_gold_back = Coin3DScript.new()
+		coin3d_gold_back.variant = "gold"
+		coin3d_gold_back.back_face = true
+		add_child(coin3d_gold_back)
+	if coin3d_silver_back == null and not DisplayServer.get_name().contains("headless"):
+		coin3d_silver_back = Coin3DScript.new()
+		coin3d_silver_back.variant = "silver"
+		coin3d_silver_back.back_face = true
+		add_child(coin3d_silver_back)
 	if wheel != null and wheel.is_open(): # 转盘弹窗：整局暂停（猪停刷、不能砸）；转盘自己的 _process 继续转
 		queue_redraw()
 		return
@@ -2763,7 +2783,9 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			"coin": is_coin, "tint": kind,
 			"coin_variant": "gold" if i % 5 < 3 else "silver", # 撒出的钱三金两银，每批两种都看得见
 			"size": shard_size,
-			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
+			"coin_back": i % 5 == 4, # 每批一枚背面朝上，掉落的币不能全是同一面
+			"spin": randf_range(0.25, 1.35) if is_coin else randf_range(0.0, TAU),
+			"spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
 		particles[particles.size() - 1].merge(shard_data)
 
 
@@ -2970,9 +2992,11 @@ func draw_gamble_coin() -> void:
 ## 齿边和"¥"留给桌上/抛起的那几枚 —— 它们在镜头前停着，弹出去的金币是看不清细节的。
 ## 每枚省 13 次绘制，狂热时满桌金币才不会掉帧。sx 是横向压缩，模拟绕竖轴翻滚。
 # Airborne coins: solid rim, embossed face and highlights that change on rotation.
-func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver") -> void:
-	# 用户雕塑的 3D 硬币（银/金）渲成纹理绘制；headless 没有渲染视口时回退到 2D 手绘币
-	var viewport: SubViewport = coin3d_silver if variant == "silver" else coin3d_gold
+func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver", back_face := false) -> void:
+	# 用户雕塑的 3D 硬币（银/金、正/反）渲成纹理绘制；headless 没有渲染视口时回退到 2D 手绘币
+	var front: SubViewport = coin3d_silver if variant == "silver" else coin3d_gold
+	var back: SubViewport = coin3d_silver_back if variant == "silver" else coin3d_gold_back
+	var viewport: SubViewport = back if back_face else front
 	if viewport == null:
 		_draw_burst_coin_2d(c, spin, alpha, coin_radius)
 		return
@@ -3529,8 +3553,9 @@ func _draw() -> void:
 			pp += Vector2(shake_x, shake_y)
 		var alpha: float = minf(1.0, p.life * 2.0) # 最后半秒淡出，不然是一堆碎片凭空消失
 		if p.coin:
-			# 砸猪爆出的撒币金/银混搭：两种雕塑币都渲得清楚，别再满屏只有金色
-			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 13.0, String(p.get("coin_variant", "silver")))
+			# 砸猪爆出的撒币金/银、正/反混搭：每枚初相不同，落桌过程持续翻滚
+			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 11.0,
+				String(p.get("coin_variant", "silver")), bool(p.get("coin_back", false)))
 			continue
 		var color: Color = p.get("shard_color", Color("#f4b3b0"))
 		var shard_scale := float(p.get("size", 1.0))
@@ -4149,13 +4174,15 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 		assigned += portion
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
 		var target := MONEY_STACK_POS - Vector2(0.0, float(slot) * 5.2)
-		# 桌面落点：从猪身朝屏幕下方弹开，落在猪前面的桌上（明显可见）
-		var table_spot: Vector2 = origin + Vector2(randf_range(-70.0, 70.0), randf_range(45.0, 85.0))
+		# 桌面落点：三枚横向错开，避免叠成一坨看不清各自的朝向
+		var table_spot: Vector2 = origin + Vector2(float(i - 1) * 34.0 + randf_range(-16.0, 16.0), randf_range(45.0, 85.0))
 		coin_flights.append({
 			"from": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
 			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
 			"variant": "silver" if i % 3 == 2 else "gold", # 三枚里一枚银两枚金
+			"table_spin": float([0.0, 1.0, -0.95][i]) + randf_range(-0.12, 0.12), # 正面/左倾/右倾，侧倾但还能看清币面
+			"back": i == 1, # 一枚背面朝上
 			"duration": randf_range(1.00, 1.15), # 再拉长总时长：桌上停留约 0.4s
 			"delay": float(i) * 0.09, # 三枚错开弹出，看得清是一枚一枚蹦出来
 			"arc": randf_range(75.0, 125.0),
@@ -4215,8 +4242,9 @@ func draw_coin_flights() -> void:
 			var eased := 1.0 - pow(1.0 - t, 2.0)
 			var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
 			pos = start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
-		# 躺桌上时传 spin=0（币面正对镜头）；飞行时加大到 27px 更醒目
-		draw_burst_coin(pos, 0.0 if face_on else spin, 1.0, 27.0, String(flight.get("variant", "gold")))
+		# 飞行中持续翻滚；落桌后每枚保留自己的朝向（正/反、倾斜各异），19px 比猪小一圈才合理
+		var render_spin: float = float(flight.get("table_spin", 0.0)) if face_on else spin
+		draw_burst_coin(pos, render_spin, 1.0, 19.0, String(flight.get("variant", "gold")), bool(flight.get("back", false)))
 
 
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
