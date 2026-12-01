@@ -3586,11 +3586,8 @@ func _draw() -> void:
 func draw_pig(pig: Dictionary, index: int) -> void:
 	if bool(pig.get("wheel_gold", false)):
 		_draw_gold_aura(pig) # 金猪的自发光光晕画在身后，和普通猪一眼区分
-	var t: Dictionary = pig.get("type", {})
-	var tex: Texture2D = pig_tex.get(String(t.get("id", "piggy")))
-	if tex != null: # 有贴图走贴图：AI 素材替掉图元 3D 模型
-		draw_pig_sprite(pig, tex)
-		return
+	# 游戏内一律用 3D 雕塑猪（用户建模的 7 猪种）；AI 素材图只留给标题封面（pig_cover），
+	# 不再当游戏内形象：旧图和雕塑混桌会像两个画风乱炖。
 	if use_3d and index < pig3d.size():
 		var s := pig_size() / 190.0 # 阴影 / 裂纹 / 抖动幅度都按绘制尺寸等比缩放
 		var pos: Vector2 = pig.position + PIG3D_OFFSET
