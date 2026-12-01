@@ -2761,6 +2761,7 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
 			"life": randf_range(1.0, 1.5) if not is_coin else randf_range(0.6, 1.0),
 			"coin": is_coin, "tint": kind,
+			"coin_variant": "gold" if i % 5 < 3 else "silver", # 撒出的钱三金两银，每批两种都看得见
 			"size": shard_size,
 			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
 		particles[particles.size() - 1].merge(shard_data)
@@ -3528,8 +3529,8 @@ func _draw() -> void:
 			pp += Vector2(shake_x, shake_y)
 		var alpha: float = minf(1.0, p.life * 2.0) # 最后半秒淡出，不然是一堆碎片凭空消失
 		if p.coin:
-			# 砸猪爆出的撒币也用清晰的 3D 金币（用户反馈银色小币看着像灰点）
-			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 13.0, "gold")
+			# 砸猪爆出的撒币金/银混搭：两种雕塑币都渲得清楚，别再满屏只有金色
+			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 13.0, String(p.get("coin_variant", "silver")))
 			continue
 		var color: Color = p.get("shard_color", Color("#f4b3b0"))
 		var shard_scale := float(p.get("size", 1.0))
@@ -4097,7 +4098,9 @@ func draw_table_money_stack() -> void:
 	draw_set_transform(Vector2.ZERO)
 	for layer in range(total_coins):
 		var center := base - Vector2(0.0, float(layer) * 5.2)
-		draw_balance_coin(center, 16.0 + coin_land_pulse * 1.2, layer == total_coins - 1)
+		# 钱堆也金银相间：每三层夹一枚银币，最顶上也是银币，一眼能看出两种钱
+		var coin_variant := "silver" if layer % 3 == 1 or layer == total_coins - 1 else "gold"
+		draw_balance_coin(center, 16.0 + coin_land_pulse * 1.2, layer == total_coins - 1, coin_variant)
 	var label_y := base.y - float(maxi(total_coins, 1)) * 5.2 - 10.0
 	text_fit_center("¥" + str(score), base.x, label_y, 18, 100.0, Color("#ffe092"))
 
@@ -4108,9 +4111,9 @@ func balance_coin_total(balance: float) -> int:
 	return clampi(ceili(log(balance + 1.0) * 1.5), 1, 12)
 
 
-func draw_balance_coin(center: Vector2, radius: float, is_top: bool) -> void:
-	# 钱堆也用用户的 3D 金币模型纹理：纵向压扁堆出摞起来的透视感
-	var viewport: SubViewport = coin3d_gold
+func draw_balance_coin(center: Vector2, radius: float, is_top: bool, variant := "gold") -> void:
+	# 钱堆也用用户的 3D 硬币模型纹理：纵向压扁堆出摞起来的透视感
+	var viewport: SubViewport = coin3d_silver if variant == "silver" else coin3d_gold
 	if viewport == null:
 		_draw_balance_coin_2d(center, radius, is_top)
 		return
@@ -4152,6 +4155,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 			"from": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
 			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
+			"variant": "silver" if i % 3 == 2 else "gold", # 三枚里一枚银两枚金
 			"duration": randf_range(1.00, 1.15), # 再拉长总时长：桌上停留约 0.4s
 			"delay": float(i) * 0.09, # 三枚错开弹出，看得清是一枚一枚蹦出来
 			"arc": randf_range(75.0, 125.0),
@@ -4212,7 +4216,7 @@ func draw_coin_flights() -> void:
 			var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
 			pos = start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
 		# 躺桌上时传 spin=0（币面正对镜头）；飞行时加大到 27px 更醒目
-		draw_burst_coin(pos, 0.0 if face_on else spin, 1.0, 27.0, "gold")
+		draw_burst_coin(pos, 0.0 if face_on else spin, 1.0, 27.0, String(flight.get("variant", "gold")))
 
 
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
