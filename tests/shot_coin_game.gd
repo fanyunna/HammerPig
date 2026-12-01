@@ -25,16 +25,18 @@ func run() -> void:
 	game.story_page = 99
 	game.story_t = 999.0
 	game.phase = "playing"
-	# 注入 3 枚飞行中的金币（飞向右上角账堆的不同弧线相位）
+	# 注入 3 枚金币的三种相位：弹出中 / 已落在桌上 / 正飞向钱堆
 	Engine.time_scale = 0.01
-	var duration := 0.6
+	var duration := 0.66
+	var phases := [0.20, 0.38, 0.85]
 	for i in range(3):
 		game.coin_flights.append({
 			"from": Vector2(420 + i * 40, 480 + i * 20),
+			"table_spot": Vector2(460 + i * 70, 560 + i * 10),
 			"to": Vector2(1018, 190 - i * 5),
-			"value": 10, "elapsed": duration * (0.35 + 0.2 * i),
-			"duration": duration, "arc": 100.0,
-			"spin": float(i) * 2.1,
+			"value": 10, "elapsed": duration * phases[i] + i * 0.09,
+			"duration": duration, "delay": i * 0.09,
+			"arc": 100.0, "spin": float(i) * 2.1,
 		})
 	# 注入 5 枚爆开的银币（砸猪撒币的粒子）
 	for i in range(5):

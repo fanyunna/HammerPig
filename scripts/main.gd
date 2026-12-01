@@ -4004,17 +4004,23 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 	var displayed_total := balance_coin_total(hud_coin_balance)
 	var pending_count := coin_flights.size()
 	var target_total := balance_coin_total(float(score))
-	var count := clampi(target_total - displayed_total - pending_count, 1, 4)
+	# 每次砸猪固定弹 3 枚：先落在桌上一拍，再飞向钱堆（用户要求砸币要看得见）
+	var count := 3
 	var assigned := 0
 	for i in range(count):
 		var portion := int(value / count) if i < count - 1 else value - assigned
 		assigned += portion
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
 		var target := MONEY_STACK_POS - Vector2(0.0, float(slot) * 5.2)
+		# 桌面落点：从猪身朝屏幕下方弹开，落在猪前面的桌上（明显可见）
+		var table_spot: Vector2 = origin + Vector2(randf_range(-70.0, 70.0), randf_range(45.0, 85.0))
 		coin_flights.append({
 			"from": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
+			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
-			"duration": randf_range(0.48, 0.72), "arc": randf_range(75.0, 125.0),
+			"duration": randf_range(0.60, 0.72),
+			"delay": float(i) * 0.09, # 三枚错开弹出，看得清是一枚一枚蹦出来
+			"arc": randf_range(75.0, 125.0),
 			"spin": randf_range(0.0, TAU)
 		})
 
@@ -4038,14 +4044,35 @@ func update_coin_flights(delta: float) -> void:
 
 
 func draw_coin_flights() -> void:
+	## 两段式：前 40% 从猪弹到桌上（小抛物线，落桌即“砸出来的硬币”），后 60% 弧线飞向钱堆
 	for flight in coin_flights:
-		var t := clampf(float(flight["elapsed"]) / float(flight["duration"]), 0.0, 1.0)
-		var eased := 1.0 - pow(1.0 - t, 2.0)
+		var delay := float(flight.get("delay", 0.0))
+		var raw_t := (float(flight["elapsed"]) - delay) / float(flight["duration"])
+		if raw_t <= 0.0:
+			continue # 还没轮到这枚弹出
+		var t := clampf(raw_t, 0.0, 1.0)
 		var start: Vector2 = flight["from"]
 		var finish: Vector2 = flight["to"]
-		var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
-		var pos := start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
-		draw_burst_coin(pos, float(flight["spin"]) + elapsed * 16.0, 1.0, 17.0, "gold")
+		var spin := float(flight["spin"]) + elapsed * 16.0
+		var pos: Vector2
+		if flight.has("table_spot"):
+			var table_spot: Vector2 = flight["table_spot"]
+			var table_t := 0.40
+			if t < table_t:
+				var k := t / table_t
+				k = 1.0 - pow(1.0 - k, 2.0) # 弹出缓动：先快后慢落在桌上
+				pos = start.lerp(table_spot, k) + Vector2(0.0, -38.0 * sin(k * PI))
+			else:
+				var k2 := (t - table_t) / (1.0 - table_t)
+				var eased := 1.0 - pow(1.0 - k2, 2.0)
+				var control := table_spot.lerp(finish, 0.5) + Vector2(0.0, -90.0)
+				pos = table_spot * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
+		else:
+			# 旧数据兜底：无桌面落点时保持原来的单段弧线
+			var eased := 1.0 - pow(1.0 - t, 2.0)
+			var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
+			pos = start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
+		draw_burst_coin(pos, spin, 1.0, 17.0, "gold")
 
 
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
