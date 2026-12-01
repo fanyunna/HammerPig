@@ -90,7 +90,7 @@ func _build_frame() -> void:
 	var plaque_material := _mat(Color("#d78987"), 0.05, 0.5)
 	_box(self, "PigSectionPlaque", Vector3(1.22, 0.22, 0.06), Vector3(0, 2.60, 0.43), wood_dark, 0.02)
 	_box(self, "PigSectionPlaqueFace", Vector3(1.14, 0.16, 0.025), Vector3(0, 2.60, 0.475), plaque_material, 0.015)
-	_label("PigSectionLabel", "七种小猪", Vector3(0, 2.585, 0.495), 0.055, Color("#fff0cf"))
+	_label("PigSectionLabel", "三种小猪", Vector3(0, 2.585, 0.495), 0.055, Color("#fff0cf"))
 
 	# Thin brass rails and corner studs add a shop/display-case finish.
 	_box(self, "TopGoldTrim", Vector3(2.74, 0.025, 0.025), Vector3(0, 2.43, 0.405), brass, 0.008)
@@ -136,28 +136,24 @@ func _build_goods() -> void:
 
 
 func _build_pig_goods(shelf_levels: Array[float]) -> void:
-	# 七种实际游戏猪铺满三层货架，收益来自 balance.json。
-	var groups := [["piggy", "stripe"], ["mini", "gold"], ["debt", "glass", "fat"]]
+	# 当前三种猪各占一层：粉猪开局可用，木纹猪/波点猪要花钱解锁；收益来自 balance.json。
+	var groups := [["piggy"], ["wood"], ["dots"]]
 	for row in range(groups.size()):
 		var ids: Array = groups[row]
 		var shelf_y: float = shelf_levels[row]
-		var crowded := ids.size() == 3
-		var positions := [-0.70, 0.70] if not crowded else [-0.84, 0.0, 0.84]
-		var pig_scale := 0.22 if not crowded else 0.16
-		var tag_width := 1.12 if not crowded else 0.78
 		for i in range(ids.size()):
 			var id := String(ids[i])
 			var pig_type: Dictionary = pig_type_by_id.get(id, {})
 			if pig_type.is_empty():
 				continue
-			var x := float(positions[i])
+			var x := 0.0 # 每层只摆一只，居中
 			var pig := Pig3DScript.make_display_model(pig_type)
 			pig.name = "DisplayPig_" + id
-			pig.scale = pig.scale * pig_scale
+			pig.scale = pig.scale * 0.24
 			pig.position = Vector3(x, shelf_y + 0.30, 0.035)
 			add_child(pig)
 			var reward := int(pig_type.get("value", 0))
 			var reward_text := "亏¥%d" % absi(reward) if reward < 0 else "砸¥%d" % reward
 			var tag_text := "%s %s" % [String(pig_type.get("label", "小猪")), reward_text]
-			_box(self, "PigPricePlate_%d_%d" % [row, i], Vector3(tag_width, 0.085, 0.035), Vector3(x, shelf_y - 0.12, 0.475), wood_dark, 0.01)
-			_label("PigPrice_%d_%d" % [row, i], tag_text, Vector3(x, shelf_y - 0.12, 0.498), 0.043 if crowded else 0.050, Color("#ffe19a"))
+			_box(self, "PigPricePlate_%d_%d" % [row, i], Vector3(1.12, 0.085, 0.035), Vector3(x, shelf_y - 0.12, 0.475), wood_dark, 0.01)
+			_label("PigPrice_%d_%d" % [row, i], tag_text, Vector3(x, shelf_y - 0.12, 0.498), 0.050, Color("#ffe19a"))

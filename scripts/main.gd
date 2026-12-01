@@ -154,7 +154,7 @@ var stamina_regen_bonus := 0.0
 # --- 代价型构筑卡：改变打法，而不是只把数字调大 ---
 var stamina_max_multiplier := 1.0 # 孤注一掷：体力上限倍率（0.6）
 var type_value_bonus: Dictionary = {} # 玻璃猎人：猪种 id → 收益倍率（{"glass": 3.0}）
-var unlocked_pig_ids: Array[String] = ["piggy", "wood", "dots"] # 每局开局可用：粉猪 + 用户新导入的木纹猪/波点猪
+var unlocked_pig_ids: Array[String] = ["piggy"] # 每局开局只有粉猪；木纹猪/波点猪要在商店花钱解锁
 var type_value_penalty := 1.0 # 玻璃猎人：没被点名的猪种收益倍率（0.7）
 var light_hammer_off := false # 断臂求生：轻锤不再出伤害
 var heavy_hammer_multiplier := 1.0 # 断臂求生：重锤伤害倍率（2.0）
@@ -1136,7 +1136,7 @@ func note_pig_type(t: Dictionary, warn_only := false) -> void:
 func reset_game() -> void:
 	card_ui.receipt.clear()
 	card_ui.hover.assign([0.0, 0.0, 0.0])
-	unlocked_pig_ids = ["piggy", "wood", "dots"]
+	unlocked_pig_ids = ["piggy"]
 	while pig3d.size() > pig_count():
 		var extra_viewport: Pig3D = pig3d.pop_back()
 		if is_instance_valid(extra_viewport):

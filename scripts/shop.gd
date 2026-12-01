@@ -21,13 +21,9 @@ const SHOP_CELLS := [Rect2(600, 198, 610, 132), Rect2(600, 347, 610, 132), Rect2
 const SHOP_DIVIDERS: Array[Rect2] = []
 const SHOP_CLOSE := Rect2(540, 748, 200, 42)
 const PIG_SHELF_OFFERS := [
-	{"id": "debt", "rect": Rect2(410, 260, 130, 112)},
-	{"id": "glass", "rect": Rect2(575, 260, 130, 112)},
-	{"id": "fat", "rect": Rect2(740, 260, 130, 112)},
-	{"id": "mini", "rect": Rect2(440, 390, 150, 112)},
-	{"id": "gold", "rect": Rect2(690, 390, 150, 112)},
-	{"id": "piggy", "rect": Rect2(440, 520, 150, 112)},
-	{"id": "stripe", "rect": Rect2(690, 520, 150, 112)}
+	{"id": "piggy", "rect": Rect2(565, 520, 150, 112)},
+	{"id": "wood", "rect": Rect2(565, 390, 150, 112)},
+	{"id": "dots", "rect": Rect2(565, 260, 150, 112)}
 ]
 const BACKPACK_PANEL := Rect2(240, 150, 800, 470)
 const BACKPACK_CLOSE := Rect2(540, 596, 200, 46)
