@@ -2753,14 +2753,15 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			break # 逐个判断：一批就是十几个，整批判断能从 65 一口气冲过 70
 		var is_coin := i < coins
 		# 金币飞得比陶片更远更飘（轻、会弹），陶片是闷着往下掉的
-		var speed := randf_range(280.0, 520.0) if is_coin else randf_range(110.0, 250.0)
+		var speed := randf_range(280.0, 520.0) if is_coin else randf_range(130.0, 290.0)
 		# 横向必须真的分开：只用 cos(均匀角度) 的话大部分金币是直上直下的，
 		# 落在屏幕上就是一柱"喷泉"，砸碎存钱罐要的是钱往两边撒。
 		var vx := (1.0 if randf() < 0.5 else -1.0) * randf_range(0.35, 1.0) * speed
 		var vy := -randf_range(0.45, 1.0) * speed
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
-			"life": randf_range(0.6, 1.0), "coin": is_coin, "tint": kind,
-			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(4.0, 9.0)})
+			"life": randf_range(1.0, 1.5) if not is_coin else randf_range(0.6, 1.0), "coin": is_coin, "tint": kind,
+			"size": randf_range(0.8, 1.35) if not is_coin else 1.0,
+			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
 
 
 ## 命中未碎猪时的少量陶瓷碎屑：普通命中也要有打到东西的粒子反馈
@@ -2772,7 +2773,8 @@ func spawn_hit_shards(center: Vector2, tint := "") -> void:
 		var vx := (1.0 if randf() < 0.5 else -1.0) * randf_range(0.3, 1.0) * speed
 		var vy := -randf_range(0.4, 0.9) * speed
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
-			"life": randf_range(0.35, 0.6), "coin": false, "tint": tint,
+			"life": randf_range(0.5, 0.8), "coin": false, "tint": tint,
+			"size": randf_range(0.7, 1.0),
 			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0)})
 
 
@@ -3506,17 +3508,23 @@ func _draw() -> void:
 			# 砸猪爆出的撒币也用清晰的 3D 金币（用户反馈银色小币看着像灰点）
 			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 13.0, "gold")
 			continue
-		var color := Color("#e7a6a4") # 陶片：碎的是罐子，颜色跟着罐子走
+		var color := Color("#f4b3b0") # 陶片：提亮一档，深棕桌面上要一眼看见（原来 #e7a6a4 太暗）
 		match String(p.get("tint", "")):
-			"gold": color = Color("#c99a4a") # 陶片压暗一档：金猪的碎片别和它撒出的金币抢眼
+			"gold": color = Color("#d9a94e") # 陶片压暗一档：金猪的碎片别和它撒出的金币抢眼
 			"mini": color = Color("#a8e0ef")
 			"debt": color = Color("#e0503f")
 			"stripe": color = Color("#cfe3e8")
 			"glass": color = Color("#cfe8ee")
 			"fat": color = Color("#c9743f")
+		var shard_scale := float(p.get("size", 1.0))
 		color.a = alpha
-		draw_set_transform(pp, float(p.get("spin", 0.0)) * 0.6, Vector2.ONE)
-		draw_colored_polygon(PackedVector2Array([Vector2(-5, -3), Vector2(4, -4), Vector2(5, 3), Vector2(-4, 4)]), color)
+		draw_set_transform(pp, float(p.get("spin", 0.0)) * 0.6, Vector2.ONE * shard_scale)
+		# 不规则陶片：斜切四边形 + 一条米白断面高光，比原来的小方块更像碎瓷
+		var shard := PackedVector2Array([Vector2(-9, -4), Vector2(2, -9), Vector2(10, 1), Vector2(1, 8)])
+		draw_colored_polygon(shard, color)
+		var edge := Color("#fff2e2"); edge.a = alpha * 0.9
+		draw_line(Vector2(-9, -4), Vector2(2, -9), edge, 1.6)
+		draw_line(Vector2(2, -9), Vector2(10, 1), edge, 1.2)
 		draw_set_transform(Vector2.ZERO)
 	# 凑钱关的飘字（+¥18 / 多一张账）要盖在卡面之上，所以那一关留到最后由 draw_collect 自己画。
 	if not (phase == "challenge" and card_type == "collect"):
