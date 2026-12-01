@@ -1,6 +1,7 @@
 extends SceneTree
 
 ## 截图工具：直接跳到对局画面，把 3D 锤子画到鼠标位置，用于评估握锤资产在真实场景里的观感。
+## 用 Engine.time_scale 冻结时间注入确定性 swing 值，避免帧率波动导致截到不确定的动画相位。
 
 var game
 
@@ -17,6 +18,15 @@ func snap(file: String) -> void:
 	print("SAVED ", file)
 
 
+## 注入确定的 swing 值并冻结时间流逝（delta≈0，punch 不衰减），截完恢复
+func snap_swing(file: String, swing_val: float) -> void:
+	Engine.time_scale = 0.01
+	game.swing = swing_val
+	await snap(file)
+	Engine.time_scale = 1.0
+	game.swing = 0.0
+
+
 func run() -> void:
 	game = load("res://scenes/main.tscn").instantiate()
 	root.add_child(game)
@@ -28,12 +38,20 @@ func run() -> void:
 	Input.warp_mouse(Vector2(880, 560))
 	await snap("tmp_play_hammer.png")
 	Input.warp_mouse(Vector2(620, 420))
-	await snap("tmp_play_hammer2.png")
-	# 挥锤瞬间（swing 计时器走一半，看旋转/缩放是否自然）
-	game.swing = 0.08
-	game.impact_timer = 0.09
-	game.impact_broken = false
-	game.impact_position = Vector2(620, 420)
-	await snap("tmp_play_swing.png")
+	await snap("tmp_play_standby.png")
+	# swing 计时器 0.48s 总长：progress = 1 - swing/0.48
+	# 下砸段 progress<0.42，贴桌段 0.42~0.52，回弹段 >0.52
+	await snap_swing("tmp_play_down.png", 0.38)   # progress 0.208：下砸中段
+	await snap_swing("tmp_play_impact.png", 0.25) # progress 0.479：贴桌接触帧
+	await snap_swing("tmp_play_rebound.png", 0.12) # progress 0.75：回弹中段
+	# 移动倾斜：连续 warp 模拟真实拖动，让 update_hammer_lean 自己算出倾角
+	for i in range(10):
+		Input.warp_mouse(Vector2(830 + i * 12, 560))
+		await process_frame
+	await snap("tmp_play_lean_r.png")
+	for i in range(10):
+		Input.warp_mouse(Vector2(950 - i * 14, 540))
+		await process_frame
+	await snap("tmp_play_lean_l.png")
 	print("DONE")
 	quit(0)

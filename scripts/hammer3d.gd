@@ -11,9 +11,10 @@ static var glb_hand_roll := 0.0 # 掌心朝向俯视镜头，确保手指围住�
 # 锤子+拳头一体资产（藏青羊角锤 + 珊瑚色握拳，烘焙 AO 贴图），优先于程序化拼装
 const GRIP_ASSET := "res://assets/models/hammer_grip.glb"
 static var use_grip_asset := true
-static var grip_scale := 1.15
-static var grip_yaw_deg := 0.0
-static var grip_pitch_deg := 0.0 # 俯仰：给俯视相机一点立体感，模拟原作的微透视
+static var grip_scale := 0.72
+static var grip_yaw_deg := -25.0 # 头在右上、臂伸左下，对齐原作构图
+static var grip_pitch_deg := -55.0 # 待机：锤头翘起在上方（3/4 视角）；砸击时由 main.gd 驱动 yaw/roll 完成挥砸
+static var grip_roll_deg := 0.0 # 屏面内绕纵轴的旋转：砸击末端把圆打击面转到贴桌朝向
 
 
 func _pose_fist(skel: Skeleton3D) -> void:
@@ -92,17 +93,17 @@ func _build() -> void:
 	add_child(camera)
 	var key := DirectionalLight3D.new()
 	key.position = Vector3(-4.2, 2.4, 3.4)
-	key.light_energy = 2.4
+	key.light_energy = 0.9
 	key.look_at_from_position(key.position, Vector3.ZERO)
 	add_child(key)
 	var fill := DirectionalLight3D.new()
 	fill.position = Vector3(3.2, 1.6, -4)
-	fill.light_energy = 0.55
+	fill.light_energy = 0.25
 	fill.look_at_from_position(fill.position, Vector3.ZERO)
 	add_child(fill)
 	var rim := DirectionalLight3D.new()
 	rim.position = Vector3(-2.5, 2.0, -3.0)
-	rim.light_energy = 0.9
+	rim.light_energy = 0.45
 	rim.light_color = Color(1.0, 0.86, 0.72)
 	rim.look_at_from_position(rim.position, Vector3.ZERO)
 	add_child(rim)
@@ -148,12 +149,20 @@ func _build_grip_asset() -> void:
 	var grip := scene.instantiate() as Node3D
 	grip.name = "GripAsset"
 	var holder := Node3D.new()
+	_holder = holder
 	holder.name = "GripHolder"
 	holder.scale = Vector3.ONE * grip_scale
 	# Blender 俯视平面（XY）导出为 glTF 的 XZ 平面，正好与游戏俯视相机（屏幕右=+X，屏幕上=-Z）对齐
-	holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, 0.0)
+	holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, grip_roll_deg)
 	add_child(holder)
 	holder.add_child(grip)
+
+var _holder: Node3D
+
+func _process(_delta: float) -> void:
+	## 每帧同步角度，main.gd 可以在挥锤时实时改 pitch/yaw/roll 做"抬锤-挥砸"
+	if _holder != null:
+		_holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, grip_roll_deg)
 
 
 func _build_obj_hammer() -> void:
