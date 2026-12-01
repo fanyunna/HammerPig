@@ -2743,6 +2743,19 @@ func click_collect(point: Vector2) -> void:
 			collect_pick(i)
 			return
 
+## 随机生成一块陶片轮廓：3~6 边、每个顶点半径不等、角度带扰动。
+## 每块碎片形状都不一样 —— 原来所有碎片共用一个斜切四边形，转来转去还是一个模子，太假。
+func _make_shard_shape() -> PackedVector2Array:
+	var n := randi_range(3, 6)
+	var pts := PackedVector2Array()
+	var base := randf_range(8.0, 11.5)
+	for i in range(n):
+		var ang := TAU * float(i) / float(n) + randf_range(-0.28, 0.28)
+		var r := base * randf_range(0.5, 1.2)
+		pts.append(Vector2(cos(ang), sin(ang)) * r)
+	return pts
+
+
 ## 存钱罐碎了：里面攒的钱撒出来，罐子的陶片四溅。
 ## 金币数量跟着面额走（金猪一把钱，青猪叮当两声），陶片数量固定 —— 一眼就知道这一锤值不值。
 func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
@@ -2758,10 +2771,12 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 		# 落在屏幕上就是一柱"喷泉"，砸碎存钱罐要的是钱往两边撒。
 		var vx := (1.0 if randf() < 0.5 else -1.0) * randf_range(0.35, 1.0) * speed
 		var vy := -randf_range(0.45, 1.0) * speed
+		var shard_data: Dictionary = {} if is_coin else {"shape": _make_shard_shape(), "shade": randf_range(0.82, 1.12)}
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
 			"life": randf_range(1.0, 1.5) if not is_coin else randf_range(0.6, 1.0), "coin": is_coin, "tint": kind,
 			"size": randf_range(1.2, 1.9) if not is_coin else 1.0,
 			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
+		particles[particles.size() - 1].merge(shard_data)
 
 
 ## 命中未碎猪时的少量陶瓷碎屑：普通命中也要有打到东西的粒子反馈
@@ -2774,7 +2789,7 @@ func spawn_hit_shards(center: Vector2, tint := "") -> void:
 		var vy := -randf_range(0.4, 0.9) * speed
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
 			"life": randf_range(0.5, 0.8), "coin": false, "tint": tint,
-			"size": randf_range(1.0, 1.4),
+			"size": randf_range(1.0, 1.4), "shape": _make_shard_shape(), "shade": randf_range(0.82, 1.12),
 			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0)})
 
 
@@ -3517,14 +3532,24 @@ func _draw() -> void:
 			"glass": color = Color("#cfe8ee")
 			"fat": color = Color("#c9743f")
 		var shard_scale := float(p.get("size", 1.0))
+		# 每块碎片自己的随机明暗：同一批陶片有深有浅，不再整屏一个色
+		var shade := float(p.get("shade", 1.0))
+		color = Color(color.r * shade, color.g * shade, color.b * shade)
 		color.a = alpha
 		draw_set_transform(pp, float(p.get("spin", 0.0)) * 0.6, Vector2.ONE * shard_scale)
-		# 不规则陶片：斜切四边形 + 一条米白断面高光，比原来的小方块更像碎瓷
-		var shard := PackedVector2Array([Vector2(-9, -4), Vector2(2, -9), Vector2(10, 1), Vector2(1, 8)])
+		# 每块碎片自己的不规则轮廓（3~6 边随机），兜底用四边形兼容旧粒子
+		var shard := p.get("shape", PackedVector2Array()) as PackedVector2Array
+		if shard.is_empty():
+			shard = PackedVector2Array([Vector2(-9, -4), Vector2(2, -9), Vector2(10, 1), Vector2(1, 8)])
 		draw_colored_polygon(shard, color)
-		var edge := Color("#fff2e2"); edge.a = alpha * 0.9
-		draw_line(Vector2(-9, -4), Vector2(2, -9), edge, 1.6)
-		draw_line(Vector2(2, -9), Vector2(10, 1), edge, 1.2)
+		# 断面高光只描 1~2 条边：真碎瓷只有断口发白，全描边反而显得是贴纸
+		var edge := Color("#fff2e2"); edge.a = alpha * 0.85
+		var n := shard.size()
+		if n > 0:
+			var e0 := int(absf(float(p.get("spin", 0.0)))) % n
+			draw_line(shard[e0], shard[(e0 + 1) % n], edge, 1.5)
+			if n > 3:
+				draw_line(shard[(e0 + 1) % n], shard[(e0 + 2) % n], edge, 1.0)
 		draw_set_transform(Vector2.ZERO)
 	# 凑钱关的飘字（+¥18 / 多一张账）要盖在卡面之上，所以那一关留到最后由 draw_collect 自己画。
 	if not (phase == "challenge" and card_type == "collect"):
