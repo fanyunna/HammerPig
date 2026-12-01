@@ -130,6 +130,7 @@ var hammer3d # 独立透明视口中的立体锤光标
 var earned_total := 0 # 本局累计赚到的钱（房租催收按它跨阈值触发）
 var last_observed_score := 0
 var vignette_tex: ImageTexture # 停电暗角贴图（开局生成一次）
+var spotlight_tex: ImageTexture # 场景聚光灯遮罩：中央光池透明、四周压到近黑
 var glow_tex: ImageTexture # 灯泡辉光贴图：中心亮、边缘透明的径向渐变（开局生成一次）
 var bulb_tex: Texture2D # 精绘灯泡精灵（tools/gen_bulb.py 离线生成）：玻璃渐变/灯丝辉光/黄铜灯座都烤在图里
 var paper_atlas: Dictionary # 旧报纸账单贴图：key "宽x高" → 变体数组（tools/gen_newsprint.py 离线生成，撕边缺角烘在 alpha 里）
@@ -263,6 +264,7 @@ func _ready() -> void:
 	bills_fx.setup(bill_data)
 	bills_fx.collection_triggered.connect(_on_collection_triggered)
 	vignette_tex = _make_vignette() # 停电暗角用；headless 下也只是生成一张空图，不会崩
+	spotlight_tex = _make_spotlight() # 场景聚光灯遮罩：中央光池透明、四周压暗
 	glow_tex = _make_glow_texture() # 灯泡光晕/光锥共用：比叠圆片平滑得多，没有硬边色带
 	_load_art_textures() # 美术贴图：读不到的键不进字典，绘制处自动回退 3D 图元 / 2D 自绘
 	# 开场序幕：headless 下关掉，否则自动化测试第一下点击会被序幕吃掉
@@ -3213,6 +3215,26 @@ func _make_vignette() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+## 聚光灯遮罩：中央桌面是透明光池，越往外越暗，四角压到近黑（原作那种"只有一盏灯"的氛围）。
+## 椭圆光池按 1280×800 比例拉：横半径比竖半径大，正好罩住桌面猪群；smoothstep 过渡不留硬边。
+func _make_spotlight() -> ImageTexture:
+	var w := 192
+	var h := 120
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var ink := Color(0.016, 0.010, 0.006) # 近黑的暖棕：压暗但保留一点木桌色
+	for y in range(h):
+		for x in range(w):
+			var nx := (float(x) + 0.5) / float(w) * 2.0 - 1.0
+			var ny := (float(y) + 0.5) / float(h) * 2.0 - 1.0
+			var dx := nx / 0.80
+			var dy := (ny + 0.03) / 0.76
+			var d := sqrt(dx * dx + dy * dy)
+			var t := clampf((d - 0.34) / 0.62, 0.0, 1.0)
+			var a := t * t * (3.0 - 2.0 * t) * 0.96 # 中心全透、边缘近黑
+			img.set_pixel(x, y, Color(ink.r, ink.g, ink.b, a))
+	return ImageTexture.create_from_image(img)
+
+
 ## 灯泡辉光贴图：中心白、越靠边越透明的径向渐变。
 ## 光晕最忌讳叠几层恒定透明度的圆 —— 暗背景上会显出一圈圈硬边色带，
 ## 改成一张渐变图按需染色拉伸，光池 / 光锥 / 贴身光晕三个层共用。
@@ -3552,6 +3574,13 @@ func _draw() -> void:
 		draw_popups()
 	draw_coin_flights()
 	build.draw_effects(self) # 卡片2.0：连锁/爆破的闪电连线
+	# 聚光灯：四周压到近黑、桌面中央留一圈亮池，UI 在这之后绘制所以保持清晰。
+	# 亮池再叠一层暖光，模拟头顶那盏灯把猪和锤子一起照亮；不画实体灯泡（原作只见面光）。
+	if spotlight_tex != null:
+		draw_texture_rect(spotlight_tex, Rect2(0, 0, 1280, 800), false)
+	if glow_tex != null:
+		draw_texture_rect(glow_tex, Rect2(640 - 400, 400 - 310, 800, 620), false,
+			Color(1.0, 0.82, 0.50, 0.22 * bulb_brightness()))
 	panel(Rect2(0, 664, 1280, 136), Color(0.06, 0.09, 0.09, 0.24), 0) # 3D 桌面是暖色，底部说明要压一条暗底才看得清
 	if phase == "playing":
 		draw_gamble_hint() # 赌徒心理的实时诱导，放在底部信息栏第一行
