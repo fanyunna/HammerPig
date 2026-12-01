@@ -17,6 +17,10 @@ const CAM_PITCH := 0.78 # 45°：桌面 desk3d 是 62°，但太陡会把整张�
 const CAM_DIST := 4.949 # 相机到目标点的距离
 const BANK_ASSET := "res://assets/models/pig_bank.glb" # 用户雕塑的存钱罐（2.8万面，脸朝 +Z；UV+4096 烘焙贴图，条纹另烘在顶点色里）
 const PINK_ALBEDO := "res://assets/models/pig_bank_albedo.webp" # 雕塑自带 albedo：粉猪用它，怒眉/眼珠/鼻孔都是画上去的
+# 用户新导出的两只猪：几何和粉猪完全一样（同一雕塑），只有烘焙贴图不同。
+# piggy_bank_2 = 木纹原木色，piggy_bank_3 = 奶白底红蓝波点。抽贴图换皮，不重复塞 100 万面网格。
+const WOOD_ALBEDO := "res://assets/models/pig_wood_albedo.webp"
+const DOTS_ALBEDO := "res://assets/models/pig_dots_albedo.webp"
 const BANK_SCALE := 1.45 # 雕塑在视口里的整体缩放（1.32 用户仍嫌小；1.45+眼珠细节无裁边）
 static var cam_pitch_override := 0.0
 
@@ -47,6 +51,8 @@ var _star: Node3D # 胸前警长星（"star": true）
 var _body_base_scale := Vector3(1.13, 0.99, 1.04) # 轻微不对称，手工陶器不会是完美椭球
 var _detail_parts: Array[MeshInstance3D] = [] # 程序化瞳孔/鼻孔：粉猪用贴图里的细节，要隐藏这些球
 static var _pink_tex: Texture2D # 雕塑自带 albedo（4096 烘焙：怒眉/眼珠/鼻孔/耳内粉）
+static var _wood_tex: Texture2D # 木纹猪 albedo
+static var _dots_tex: Texture2D # 波点猪 albedo
 static var _grain_tex: ImageTexture # 雕刻颗粒法线贴图（8 只猪共用一份）
 static var _pig_glaze_tex: ImageTexture # 旧陶瓷釉面+磨损掉漆贴图（全部猪共用一份）
 var _base_color := Color("#f2999b") # 陶瓷粉（原 #f7c2bf 太淡发白，用户要求加深）
@@ -444,10 +450,28 @@ func apply_type(t: Dictionary) -> void:
 	_blush_mat.albedo_color = _color(t, "blush", "#f2a0a4")
 	_root3d.scale = Vector3.ONE * float(t.get("scale", 1.0))
 
-	if id == "piggy" and _pink_tex != null:
-		# 粉猪用用户 GLB 自带的 4096 烘焙贴图：怒眉/眼珠/鼻孔/耳内粉都画在图上，
-		# 比程序化球精致。albedo_color 保持纯白不染贴图；受击压暗走灰色乘法。
-		_body_mat.albedo_texture = _pink_tex
+	# 贴图猪（粉/木纹/波点）：用户 GLB 自带的烘焙贴图，五官细节都画在图上，
+	# 比程序化球精致。albedo_color 保持纯白不染贴图；受击压暗走灰色乘法。
+	# 懒加载对应贴图 —— 三张图各 200KB 左右，用到才读。
+	var tex_id := String(t.get("albedo", "")) # 配置可显式指定贴图，缺省按 id 认
+	if tex_id == "":
+		tex_id = id if (id == "piggy" or id == "wood" or id == "dots") else ""
+	var tex: Texture2D = null
+	match tex_id:
+		"piggy":
+			if _pink_tex == null:
+				_pink_tex = load(PINK_ALBEDO) as Texture2D
+			tex = _pink_tex
+		"wood":
+			if _wood_tex == null:
+				_wood_tex = load(WOOD_ALBEDO) as Texture2D
+			tex = _wood_tex
+		"dots":
+			if _dots_tex == null:
+				_dots_tex = load(DOTS_ALBEDO) as Texture2D
+			tex = _dots_tex
+	if tex != null:
+		_body_mat.albedo_texture = tex
 		_body_mat.vertex_color_use_as_albedo = false
 		_base_color = Color.WHITE
 		_hurt_color = Color(0.72, 0.72, 0.72)
