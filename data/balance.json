@@ -88,7 +88,7 @@
       "color": "#3b3a44", "accent": "#22212a", "eye": "#e0503f", "blush": "#7a2630", "rough": 0.6 },
     { "id": "glass", "label": "玻璃猪", "weight": 9, "hp": 1, "value": 17, "speed": 1.15, "flee": 0.6, "scale": 0.85, "unlock_price": 100,
       "glass": true, "alpha": 0.30, "color": "#cfe8ee", "accent": "#7fa8b4", "eye": "#223038", "blush": "#a9d2dc", "rough": 0.18 },
-    { "id": "fat",   "label": "胖警长", "weight": 7, "hp": 4, "value": 36, "speed": 0.70, "flee": 0.15, "scale": 1.30, "hat": true, "unlock_price": 190,
+    { "id": "fat",   "label": "胖警长", "weight": 7, "hp": 4, "value": 36, "speed": 0.70, "flee": 0.15, "scale": 1.120, "hat": true, "unlock_price": 190,
       "color": "#c9743f", "accent": "#9c5528", "eye": "#33200f", "blush": "#e0925c", "rough": 0.68 }
   ]
 }

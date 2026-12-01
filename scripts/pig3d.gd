@@ -306,22 +306,22 @@ func _build_bank(parent: Node3D) -> void:
 	_body_base_scale = Vector3.ONE # 呼吸缩放的基准（update_visual 会乘上去）
 
 	# 雕塑自带凸眼珠（最凸点 z≈1.0）和鼻孔，但同色釉面下几乎读不出来：
-	# 加两颗深色瞳孔球贴在眼珠表面、两颗深色鼻孔球，挂在 bank 下跟随整体缩放。
-	# 坐标是 glTF 导入空间（网格分析实测：眼 x=±0.188 y=0.17，鼻孔 x=±0.105 y=-0.05）。
+	# 深色球要嵌进眼珠/鼻头里（球心收进表面内），靠相交面积形成"大眼睛/大鼻孔"，
+	# 悬在表面外会像浮点。坐标是 glTF 导入空间（网格分析实测）。
 	var pupil_mesh := SphereMesh.new()
-	pupil_mesh.radius = 0.062
-	pupil_mesh.height = 0.124
+	pupil_mesh.radius = 0.095
+	pupil_mesh.height = 0.19
 	pupil_mesh.radial_segments = 16
 	pupil_mesh.rings = 8
 	for sx in [-0.188, 0.188]:
-		_part(bank, pupil_mesh, _eye_mat, Vector3(sx, 0.17, 0.955))
+		_part(bank, pupil_mesh, _eye_mat, Vector3(sx, 0.17, 0.90))
 	var nostril_mesh := SphereMesh.new()
-	nostril_mesh.radius = 0.042
-	nostril_mesh.height = 0.084
+	nostril_mesh.radius = 0.065
+	nostril_mesh.height = 0.13
 	nostril_mesh.radial_segments = 12
 	nostril_mesh.rings = 6
 	for sx in [-0.105, 0.105]:
-		_part(bank, nostril_mesh, _eye_mat, Vector3(sx, -0.05, 0.94))
+		_part(bank, nostril_mesh, _eye_mat, Vector3(sx, -0.05, 0.92))
 
 	# 投币口上插着的硬币：雕塑自带投币口凹槽（头顶 y≈0.66），金币插在上面一眼看出是存钱罐
 	var gold_mat := _ceramic(Color("#e0b552"), 0.4, false) # 哑光黄铜
