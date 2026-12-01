@@ -8,7 +8,6 @@ const SETTINGS_PATH := "res://data/balance.json"
 const META_PATH := "user://hammerpig_meta.cfg"
 const STORY_PATH := "res://data/story.json" # 背景设定与全部叙事文案（赌徒心理那几句也在里面）
 const BILLS_PATH := "res://data/bills.json" # 账单目录（水费/电费/煤气…）与开局张数
-const BILL_PANEL := Rect2(1078, 244, 194, 418) # 右侧那一沓账单纸的点击区域（猪活动区到 x=1010，半径 69，不会挡猪）
 const BILL_STACK := Rect2(1088, 360, 168, 210) # 那一沓纸最上面那张的落位（层叠往上堆）
 const LEDGER_RECT := Rect2(90, 76, 1100, 578) # 摊开的账本（浮层）
 const DETAIL_RECT := Rect2(430, 110, 420, 570) # 单张账单放大的样子（浮层）
@@ -63,8 +62,6 @@ var settings: Dictionary
 var story: Dictionary = {} # 背景设定（data/story.json）；读不到就用 {} 走内置兜底文案
 var bill_data: Dictionary = {} # 账单目录（data/bills.json）
 var bills: Array[Dictionary] = [] # 桌上那叠真实账单：{"name": "水费", "amount": 38}，按金额升序
-const QUICK_BILL_VISIBLE := 3
-var quick_bill_offset := 0
 var quick_paid_timer := 0.0
 var quick_paid_text := ""
 var paid_count := 0 # 本局已还掉的张数
@@ -339,7 +336,6 @@ func _load_art_textures() -> void:
 ## 开局/重开：从目录里随机抽 start_count 张不重复的账单，按金额升序（小额在上，先还得起）
 func roll_bills() -> void:
 	bills.clear()
-	quick_bill_offset = 0
 	help_open = false
 	quick_paid_timer = 0.0
 	paid_count = 0
@@ -378,7 +374,6 @@ func roll_bills() -> void:
 func sort_bills() -> void:
 	bills.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.amount) < int(b.amount))
 	unpaid_bills = bills.size()
-	quick_bill_offset = mini(quick_bill_offset, quick_bill_max_offset())
 
 
 func bills_total() -> int:
@@ -803,69 +798,9 @@ func draw_bill_paper(r: Rect2, b: Dictionary, can_pay: bool, tilt: float, lift: 
 	draw_set_transform(Vector2.ZERO)
 
 
-## 桌角那一沓账单：只画最上面几张与侧边层叠，堆得多深由 bills.size() 决定
-func quick_bill_max_offset() -> int:
-	return maxi(0, bills.size() - QUICK_BILL_VISIBLE)
-
-func quick_bill_indices() -> Array[int]:
-	var indices: Array[int] = []
-	for i in range(bills.size()):
-		indices.append(i)
-	indices.sort_custom(func(a: int, b: int) -> bool:
-		var a_due := int(bills[a].get("due_day", 9999))
-		var b_due := int(bills[b].get("due_day", 9999))
-		return a < b if a_due == b_due else a_due < b_due)
-	var start := mini(quick_bill_offset, quick_bill_max_offset())
-	return indices.slice(start, start + QUICK_BILL_VISIBLE)
-
-func quick_bill_rect(slot: int) -> Rect2:
-	return Rect2(1084, 280 + slot * 108, 182, 100)
-
-func quick_pay_rect(slot: int) -> Rect2:
-	return Rect2(1092, 344 + slot * 108, 166, 28)
-
+## 右侧「待还账单」面板已从画面移除；外部脚本仍会查询这个状态，保留恒 false 的空实现。
 func quick_bill_hover() -> bool:
-	return phase == "playing" and not intro_open and BILL_PANEL.has_point(get_global_mouse_position()) and not DisplayServer.get_name().contains("headless")
-
-func draw_bills() -> void:
-	var indices := quick_bill_indices()
-	text_at("待还账单", Vector2(1086, 267), 16, Color("#efbc72"))
-	if not indices.is_empty():
-		var first := mini(quick_bill_offset, quick_bill_max_offset()) + 1
-		var range_text := "%d–%d / %d" % [first, first + indices.size() - 1, bills.size()]
-		text_center(range_text, 1225, 267, 13, Color("#c9b08a"))
-	for slot in range(indices.size()):
-		var index := indices[slot]
-		var bill: Dictionary = bills[index]
-		var rect := quick_bill_rect(slot)
-		var amount := bill_pay_amount(index)
-		# 桌上这一沓也用真纸：手心那几张更旧一点（被翻得最勤）
-		var paper_seed := absi(String(bill.get("no", "0")).hash()) + amount
-		paper_sheet(rect, Color.WHITE, paper_seed, 1.0, false, Vector2(2, 3))
-		var name := String(bill.name)
-		if name.length() > 10:
-			name = name.substr(0, 9) + "…"
-		text_at(name + " ¥" + str(amount), rect.position + Vector2(8, 20), 14, Color("#543b28"))
-		var days := int(bill.get("due_day", game_day)) - game_day
-		var due := "已到期" if days <= 0 else "还剩 " + str(days) + " 天"
-		var effect := String(bill.get("effect_id", ""))
-		var consequence := {"blackout": "停电", "interest": "计息", "collection": "催收"}
-		text_at(due + (" · " + String(consequence[effect]) if consequence.has(effect) else ""), rect.position + Vector2(8, 41), 13, Color("#a34632") if days <= 2 else Color("#746044"))
-		var can_pay := score >= amount
-		var pay := quick_pay_rect(slot)
-		panel(pay, Color("#73964d") if can_pay else Color("#b7ae98"), 4)
-		text_center("还款 ¥" + str(amount) if can_pay else "还差 ¥" + str(amount - score), pay.get_center().x, pay.position.y + 20, 14, Color.WHITE if can_pay else Color("#635b4b"))
-	if quick_paid_timer > 0.0:
-		panel(Rect2(1084, 581, 182, 26), Color("#425c37"), 4)
-		var notice := quick_paid_text
-		if notice.length() > 14:
-			notice = notice.substr(0, 13) + "…"
-		text_center(notice, 1175, 600, 12, Color("#e2f2ba"))
-	if indices.is_empty():
-		text_at("账单都还清了！", Vector2(1090, 315), 16, Color("#a4d007"))
-	if quick_bill_hover():
-		var hint := "已暂停 · 滚轮浏览" if quick_bill_max_offset() > 0 else "已暂停 · 移回桌面继续"
-		text_at(hint, Vector2(1084, 658), 12, Color("#efbc72"))
+	return false
 
 
 ## 账本：把一沓纸摊成一屏，4 列 × 5 行，翻页靠 ←/→
@@ -1594,18 +1529,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 	if help_open:
 		return
-	if event is InputEventMouseButton and event.pressed:
-		var wheel_up: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
-		var wheel_down: bool = event.button_index == MOUSE_BUTTON_WHEEL_DOWN
-		if (wheel_up or wheel_down) and phase == "playing" and not bill_open and bill_detail < 0:
-			if gamble_state != "flip" and gamble_state != "result":
-				var mouse_point: Vector2 = get_canvas_transform().affine_inverse() * event.position
-				if BILL_PANEL.has_point(mouse_point):
-					var direction := 1 if wheel_down else -1
-					quick_bill_offset = clampi(quick_bill_offset + direction, 0, quick_bill_max_offset())
-					get_viewport().set_input_as_handled()
-					queue_redraw()
-					return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if tutorial_step in [1, 2, 3] and event.keycode == KEY_ESCAPE: # 教学随时可跳：不把老玩家按在教程里
 			tutorial_step = 4
@@ -1712,16 +1635,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					bill_detail = idx
 			else:
 				bill_open = false
-			queue_redraw()
-			return
-		if phase == "playing" and BILL_PANEL.has_point(point):
-			var indices := quick_bill_indices()
-			for slot in range(indices.size()):
-				if quick_pay_rect(slot).has_point(point):
-					if score >= bill_pay_amount(indices[slot]):
-						pay_bill(indices[slot])
-					queue_redraw()
-					return
 			queue_redraw()
 			return
 		if phase == "playing" and gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME:
@@ -3654,7 +3567,6 @@ func _draw() -> void:
 		var charge_ratio := clampf(charge_t / CHARGE_MAX, 0.0, 1.0)
 		if charge_ratio >= CHARGE_DAMAGE_AT:
 			text_at("重锤", get_global_mouse_position() + Vector2(52, 6), 14, Color("#ffd76a"))
-	draw_bills()
 	if phase == "playing":
 		draw_gamble_coin() # 硬币画在锤子之后：鼠标移过去时锤子不能把硬币盖住
 	elif phase == "challenge":
@@ -3688,7 +3600,7 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, 1280, 800), Color(0, 0, 0, 0.75))
 		panel(Rect2(190, 190, 900, 420), Color("#37251a"), 16)
 		text_center("玩法与操作", 640, 250, 28)
-		text_center("鼠标瞄准 · 左键敲猪 · 右侧直接还款", 640, 305, 21)
+		text_center("鼠标瞄准 · 左键敲猪 · B 打开账本还款", 640, 305, 21)
 		text_center("B 全部账单    M 静音    R 重开    1 / 2 / 3 选卡", 640, 348, 18)
 		text_center("攒到 ¥" + str(int(settings.round_target)) + " 获胜 · 挥空更耗体力", 640, 390, 19)
 		var legend_lines := wrap_text_lines(pig_legend(), 42)
