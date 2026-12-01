@@ -3,7 +3,7 @@
   "points_per_pig": 10,
   "pig_rows": 2,
   "pig_cols": 2,
-  "pig_draw_size": 92,
+  "pig_draw_size": 120,
   "random_day_events_enabled": false,
   "round_target": 950,
   "gamble_threshold": 475,
