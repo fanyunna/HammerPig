@@ -115,7 +115,7 @@ func reset_run() -> void:
 # ---------------------------------------------------------------- 调度
 
 func _process(delta: float) -> void:
-	if main == null:
+	if main == null or not bool(main.settings.get("random_day_events_enabled", false)):
 		return
 	gap_t = maxf(0.0, gap_t - delta)
 	if warn_id != "": # 预警倒计时：走完才开桌；期间被账单/转盘抢先就退回队列顺延
@@ -156,6 +156,8 @@ func _process(delta: float) -> void:
 			_calls_end(false) # 超时：和点错一样判负
 
 func _schedule_check() -> void:
+	if main == null or not bool(main.settings.get("random_day_events_enabled", false)):
+		return
 	var day := int(main.game_day)
 	if day > last_day: # 跨过的里程碑全部入队（advance_calendar 一帧可能跨多天）
 		for m in range(last_day + 1, day + 1):
@@ -494,7 +496,7 @@ func _calls_end(win: bool) -> void:
 
 func draw(p) -> void:
 	## 由 main 在自己的 _draw() 末尾调用：text/panel/button 都画在 main 的画布上。
-	if main == null:
+	if main == null or not bool(main.settings.get("random_day_events_enabled", false)):
 		return
 	if warn_id != "":
 		_draw_warn() # 开桌预警横幅：游戏不暂停，玩家可以收完手里这一锤

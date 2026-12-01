@@ -17,6 +17,18 @@ const CAM_PITCH := 1.012 # 58°：比桌面 60° 浅 3°，猪略微"立"一点�
 const CAM_DIST := 4.949 # 相机到目标点的距离
 static var cam_pitch_override := 0.0
 
+
+## 给商店陈列架复用完整游戏猪模型，不创建 SubViewport，直接返回可摆放的 3D 网格节点。
+static func make_display_model(pig_type: Dictionary) -> Node3D:
+	var builder := Pig3D.new()
+	var model := Node3D.new()
+	model.position = Vector3(0.0, -0.05, 0.0)
+	builder._root3d = model
+	builder._build_bank(model)
+	builder.apply_type(pig_type)
+	builder.free()
+	return model
+
 var _root3d: Node3D
 var _cam: Camera3D # 调试时可运行时改俯角（对照桌面角度）
 var _body: MeshInstance3D

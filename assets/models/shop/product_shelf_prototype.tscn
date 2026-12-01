@@ -29,10 +29,10 @@ position = Vector3(0, -0.005, 0)
 mesh = SubResource("Plane_floor")
 
 [node name="Camera3D" type="Camera3D" parent="."]
-position = Vector3(0, 1.95, 5.7)
+position = Vector3(0, 1.95, 5.0)
 rotation_degrees = Vector3(-4, 0, 0)
 current = true
-fov = 42.0
+fov = 38.0
 
 [node name="KeyLight" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-36, -28, 0)

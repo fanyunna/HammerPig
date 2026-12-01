@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://lujqbw2ps8ow"
-path="res://.godot/imported/hammer_grip_hammer_grip_tex.png-0fd13cb90805f273e477cf5152fdf511.ctex"
+path.s3tc="res://.godot/imported/hammer_grip_hammer_grip_tex.png-0fd13cb90805f273e477cf5152fdf511.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "f3511e5e65d8edbfa97de62ea5cb1c68"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/hammer_grip_hammer_grip_tex.png"
-dest_files=["res://.godot/imported/hammer_grip_hammer_grip_tex.png-0fd13cb90805f273e477cf5152fdf511.ctex"]
+dest_files=["res://.godot/imported/hammer_grip_hammer_grip_tex.png-0fd13cb90805f273e477cf5152fdf511.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

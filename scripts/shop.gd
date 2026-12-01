@@ -8,12 +8,21 @@ const Icons3DScript := preload("res://scripts/shop_icons_3d.gd")
 const ShelfScene := preload("res://assets/models/shop/product_shelf_prototype.tscn")
 
 # 面板几何
-const SHOP_TITLE_POS := Vector2(640, 76)
+const SHOP_TITLE_POS := Vector2(640, 42)
 const SHOP_TABS := [Rect2(610, 132, 190, 46), Rect2(810, 132, 190, 46), Rect2(1010, 132, 190, 46)]
-const SHOP_SHELF := Rect2(62, 145, 500, 545)
+const SHOP_SHELF := Rect2(120, 72, 1040, 660)
 const SHOP_CELLS := [Rect2(600, 198, 610, 132), Rect2(600, 347, 610, 132), Rect2(600, 496, 610, 132)]
 const SHOP_DIVIDERS: Array[Rect2] = []
-const SHOP_CLOSE := Rect2(1000, 690, 210, 46)
+const SHOP_CLOSE := Rect2(540, 748, 200, 42)
+const PIG_SHELF_OFFERS := [
+	{"id": "debt", "rect": Rect2(410, 260, 130, 112)},
+	{"id": "glass", "rect": Rect2(575, 260, 130, 112)},
+	{"id": "fat", "rect": Rect2(740, 260, 130, 112)},
+	{"id": "mini", "rect": Rect2(440, 390, 150, 112)},
+	{"id": "gold", "rect": Rect2(690, 390, 150, 112)},
+	{"id": "piggy", "rect": Rect2(440, 520, 150, 112)},
+	{"id": "stripe", "rect": Rect2(690, 520, 150, 112)}
+]
 const BACKPACK_PANEL := Rect2(240, 150, 800, 470)
 const BACKPACK_CLOSE := Rect2(540, 596, 200, 46)
 
@@ -26,6 +35,7 @@ const QB_HUD := [Rect2(990, 128, 48, 48), Rect2(1044, 128, 48, 48), Rect2(1098, 
 
 var main = null
 var data: Dictionary = {}
+var pig_catalog: Array = []
 
 var shop_open := false
 var backpack_open := false
@@ -70,6 +80,8 @@ func setup(host) -> void:
 	main = host
 	var raw = JSON.parse_string(FileAccess.get_file_as_string(SHOP_PATH))
 	data = raw if raw is Dictionary else {}
+	var balance_raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://data/balance.json"))
+	pig_catalog = balance_raw.get("pig_types", []) if balance_raw is Dictionary else []
 	if not data.has("hammers"):
 		data["hammers"] = {
 			"iron": {"name": "普通铁锤", "hits": 1, "damage": 1.0, "radius": 1.0, "desc": "基础铁锤", "accent": "#c9c9cf"},
@@ -94,7 +106,7 @@ func setup(host) -> void:
 func _setup_shelf_viewport() -> void:
 	shelf_viewport = SubViewport.new()
 	shelf_viewport.name = "ShopShelfViewport"
-	shelf_viewport.size = Vector2i(560, 610)
+	shelf_viewport.size = Vector2i(1040, 660)
 	shelf_viewport.own_world_3d = true
 	shelf_viewport.transparent_bg = false
 	shelf_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -279,6 +291,35 @@ func buy_hammer(index: int) -> void:
 	queue_redraw()
 
 
+func buy_pig_type(id: String) -> void:
+	if not shop_open:
+		return
+	var definition: Dictionary = {}
+	for pig in pig_catalog:
+		if String(pig.get("id", "")) == id:
+			definition = pig
+			break
+	if definition.is_empty():
+		return
+	var pig_name := String(definition.get("label", "小猪"))
+	if main.unlocked_pig_ids.has(id):
+		_notice("「" + pig_name + "」已解锁，会在猪群刷新时出现")
+		return
+	var price := int(definition.get("unlock_price", 100))
+	if main.score < price:
+		_notice("解锁「" + pig_name + "」需要 ¥" + str(price))
+		return
+	main.score -= price
+	main.unlocked_pig_ids.append(id)
+	_notice("已解锁「" + pig_name + "」！获得一张升级卡")
+	Sound.play("cash")
+	shop_open = false
+	main.sync_cursor()
+	main.open_card()
+	main.queue_redraw()
+	queue_redraw()
+
+
 func buy_skill(index: int) -> void:
 	if not shop_open or index < 0 or index >= skill_stock.size():
 		return
@@ -432,13 +473,10 @@ func _on_release(point: Vector2) -> void:
 		if SHOP_CLOSE.has_point(point):
 			try_open_shop()
 			return
-		for i in range(SHOP_TABS.size()):
-			if SHOP_TABS[i].has_point(point):
-				_set_tab(i)
-				return
-		for i in range(SHOP_CELLS.size()):
-			if SHOP_CELLS[i].has_point(point):
-				_buy_cell(i)
+		for offer in PIG_SHELF_OFFERS:
+			var hit_rect: Rect2 = offer["rect"]
+			if hit_rect.has_point(point):
+				buy_pig_type(String(offer["id"]))
 				return
 	elif backpack_open:
 		if BACKPACK_CLOSE.has_point(point):
@@ -505,8 +543,6 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	if main == null:
 		return
-	if main.phase == "playing" and not main.intro_open and not shop_open and not backpack_open:
-		_draw_quickbar_hud()
 	if shop_open:
 		_draw_shop()
 	if backpack_open:
@@ -567,15 +603,13 @@ func _draw_shop() -> void:
 	# 深色外围背景
 	draw_rect(Rect2(0, 0, 1280, 800), Color(0.03, 0.02, 0.015, 0.78))
 	# 顶部：标题（居中）+ 金币（右侧，禁用 ¥ 与「余额」字样）
-	_text_center("赌徒补给铺", SHOP_TITLE_POS.x, SHOP_TITLE_POS.y, 38, Color("#efbc72"))
+	_text_center("小猪陈列柜", SHOP_TITLE_POS.x, SHOP_TITLE_POS.y, 38, Color("#efbc72"))
 	_draw_coin(Vector2(1000, SHOP_TITLE_POS.y), 15)
 	_text("金币：" + str(main.score), Vector2(1026, SHOP_TITLE_POS.y + 9), 23, Color("#ffe092"))
-	# 左侧是真正的 3D 货架视口；右侧是与现有购买逻辑相连的目录。
+	# 只显示放大的 3D 小猪货架；点击货架上的猪即可购买解锁。
 	_draw_shelf()
-	for i in range(SHOP_TABS.size()):
-		_draw_tab(SHOP_TABS[i], i)
-	_draw_product_list()
-	_draw_tooltip()
+	_draw_pig_offer_status()
+	_text_center("点击货架上的猪解锁新猪种 · 解锁后加入本局猪群", 640, 726, 18, Color("#e6c789"))
 	# 关闭按钮
 	_button(SHOP_CLOSE, "关闭商店", true, Color("#c98d4e"))
 
@@ -624,12 +658,28 @@ func _draw_shelf() -> void:
 		_text_center("正在准备 3D 陈列架…", SHOP_SHELF.get_center().x, SHOP_SHELF.get_center().y, 18, Color("#e6c789"))
 
 
+func _draw_pig_offer_status() -> void:
+	for offer in PIG_SHELF_OFFERS:
+		var id := String(offer["id"])
+		var definition: Dictionary = {}
+		for pig in pig_catalog:
+			if String(pig.get("id", "")) == id:
+				definition = pig
+				break
+		if definition.is_empty():
+			continue
+		var rect: Rect2 = offer["rect"]
+		var owned: bool = main.unlocked_pig_ids.has(id)
+		var label := "已解锁" if owned else "解锁 ¥" + str(int(definition.get("unlock_price", 100)))
+		var bg := Color(0.12, 0.09, 0.05, 0.90) if owned else Color(0.42, 0.25, 0.09, 0.92)
+		_panel(Rect2(rect.position.x, rect.end.y - 27, rect.size.x, 25), bg, 8, 1, Color("#d9ad60"))
+		_text_center(label, rect.get_center().x, rect.end.y - 9, 14, Color("#ffe5ad"))
+
+
 func _draw_product_list() -> void:
-	var pigs := [
-		{"name": "粉彩存钱猪", "desc": "普通存钱猪 · 轻敲即可获得基础收益"},
-		{"name": "金猪老板", "desc": "高价值稀有猪 · 击碎后有更高收益"},
-		{"name": "幸运猪", "desc": "幸运款存钱猪 · 金币掉落更显眼"},
-	]
+	if shop_tab == 1:
+		_draw_pig_catalog()
+		return
 	for i in range(SHOP_CELLS.size()):
 		var rect: Rect2 = SHOP_CELLS[i]
 		_panel(rect, Color("#38271a", 0.96), 14, 1, Color("#8a6a42"))
@@ -644,10 +694,6 @@ func _draw_product_list() -> void:
 			desc = String(def.get("desc", "升级锤子"))
 			price = int(data.get("hammer_price", 220))
 			can_buy = main.score >= price
-		elif shop_tab == 1:
-			var pig: Dictionary = pigs[i]
-			title = String(pig.name)
-			desc = String(pig.desc)
 		else:
 			if i < 2:
 				var sid := String(skill_stock[i]) if i < skill_stock.size() else ""
@@ -663,12 +709,23 @@ func _draw_product_list() -> void:
 				can_buy = main.score >= price
 		_text(title, rect.position + Vector2(24, 40), 23, Color("#ffe2a1"))
 		_text(desc, rect.position + Vector2(24, 76), 16, Color("#c9b08a"))
-		if shop_tab == 1:
-			var tag := Rect2(rect.end.x - 190, rect.position.y + 39, 164, 46)
-			_panel(tag, Color("#4a443c"), 10)
-			_text_center("展示中", tag.get_center().x, tag.get_center().y + 7, 17, Color("#d2c3a5"))
-		else:
-			_buy_button(Rect2(rect.end.x - 202, rect.position.y + 42, 178, 46), price, can_buy)
+		_buy_button(Rect2(rect.end.x - 202, rect.position.y + 42, 178, 46), price, can_buy)
+
+
+func _draw_pig_catalog() -> void:
+	for i in range(pig_catalog.size()):
+		var pig: Dictionary = pig_catalog[i]
+		var rect := Rect2(600, 190 + i * 59, 610, 54)
+		_panel(rect, Color("#38271a", 0.96), 11, 1, Color("#8a6a42"))
+		var pig_name := String(pig.get("label", "小猪"))
+		var value := int(pig.get("value", 0))
+		var value_text := "损失 ¥%d" % absi(value) if value < 0 else "砸碎收益 ¥%d" % value
+		var hp_text := "生命 %d" % int(pig.get("hp", 1))
+		_text(pig_name, rect.position + Vector2(20, 23), 19, Color("#ffe2a1"))
+		_text(hp_text, rect.position + Vector2(22, 43), 13, Color("#c9b08a"))
+		var tag := Rect2(rect.end.x - 185, rect.position.y + 8, 166, 38)
+		_panel(tag, Color("#58401e"), 9, 1, Color("#d5a94e"))
+		_text_center(value_text, tag.get_center().x, tag.get_center().y + 6, 16, Color("#ffe19a"))
 
 
 func _icon_shadow(ic: Vector2) -> void:
@@ -760,6 +817,8 @@ func _wrap_text(text: String, size: int, max_width: float) -> PackedStringArray:
 
 
 func _draw_tooltip() -> void:
+	if shop_tab == 1:
+		return
 	# 悬浮格子 -> 深色半透明圆角气泡 + 向上箭头，移开自动消失（每帧重绘检测鼠标）
 	var mouse := get_local_mouse_position()
 	var hovered := -1
