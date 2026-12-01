@@ -39,11 +39,11 @@ func run() -> void:
 	await snap("tmp_play_hammer.png")
 	Input.warp_mouse(Vector2(620, 420))
 	await snap("tmp_play_standby.png")
-	# swing 计时器 0.30s 总长：progress = 1 - swing/0.30
-	# 下砸段 progress<0.32，贴桌段 0.32~0.40，回弹段 >0.40
-	await snap_swing("tmp_play_down.png", 0.26)   # progress 0.133：下砸中段
-	await snap_swing("tmp_play_impact.png", 0.20) # progress 0.333：贴桌接触帧
-	await snap_swing("tmp_play_rebound.png", 0.10) # progress 0.667：回弹中段
+	# swing 计时器 0.48s 总长：progress = 1 - swing/0.48
+	# 下砸段 progress<0.42，贴桌段 0.42~0.52，回弹段 >0.52
+	await snap_swing("tmp_play_down.png", 0.38)   # progress 0.208：下砸中段
+	await snap_swing("tmp_play_impact.png", 0.25) # progress 0.479：贴桌接触帧
+	await snap_swing("tmp_play_rebound.png", 0.12) # progress 0.75：回弹中段
 	# 移动倾斜：连续 warp 模拟真实拖动，让 update_hammer_lean 自己算出倾角
 	for i in range(10):
 		Input.warp_mouse(Vector2(830 + i * 12, 560))

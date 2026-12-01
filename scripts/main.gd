@@ -1961,7 +1961,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 		end_round_exhausted()
 		return
 	hammer_position = point - AIM_OFFSET # 锤头悬在命中点的右上（AIM_OFFSET 的反方向）
-	swing = 0.30
+	swing = 0.48
 	cooldown = build.cooldown(self) # 卡片2.0：过载引擎/狂战士/赊账/马刺的冷却修正都算在里面
 	stamina -= cost
 	if shop != null and shop.current_hammer_id == "gravity": # 重力锤：蓄力越久伤害与范围越大，落地硬直
@@ -3678,16 +3678,16 @@ func update_hammer_lean(delta: float) -> void:
 
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
-	var swing_progress := clampf(1.0 - swing / 0.30, 0.0, 1.0)
-	# punch: 0=抬起待机，先快速砸下，短暂停在命中点，再回弹。
+	var swing_progress := clampf(1.0 - swing / 0.48, 0.0, 1.0)
+	# punch: 0=抬起待机，缓挥下砸（总长 0.48s，下砸段 42%），短暂停在命中点，再回弹。
 	# 旧曲线把 0 和 1 的姿势反了，导致动画一开始就平贴桌面。
 	var rec := swing_progress
 	var punch := 0.0
 	var rebound := 0.0
 	if swing > 0.0:
-		var down := clampf(swing_progress / 0.32, 0.0, 1.0)
+		var down := clampf(swing_progress / 0.42, 0.0, 1.0)
 		down = down * down * (3.0 - 2.0 * down)
-		rebound = clampf((swing_progress - 0.40) / 0.60, 0.0, 1.0)
+		rebound = clampf((swing_progress - 0.52) / 0.48, 0.0, 1.0)
 		rebound = rebound * rebound * (3.0 - 2.0 * rebound)
 		punch = down * (1.0 - rebound)
 	# 回弹阶段才带弧线摆动；贴桌期间 angle=0，打击面钉在命中点上
