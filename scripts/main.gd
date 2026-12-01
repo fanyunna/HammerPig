@@ -4031,7 +4031,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 			"from": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
 			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
-			"duration": randf_range(0.80, 0.95), # 拉长总时长：桌上停留要看得清
+			"duration": randf_range(1.00, 1.15), # 再拉长总时长：桌上停留约 0.4s
 			"delay": float(i) * 0.09, # 三枚错开弹出，看得清是一枚一枚蹦出来
 			"arc": randf_range(75.0, 125.0),
 			"spin": randf_range(0.0, TAU)
@@ -4071,8 +4071,8 @@ func draw_coin_flights() -> void:
 		var face_on := false # 躺在桌上时币面正对镜头，清晰展示 3D 模型
 		if flight.has("table_spot"):
 			var table_spot: Vector2 = flight["table_spot"]
-			var pop_t := 0.28 # 弹出段结束：落在桌上
-			var rest_t := 0.50 # 桌面停留段结束：起飞
+			var pop_t := 0.24 # 弹出段结束：落在桌上
+			var rest_t := 0.58 # 桌面停留段结束：起飞（停留占比拉长，看得清币面）
 			if t < pop_t:
 				var k := t / pop_t
 				k = 1.0 - pow(1.0 - k, 2.0) # 弹出缓动：先快后慢落在桌上
@@ -4090,8 +4090,8 @@ func draw_coin_flights() -> void:
 			var eased := 1.0 - pow(1.0 - t, 2.0)
 			var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
 			pos = start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
-		# 躺桌上时传 spin=0（币面正对镜头）；飞行时加大到 21px 更醒目
-		draw_burst_coin(pos, 0.0 if face_on else spin, 1.0, 21.0, "gold")
+		# 躺桌上时传 spin=0（币面正对镜头）；飞行时加大到 27px 更醒目
+		draw_burst_coin(pos, 0.0 if face_on else spin, 1.0, 27.0, "gold")
 
 
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
