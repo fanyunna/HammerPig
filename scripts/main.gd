@@ -863,7 +863,6 @@ func draw_bills() -> void:
 		text_center(notice, 1175, 600, 12, Color("#e2f2ba"))
 	if indices.is_empty():
 		text_at("账单都还清了！", Vector2(1090, 315), 16, Color("#a4d007"))
-	button(Rect2(1084, 612, 182, 32), "全部账单 [B]")
 	if quick_bill_hover():
 		var hint := "已暂停 · 滚轮浏览" if quick_bill_max_offset() > 0 else "已暂停 · 移回桌面继续"
 		text_at(hint, Vector2(1084, 658), 12, Color("#efbc72"))
@@ -1723,10 +1722,6 @@ func _unhandled_input(event: InputEvent) -> void:
 						pay_bill(indices[slot])
 					queue_redraw()
 					return
-			if Rect2(1084, 612, 182, 32).has_point(point):
-				bill_open = true
-				bill_page = 0
-				Sound.play("card")
 			queue_redraw()
 			return
 		if phase == "playing" and gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME:
