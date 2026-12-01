@@ -2743,17 +2743,89 @@ func click_collect(point: Vector2) -> void:
 			collect_pick(i)
 			return
 
-## 随机生成一块陶片轮廓：3~6 边、每个顶点半径不等、角度带扰动。
-## 每块碎片形状都不一样 —— 原来所有碎片共用一个斜切四边形，转来转去还是一个模子，太假。
-func _make_shard_shape() -> PackedVector2Array:
-	var n := randi_range(3, 6)
+## 每种猪碎出来的东西不一样：粉猪是粉色瓷片、木纹猪是细长木屑、波点猪是带斑点的奶白瓷片。
+## 颜色直接读 pig_types 配置（改猪的颜色，碎片会跟着变）；老 id 保留兼容色。
+func _shard_palette(kind: String) -> Dictionary:
+	var base := Color("#f4b3b0")
+	var dot := Color("#d9666b")
+	var edge := Color("#fff2e2")
+	var style := "ceramic"
+	for t in settings.get("pig_types", []):
+		if String(t.get("id", "")) == kind:
+			base = Color(String(t.get("color", "#f2999b")))
+			dot = Color(String(t.get("accent", "#d9666b")))
+			break
+	match kind:
+		"wood":
+			style = "wood"
+			edge = Color("#d0a46d") # 木屑断口别用瓷片那种亮白，压成干木头色
+		"dots":
+			style = "dots"
+			edge = Color("#ffffff")
+		"gold":
+			base = Color("#d9a94e")
+			edge = Color("#fff0b6")
+		"mini", "glass", "stripe":
+			base = Color("#a8e0ef")
+		"debt":
+			base = Color("#e0503f")
+		"fat":
+			base = Color("#c9743f")
+	return {"color": base, "edge": edge, "dot": dot, "style": style}
+
+
+## 随机生成一块碎片轮廓：每块形状都不一样 —— 原来所有碎片共用一个斜切四边形，太假。
+func _make_shard_shape(style := "ceramic") -> PackedVector2Array:
+	if style == "wood":
+		return _make_wood_shard()
+	var n := randi_range(4, 6) if style == "dots" else randi_range(3, 6)
+	var base := randf_range(9.0, 12.5) if style == "dots" else randf_range(8.0, 11.5)
 	var pts := PackedVector2Array()
-	var base := randf_range(8.0, 11.5)
 	for i in range(n):
 		var ang := TAU * float(i) / float(n) + randf_range(-0.28, 0.28)
 		var r := base * randf_range(0.5, 1.2)
 		pts.append(Vector2(cos(ang), sin(ang)) * r)
 	return pts
+
+
+## 木纹猪碎的是细长木屑，不是瓷片：两端尖、中间宽、带一点点歪斜。
+func _make_wood_shard() -> PackedVector2Array:
+	var length := randf_range(18.0, 30.0)
+	var width := randf_range(5.0, 9.0)
+	return PackedVector2Array([
+		Vector2(-length * 0.5, -width * 0.5 + randf_range(-0.8, 0.8)),
+		Vector2(length * randf_range(0.05, 0.25), -width * randf_range(0.3, 0.6)),
+		Vector2(length * 0.5, -width * 0.5 + randf_range(-0.8, 0.8)),
+		Vector2(length * randf_range(0.25, 0.5), width * 0.5 + randf_range(-0.8, 0.8)),
+		Vector2(-length * randf_range(0.35, 0.5), width * randf_range(0.2, 0.5)),
+	])
+
+
+## 波点瓷片上的斑点：从重心往顶点插值，保证落在碎片内部（不会飘在瓷片外）。
+func _make_shard_dots(shape: PackedVector2Array) -> Array:
+	var dots: Array = []
+	if shape.is_empty():
+		return dots
+	var c := Vector2.ZERO
+	for v in shape:
+		c += v
+	c /= float(shape.size())
+	for i in range(randi_range(1, 3)):
+		var v: Vector2 = shape[randi_range(0, shape.size() - 1)]
+		dots.append({"pos": c.lerp(v, randf_range(0.25, 0.62)), "r": randf_range(2.0, 3.4)})
+	return dots
+
+
+## 生成一块碎片的完整绘制数据：轮廓、明暗、材质类型和斑点都由猪种决定。
+func _make_shard_data(kind: String) -> Dictionary:
+	var palette := _shard_palette(kind)
+	var style := String(palette["style"])
+	var shape := _make_shard_shape(style)
+	var data := {"shape": shape, "shade": randf_range(0.82, 1.12), "shard_style": style,
+		"shard_color": palette["color"], "shard_edge": palette["edge"], "shard_dot": palette["dot"]}
+	if style == "dots":
+		data["dots"] = _make_shard_dots(shape)
+	return data
 
 
 ## 存钱罐碎了：里面攒的钱撒出来，罐子的陶片四溅。
@@ -2771,10 +2843,15 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 		# 落在屏幕上就是一柱"喷泉"，砸碎存钱罐要的是钱往两边撒。
 		var vx := (1.0 if randf() < 0.5 else -1.0) * randf_range(0.35, 1.0) * speed
 		var vy := -randf_range(0.45, 1.0) * speed
-		var shard_data: Dictionary = {} if is_coin else {"shape": _make_shard_shape(), "shade": randf_range(0.82, 1.12)}
+		var shard_data: Dictionary = {} if is_coin else _make_shard_data(kind)
+		# 木屑本来就细长，再乘大倍数会像飞刀；波点瓷片稍大一点才看得清斑点
+		var shard_size := 1.0
+		if not is_coin:
+			shard_size = randf_range(0.95, 1.4) if kind == "wood" else (randf_range(1.1, 1.7) if kind == "dots" else randf_range(1.2, 1.9))
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
-			"life": randf_range(1.0, 1.5) if not is_coin else randf_range(0.6, 1.0), "coin": is_coin, "tint": kind,
-			"size": randf_range(1.2, 1.9) if not is_coin else 1.0,
+			"life": randf_range(1.0, 1.5) if not is_coin else randf_range(0.6, 1.0),
+			"coin": is_coin, "tint": kind,
+			"size": shard_size,
 			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
 		particles[particles.size() - 1].merge(shard_data)
 
@@ -2787,10 +2864,11 @@ func spawn_hit_shards(center: Vector2, tint := "") -> void:
 		var speed := randf_range(90.0, 200.0)
 		var vx := (1.0 if randf() < 0.5 else -1.0) * randf_range(0.3, 1.0) * speed
 		var vy := -randf_range(0.4, 0.9) * speed
+		var shard_data := _make_shard_data(tint)
+		var shard_size := randf_range(0.9, 1.2) if tint == "wood" else randf_range(1.0, 1.4)
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
 			"life": randf_range(0.5, 0.8), "coin": false, "tint": tint,
-			"size": randf_range(1.0, 1.4), "shape": _make_shard_shape(), "shade": randf_range(0.82, 1.12),
-			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0)})
+			"size": shard_size, "spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0)})
 
 
 func text_at(value: String, pos: Vector2, size: int, color := Color("#f4e0b8")) -> void:
@@ -3523,27 +3601,37 @@ func _draw() -> void:
 			# 砸猪爆出的撒币也用清晰的 3D 金币（用户反馈银色小币看着像灰点）
 			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 13.0, "gold")
 			continue
-		var color := Color("#f4b3b0") # 陶片：提亮一档，深棕桌面上要一眼看见（原来 #e7a6a4 太暗）
-		match String(p.get("tint", "")):
-			"gold": color = Color("#d9a94e") # 陶片压暗一档：金猪的碎片别和它撒出的金币抢眼
-			"mini": color = Color("#a8e0ef")
-			"debt": color = Color("#e0503f")
-			"stripe": color = Color("#cfe3e8")
-			"glass": color = Color("#cfe8ee")
-			"fat": color = Color("#c9743f")
+		var color: Color = p.get("shard_color", Color("#f4b3b0"))
 		var shard_scale := float(p.get("size", 1.0))
-		# 每块碎片自己的随机明暗：同一批陶片有深有浅，不再整屏一个色
+		# 每块碎片自己的随机明暗：同一批碎片有深有浅，不再整屏一个色
 		var shade := float(p.get("shade", 1.0))
 		color = Color(color.r * shade, color.g * shade, color.b * shade)
 		color.a = alpha
 		draw_set_transform(pp, float(p.get("spin", 0.0)) * 0.6, Vector2.ONE * shard_scale)
-		# 每块碎片自己的不规则轮廓（3~6 边随机），兜底用四边形兼容旧粒子
+		# 每块碎片自己的不规则轮廓，兜底用四边形兼容旧粒子
 		var shard := p.get("shape", PackedVector2Array()) as PackedVector2Array
 		if shard.is_empty():
 			shard = PackedVector2Array([Vector2(-9, -4), Vector2(2, -9), Vector2(10, 1), Vector2(1, 8)])
 		draw_colored_polygon(shard, color)
+		var style := String(p.get("shard_style", "ceramic"))
+		if style == "wood":
+			# 木屑：中间一道深色木纹，和粉色瓷片一眼分得开
+			var min_x := INF
+			var max_x := -INF
+			for v in shard:
+				min_x = minf(min_x, v.x)
+				max_x = maxf(max_x, v.x)
+			var grain := Color(color.r * 0.55, color.g * 0.55, color.b * 0.55, alpha * 0.8)
+			draw_line(Vector2(min_x + 2.0, 0.0), Vector2(max_x - 2.0, 0.0), grain, 1.4)
+		elif style == "dots":
+			# 波点瓷片：斑点从猪种 accent 色取，落在碎片内部
+			var dot_color: Color = p.get("shard_dot", Color("#d9666b"))
+			dot_color.a = alpha
+			for d in p.get("dots", []):
+				draw_circle(d["pos"], float(d["r"]), dot_color)
 		# 断面高光只描 1~2 条边：真碎瓷只有断口发白，全描边反而显得是贴纸
-		var edge := Color("#fff2e2"); edge.a = alpha * 0.85
+		var edge: Color = p.get("shard_edge", Color("#fff2e2"))
+		edge.a = alpha * 0.85
 		var n := shard.size()
 		if n > 0:
 			var e0 := int(absf(float(p.get("spin", 0.0)))) % n
