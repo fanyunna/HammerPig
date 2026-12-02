@@ -128,6 +128,9 @@ var coin3d_gold # 金币纹理：飞向账堆的余额币
 var coin3d_silver # 银币纹理：砸猪时爆出的小币
 var coin3d_gold_back # 金币背面：掉落币正反面混搭
 var coin3d_silver_back # 银币背面：掉落币正反面混搭
+## 硬币 3D 倾角帧：模型真实旋转渲染（-75°..+75° 每 15°），能看到侧壁厚度，不再是压扁的平面贴图
+const COIN_TILTS := [-75.0, -60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0, 75.0]
+var coin_frames: Dictionary = {} # "gold"/"silver" -> Array[Texture2D]
 var hammer3d # 独立透明视口中的立体锤光标
 var earned_total := 0 # 本局累计赚到的钱（房租催收按它跨阈值触发）
 var last_observed_score := 0
@@ -307,7 +310,8 @@ func _ready() -> void:
 		coin3d_silver_back.variant = "silver"
 		coin3d_silver_back.back_face = true
 		add_child(coin3d_silver_back)
-	reset_game()
+		_load_coin_frames()
+		reset_game()
 
 
 ## 读一张美术 PNG 成纹理。走 Image.load_from_file 而不是 load()：仓库里没有 .import 文件也能用；
@@ -2784,7 +2788,7 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			"coin_variant": "gold" if i % 5 < 3 else "silver", # 撒出的钱三金两银，每批两种都看得见
 			"size": shard_size,
 			"coin_back": i % 5 == 4, # 每批一枚背面朝上，掉落的币不能全是同一面
-			"spin": randf_range(0.25, 1.35) if is_coin else randf_range(0.0, TAU),
+			"spin": randf_range(-1.2, 1.2) if is_coin else randf_range(0.0, TAU), # 撒币初相覆盖左右两侧倾角的帧
 			"spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
 		particles[particles.size() - 1].merge(shard_data)
 
@@ -2992,8 +2996,30 @@ func draw_gamble_coin() -> void:
 ## 齿边和"¥"留给桌上/抛起的那几枚 —— 它们在镜头前停着，弹出去的金币是看不清细节的。
 ## 每枚省 13 次绘制，狂热时满桌金币才不会掉帧。sx 是横向压缩，模拟绕竖轴翻滚。
 # Airborne coins: solid rim, embossed face and highlights that change on rotation.
+## 加载 3D 倾角帧：模型真实旋转渲染，倾斜帧带侧壁厚度，避免平面贴图压扁的 2D 感
+func _load_coin_frames() -> void:
+	for variant in ["gold", "silver"]:
+		var frames: Array[Texture2D] = []
+		for i in range(COIN_TILTS.size()):
+			var path := "res://assets/art/coin_frames/coin_%s_%02d.png" % [variant, i]
+			frames.append(_load_png_texture(path)) # 走 Image.load_from_file，不依赖 .import
+		coin_frames[variant] = frames
+
 func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver", back_face := false) -> void:
-	# 用户雕塑的 3D 硬币（银/金、正/反）渲成纹理绘制；headless 没有渲染视口时回退到 2D 手绘币
+	# 优先用 3D 倾角帧：spin 决定币绕 Z 轴侧倾角度，帧里自带椭圆币面 + 侧壁厚度
+	var frames: Array = coin_frames.get(variant, [])
+	if frames.size() == COIN_TILTS.size() and frames[0] != null:
+		var tilt_deg: float = sin(spin) * 75.0 # 来回摇摆呈现不同侧壁（正反面图案相同，背面象征性反向）
+		if back_face:
+			tilt_deg = -tilt_deg
+		var idx := clampi(roundi((tilt_deg + 75.0) / 15.0), 0, COIN_TILTS.size() - 1)
+		var tex: Texture2D = frames[idx]
+		var d: float = coin_radius * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px，按目标屏幕直径换算
+		draw_set_transform(c, 0.0, Vector2.ONE)
+		draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(1, 1, 1, alpha))
+		draw_set_transform(Vector2.ZERO)
+		return
+	# 回退：无 3D 帧时用原 SubViewport 平面贴图；headless 无渲染视口再退到 2D 手绘币
 	var front: SubViewport = coin3d_silver if variant == "silver" else coin3d_gold
 	var back: SubViewport = coin3d_silver_back if variant == "silver" else coin3d_gold_back
 	var viewport: SubViewport = back if back_face else front
@@ -3003,7 +3029,6 @@ func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0,
 	var facing := cos(spin)
 	var width := maxf(absf(facing), 0.08)
 	var tilt := sin(spin * 0.43) * 0.45
-	# 视口 256px 中硬币直径约占 87%（相机 size 2.3 / 币径 2.0），换算屏幕直径
 	var d: float = coin_radius * 2.0 * (256.0 / 230.0)
 	var tex := viewport.get_texture()
 	draw_set_transform(c, tilt, Vector2(width, 1.0))
@@ -4175,7 +4200,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
 		var target := MONEY_STACK_POS - Vector2(0.0, float(slot) * 5.2)
 		# 桌面落点：三枚横向错开，避免叠成一坨看不清各自的朝向
-		var table_spot: Vector2 = origin + Vector2(float(i - 1) * 34.0 + randf_range(-16.0, 16.0), randf_range(45.0, 85.0))
+		var table_spot: Vector2 = origin + Vector2(float(i - 1) * 46.0 + randf_range(-10.0, 10.0), randf_range(45.0, 85.0))
 		coin_flights.append({
 			"from": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
 			"table_spot": table_spot,
