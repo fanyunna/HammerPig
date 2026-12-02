@@ -4194,24 +4194,33 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 	# 每次砸猪固定弹 3 枚：先落在桌上一拍，再飞向钱堆（用户要求砸币要看得见）
 	var count := 3
 	var assigned := 0
+	var silver_index := randi_range(0, count - 1) # 银币落点每轮随机，不再总是最右那枚
+	var tilt_buckets := [-0.95, -0.55, -0.18, 0.18, 0.55, 0.95]
+	tilt_buckets.shuffle() # 倾角档打乱后抽三档，既有变化又保证三枚不会挤在同一姿态
 	for i in range(count):
 		var portion := int(value / count) if i < count - 1 else value - assigned
 		assigned += portion
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
 		var target := MONEY_STACK_POS - Vector2(0.0, float(slot) * 5.2)
-		# 桌面落点：三枚横向错开，避免叠成一坨看不清各自的朝向
-		var table_spot: Vector2 = origin + Vector2(float(i - 1) * 46.0 + randf_range(-10.0, 10.0), randf_range(45.0, 85.0))
+		# 桌面落点：横向错开避免叠成一坨，但间距、高度每轮都重新抖动
+		var table_spot: Vector2 = origin + Vector2(
+			float(i - 1) * randf_range(40.0, 54.0) + randf_range(-16.0, 16.0),
+			randf_range(44.0, 92.0)
+		)
 		coin_flights.append({
-			"from": origin + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
+			"from": origin + Vector2(randf_range(-14.0, 14.0), randf_range(-12.0, 6.0)),
 			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
-			"variant": "silver" if i % 3 == 2 else "gold", # 三枚里一枚银两枚金
-			"table_spin": float([0.0, 1.0, -0.95][i]) + randf_range(-0.12, 0.12), # 正面/左倾/右倾，侧倾但还能看清币面
-			"back": i == 1, # 一枚背面朝上
-			"duration": randf_range(1.00, 1.15), # 再拉长总时长：桌上停留约 0.4s
-			"delay": float(i) * 0.09, # 三枚错开弹出，看得清是一枚一枚蹦出来
-			"arc": randf_range(75.0, 125.0),
-			"spin": randf_range(0.0, TAU)
+			"variant": "silver" if i == silver_index else "gold", # 三枚里一枚银两枚金，位置随机
+			"table_spin": float(tilt_buckets[i]) + randf_range(-0.10, 0.10), # 从打乱的倾角档随机抽，正反面仍可辨认
+			"back": randf() < 0.5, # 正反面随机混搭
+			"duration": randf_range(0.94, 1.22),
+			"delay": randf_range(0.0, 0.26), # 弹出先后每轮随机，不再固定 0/1/2 顺序
+			"arc": randf_range(62.0, 132.0),
+			"spin": randf_range(0.0, TAU),
+			"spin_speed": randf_range(13.0, 20.0),
+			"pop_height": randf_range(30.0, 58.0),
+			"return_arc": randf_range(70.0, 115.0)
 		})
 
 
@@ -4243,7 +4252,7 @@ func draw_coin_flights() -> void:
 		var t := clampf(raw_t, 0.0, 1.0)
 		var start: Vector2 = flight["from"]
 		var finish: Vector2 = flight["to"]
-		var spin := float(flight["spin"]) + elapsed * 16.0
+		var spin := float(flight["spin"]) + elapsed * float(flight.get("spin_speed", 16.0))
 		var pos: Vector2
 		var face_on := false # 躺在桌上时币面正对镜头，清晰展示 3D 模型
 		if flight.has("table_spot"):
@@ -4253,14 +4262,14 @@ func draw_coin_flights() -> void:
 			if t < pop_t:
 				var k := t / pop_t
 				k = 1.0 - pow(1.0 - k, 2.0) # 弹出缓动：先快后慢落在桌上
-				pos = start.lerp(table_spot, k) + Vector2(0.0, -42.0 * sin(k * PI))
+				pos = start.lerp(table_spot, k) + Vector2(0.0, -float(flight.get("pop_height", 42.0)) * sin(k * PI))
 			elif t < rest_t:
 				pos = table_spot # 明显地躺在桌上停一拍
 				face_on = true
 			else:
 				var k2 := (t - rest_t) / (1.0 - rest_t)
 				var eased := 1.0 - pow(1.0 - k2, 2.0)
-				var control := table_spot.lerp(finish, 0.5) + Vector2(0.0, -90.0)
+				var control := table_spot.lerp(finish, 0.5) + Vector2(0.0, -float(flight.get("return_arc", 90.0)))
 				pos = table_spot * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
 		else:
 			# 旧数据兜底：无桌面落点时保持原来的单段弧线
