@@ -3005,7 +3005,9 @@ func _load_coin_frames() -> void:
 			frames.append(_load_png_texture(path)) # 走 Image.load_from_file，不依赖 .import
 		coin_frames[variant] = frames
 
-func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver", back_face := false) -> void:
+func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver", back_face := false, flatness := 0.0) -> void:
+	# flatness：0=空中正对镜头，1=贴桌平躺（按桌面透视压扁成椭圆）
+	var y_scale := 1.0 - 0.45 * clampf(flatness, 0.0, 1.0)
 	# 优先用 3D 倾角帧：spin 决定币绕 Z 轴侧倾角度，帧里自带椭圆币面 + 侧壁厚度
 	var frames: Array = coin_frames.get(variant, [])
 	if frames.size() == COIN_TILTS.size() and frames[0] != null:
@@ -3015,7 +3017,7 @@ func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0,
 		var idx := clampi(roundi((tilt_deg + 75.0) / 15.0), 0, COIN_TILTS.size() - 1)
 		var tex: Texture2D = frames[idx]
 		var d: float = coin_radius * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px，按目标屏幕直径换算
-		draw_set_transform(c, 0.0, Vector2.ONE)
+		draw_set_transform(c, 0.0, Vector2(1.0, y_scale))
 		draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(1, 1, 1, alpha))
 		draw_set_transform(Vector2.ZERO)
 		return
@@ -3031,7 +3033,7 @@ func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0,
 	var tilt := sin(spin * 0.43) * 0.45
 	var d: float = coin_radius * 2.0 * (256.0 / 230.0)
 	var tex := viewport.get_texture()
-	draw_set_transform(c, tilt, Vector2(width, 1.0))
+	draw_set_transform(c, tilt, Vector2(width, y_scale))
 	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(1, 1, 1, alpha))
 	draw_set_transform(Vector2.ZERO)
 
@@ -4301,13 +4303,14 @@ func draw_coin_flights() -> void:
 		var render_spin: float = spin + spin_delta * land_blend
 		visuals.append({
 			"pos": pos, "spin": render_spin, "ground": ground, "lift": lift,
+			"flatness": land_blend,
 			"variant": String(flight.get("variant", "gold")), "back": bool(flight.get("back", false))
 		})
 	# 先画所有贴桌投影再画币，避免后一枚的影子盖住前一枚币面
 	for v in visuals:
 		draw_coin_shadow(v["ground"], 19.0, float(v["lift"]))
 	for v in visuals:
-		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, 19.0, String(v["variant"]), bool(v["back"]))
+		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, 19.0, String(v["variant"]), bool(v["back"]), float(v["flatness"]))
 
 
 func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float) -> void:
