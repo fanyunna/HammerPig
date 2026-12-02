@@ -4244,6 +4244,7 @@ func update_coin_flights(delta: float) -> void:
 
 func draw_coin_flights() -> void:
 	## 三段式：弹出（小抛物线落桌）→ 桌上躺一拍（币面朝上，明显可见）→ 弧线飞向钱堆
+	var visuals: Array[Dictionary] = []
 	for flight in coin_flights:
 		var delay := float(flight.get("delay", 0.0))
 		var raw_t := (float(flight["elapsed"]) - delay) / float(flight["duration"])
@@ -4254,6 +4255,8 @@ func draw_coin_flights() -> void:
 		var finish: Vector2 = flight["to"]
 		var spin := float(flight["spin"]) + elapsed * float(flight.get("spin_speed", 16.0))
 		var pos: Vector2
+		var ground: Vector2 = pos # 币正下方的桌面投影点
+		var lift := 0.0 # 离桌高度：越高影子越淡越大
 		var face_on := false # 躺在桌上时币面正对镜头，清晰展示 3D 模型
 		if flight.has("table_spot"):
 			var table_spot: Vector2 = flight["table_spot"]
@@ -4262,23 +4265,52 @@ func draw_coin_flights() -> void:
 			if t < pop_t:
 				var k := t / pop_t
 				k = 1.0 - pow(1.0 - k, 2.0) # 弹出缓动：先快后慢落在桌上
-				pos = start.lerp(table_spot, k) + Vector2(0.0, -float(flight.get("pop_height", 42.0)) * sin(k * PI))
+				var arc := float(flight.get("pop_height", 42.0)) * sin(k * PI)
+				ground = start.lerp(table_spot, k)
+				pos = ground + Vector2(0.0, -arc)
+				lift = arc
 			elif t < rest_t:
 				pos = table_spot # 明显地躺在桌上停一拍
+				ground = table_spot
 				face_on = true
 			else:
 				var k2 := (t - rest_t) / (1.0 - rest_t)
 				var eased := 1.0 - pow(1.0 - k2, 2.0)
-				var control := table_spot.lerp(finish, 0.5) + Vector2(0.0, -float(flight.get("return_arc", 90.0)))
+				var return_arc := float(flight.get("return_arc", 90.0))
+				var control := table_spot.lerp(finish, 0.5) + Vector2(0.0, -return_arc)
 				pos = table_spot * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
+				ground = table_spot.lerp(finish, eased) # 影子沿桌面走直线，币身走拱线
+				lift = 2.0 * return_arc * (1.0 - eased) * eased
 		else:
 			# 旧数据兜底：无桌面落点时保持原来的单段弧线
 			var eased := 1.0 - pow(1.0 - t, 2.0)
-			var control := start.lerp(finish, 0.5) + Vector2(0.0, -float(flight["arc"]))
+			var arc := float(flight["arc"])
+			var control := start.lerp(finish, 0.5) + Vector2(0.0, -arc)
 			pos = start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
+			ground = start.lerp(finish, eased)
+			lift = 2.0 * arc * (1.0 - eased) * eased
 		# 飞行中持续翻滚；落桌后每枚保留自己的朝向（正/反、倾斜各异），19px 比猪小一圈才合理
 		var render_spin: float = float(flight.get("table_spin", 0.0)) if face_on else spin
-		draw_burst_coin(pos, render_spin, 1.0, 19.0, String(flight.get("variant", "gold")), bool(flight.get("back", false)))
+		visuals.append({
+			"pos": pos, "spin": render_spin, "ground": ground, "lift": lift,
+			"variant": String(flight.get("variant", "gold")), "back": bool(flight.get("back", false))
+		})
+	# 先画所有贴桌投影再画币，避免后一枚的影子盖住前一枚币面
+	for v in visuals:
+		draw_coin_shadow(v["ground"], 19.0, float(v["lift"]))
+	for v in visuals:
+		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, 19.0, String(v["variant"]), bool(v["back"]))
+
+
+func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float) -> void:
+	## 硬币贴桌投影：停留时深而紧，弹起/回飞时淡而散，明确「落在桌面上」而不是悬空
+	var fade := clampf(lift / 70.0, 0.0, 1.0)
+	var radius := coin_radius * (1.15 + fade * 0.22)
+	var a: float = lerp(0.38, 0.10, fade)
+	draw_set_transform(ground + Vector2(4.0, 16.0), 0.0, Vector2(1.0, 0.30))
+	draw_circle(Vector2.ZERO, radius * 1.18, Color(0.06, 0.04, 0.02, a * 0.42))
+	draw_circle(Vector2.ZERO, radius, Color(0.04, 0.025, 0.015, a))
+	draw_set_transform(Vector2.ZERO)
 
 
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
