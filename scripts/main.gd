@@ -4314,13 +4314,17 @@ func draw_coin_flights() -> void:
 
 
 func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float) -> void:
-	## 硬币贴桌投影：停留时深而紧，弹起/回飞时淡而散，明确「落在桌面上」而不是悬空
+	## 硬币贴桌接触阴影：停留时阴影紧贴币底（只露出一圈深弧），币像坐实在桌面上；
+	## 弹起/回飞时阴影下移、变大、变淡。之前中心下移 16px 会在币底和影子之间留一道亮缝，看着像悬浮。
 	var fade := clampf(lift / 70.0, 0.0, 1.0)
-	var radius := coin_radius * (1.15 + fade * 0.22)
-	var a: float = lerp(0.38, 0.10, fade)
-	draw_set_transform(ground + Vector2(4.0, 16.0), 0.0, Vector2(1.0, 0.30))
-	draw_circle(Vector2.ZERO, radius * 1.18, Color(0.06, 0.04, 0.02, a * 0.42))
-	draw_circle(Vector2.ZERO, radius, Color(0.04, 0.025, 0.015, a))
+	var drop: float = lerp(8.0, 20.0, fade) # 停留只下移 8px，让币压在阴影上
+	var y_squash: float = lerp(0.40, 0.26, fade)
+	var radius: float = coin_radius * (1.10 + fade * 0.30)
+	var a: float = lerp(0.34, 0.08, fade)
+	draw_set_transform(ground + Vector2(1.0, drop), 0.0, Vector2(1.0, y_squash))
+	draw_circle(Vector2.ZERO, radius * 1.16, Color(0.05, 0.035, 0.02, a * 0.34)) # 外层柔和
+	draw_circle(Vector2.ZERO, radius, Color(0.04, 0.026, 0.015, a * 0.62)) # 中层
+	draw_circle(Vector2.ZERO, radius * 0.72, Color(0.03, 0.02, 0.012, a)) # 接触核心：币正下方最深
 	draw_set_transform(Vector2.ZERO)
 
 
