@@ -4195,8 +4195,8 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 	var count := 3
 	var assigned := 0
 	var silver_index := randi_range(0, count - 1) # 银币落点每轮随机，不再总是最右那枚
-	var tilt_buckets := [-0.95, -0.55, -0.18, 0.18, 0.55, 0.95]
-	tilt_buckets.shuffle() # 倾角档打乱后抽三档，既有变化又保证三枚不会挤在同一姿态
+	var rest_tilts := [-0.20, -0.10, 0.0, 0.10, 0.20]
+	rest_tilts.shuffle() # 落地后基本平躺：只留 ±15° 以内的小倾角，靠正反面和落点区分三枚
 	for i in range(count):
 		var portion := int(value / count) if i < count - 1 else value - assigned
 		assigned += portion
@@ -4212,7 +4212,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
 			"variant": "silver" if i == silver_index else "gold", # 三枚里一枚银两枚金，位置随机
-			"table_spin": float(tilt_buckets[i]) + randf_range(-0.10, 0.10), # 从打乱的倾角档随机抽，正反面仍可辨认
+			"table_spin": float(rest_tilts[i]) + randf_range(-0.03, 0.03), # 落地后平躺，最多 15° 倾角保留一点侧壁厚度
 			"back": randf() < 0.5, # 正反面随机混搭
 			"duration": randf_range(0.94, 1.22),
 			"delay": randf_range(0.0, 0.26), # 弹出先后每轮随机，不再固定 0/1/2 顺序
@@ -4254,25 +4254,29 @@ func draw_coin_flights() -> void:
 		var start: Vector2 = flight["from"]
 		var finish: Vector2 = flight["to"]
 		var spin := float(flight["spin"]) + elapsed * float(flight.get("spin_speed", 16.0))
+		var rest_spin := float(flight.get("table_spin", 0.0)) # 落地后的平躺角度
+		var land_blend := 0.0 # 0=飞行翻滚，1=已倒下贴桌
 		var pos: Vector2
 		var ground: Vector2 = pos # 币正下方的桌面投影点
 		var lift := 0.0 # 离桌高度：越高影子越淡越大
-		var face_on := false # 躺在桌上时币面正对镜头，清晰展示 3D 模型
 		if flight.has("table_spot"):
 			var table_spot: Vector2 = flight["table_spot"]
 			var pop_t := 0.24 # 弹出段结束：落在桌上
 			var rest_t := 0.58 # 桌面停留段结束：起飞（停留占比拉长，看得清币面）
 			if t < pop_t:
-				var k := t / pop_t
+				var raw_k := t / pop_t
+				var k := raw_k
 				k = 1.0 - pow(1.0 - k, 2.0) # 弹出缓动：先快后慢落在桌上
 				var arc := float(flight.get("pop_height", 42.0)) * sin(k * PI)
 				ground = start.lerp(table_spot, k)
 				pos = ground + Vector2(0.0, -arc)
 				lift = arc
+				# 落地最后 45% 从翻滚姿态平滑倒向平躺，不是瞬间切换角度
+				land_blend = smoothstep(0.55, 1.0, raw_k)
 			elif t < rest_t:
 				pos = table_spot # 明显地躺在桌上停一拍
 				ground = table_spot
-				face_on = true
+				land_blend = 1.0
 			else:
 				var k2 := (t - rest_t) / (1.0 - rest_t)
 				var eased := 1.0 - pow(1.0 - k2, 2.0)
@@ -4289,8 +4293,12 @@ func draw_coin_flights() -> void:
 			pos = start * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
 			ground = start.lerp(finish, eased)
 			lift = 2.0 * arc * (1.0 - eased) * eased
-		# 飞行中持续翻滚；落桌后每枚保留自己的朝向（正/反、倾斜各异），19px 比猪小一圈才合理
-		var render_spin: float = float(flight.get("table_spin", 0.0)) if face_on else spin
+		# 飞行中持续翻滚，落地末段沿最短角度差倒向平躺；回飞钱堆时重新翻滚
+		var spin_delta := fmod(rest_spin - spin + PI, TAU)
+		if spin_delta < 0.0:
+			spin_delta += TAU
+		spin_delta -= PI
+		var render_spin: float = spin + spin_delta * land_blend
 		visuals.append({
 			"pos": pos, "spin": render_spin, "ground": ground, "lift": lift,
 			"variant": String(flight.get("variant", "gold")), "back": bool(flight.get("back", false))
