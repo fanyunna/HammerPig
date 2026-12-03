@@ -24,6 +24,7 @@ const FLOOR_Y := -1.9
 var _desk_rect := Rect2()
 var _pen_rect := Rect2()
 var _cam: Camera3D
+var _bill_anchor := Vector3.ZERO
 
 ## 酒馆木桌由深色木纹台面、胡桃木扶手、黄铜饰线、筹码与扑克牌组成。
 ## 猪活动区域保持开阔；装饰贴在台面上，不会挡住点击判定。
@@ -43,7 +44,7 @@ func _floor_texture() -> ImageTexture:
 	grain.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	grain.frequency = 0.055
 	var planks: Array[Color] = [
-		Color("#60442e"), Color("#684a32"), Color("#5a3e29"), Color("#62452e")
+		Color("#35261c"), Color("#3d2c20"), Color("#312219"), Color("#39281c")
 	]
 	for py in range(256):
 		var row: int = int(py / 64)
@@ -52,7 +53,7 @@ func _floor_texture() -> ImageTexture:
 		for px in range(256):
 			var shifted_x: int = (px + offset) % 128
 			if local_y < 2 or shifted_x < 2:
-				image.set_pixel(px, py, Color("#34251b"))
+				image.set_pixel(px, py, Color("#211712"))
 				continue
 			var plank: Color = planks[(row + int((px + offset) / 128) * 3) % planks.size()]
 			var n := grain.get_noise_2d(float(px) * 0.65, float(py) * 0.18) * 0.055
@@ -72,10 +73,10 @@ func _brick_wall_texture() -> ImageTexture:
 	if _brick_tex != null:
 		return _brick_tex
 	var image := Image.create(256, 256, false, Image.FORMAT_RGBA8)
-	var mortar := Color("#382720")
+	var mortar := Color("#211813")
 	var brick_colors: Array[Color] = [
-		Color("#754331"), Color("#804a36"), Color("#6d3c2d"),
-		Color("#89513a"), Color("#794532"), Color("#71402f")
+		Color("#493025"), Color("#523629"), Color("#432a21"),
+		Color("#593a2b"), Color("#4a3025"), Color("#42291f")
 	]
 	const BRICK_W := 64
 	const BRICK_H := 32
@@ -110,8 +111,8 @@ func _felt_texture() -> ImageTexture:
 	n2.frequency = 0.02
 	var size := 256
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var dark := Color("#3a2412")
-	var light := Color("#5e3d20")
+	var dark := Color("#2b1b12")
+	var light := Color("#49311e")
 	for y in range(size):
 		for x in range(size):
 			var fuzz := n.get_noise_2d(float(x), float(y)) * 0.5 + 0.5 # 毛绒颗粒
@@ -241,6 +242,13 @@ func _screen_to_desk(p: Vector2) -> Vector3:
 	return origin + dir * (-origin.y / dir.y)
 
 
+## 桌面账单堆中心在游戏画面中的位置，供主场景绘制点击提示和接收点击。
+func bill_screen_position() -> Vector2:
+	if _cam == null:
+		return Vector2(112.0, 575.0)
+	return _cam.unproject_position(_bill_anchor)
+
+
 ## 木纹：沿 x 方向的年轮条纹 + 噪声扭曲 + 细纤维，现场生成，不依赖外部贴图
 func _wood_texture() -> ImageTexture:
 	if _wood_tex != null:
@@ -250,8 +258,8 @@ func _wood_texture() -> ImageTexture:
 	n.frequency = 0.03
 	var size := 256
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var dark := Color("#b09068")
-	var light := Color("#c6a87c")
+	var dark := Color("#422d1d")
+	var light := Color("#5b3e27")
 	for y in range(size):
 		for x in range(size):
 			# 年轮：沿 x 方向的长条，低频噪声缓慢扭曲（扭曲幅度太大就成蛇皮了）
@@ -291,20 +299,20 @@ func _build_scene() -> void:
 	key.position = Vector3(4.0, 7.0, 5.0)
 	key.look_at_from_position(key.position, Vector3.ZERO)
 	key.light_color = Color("#ffe0ba")
-	key.light_energy = 1.25
+	key.light_energy = 0.98
 	add_child(key)
 
 	var fill := DirectionalLight3D.new()
 	fill.position = Vector3(-5.0, 3.0, -3.0)
 	fill.look_at_from_position(fill.position, Vector3.ZERO)
 	fill.light_color = Color("#d4b18b")
-	fill.light_energy = 0.42
+	fill.light_energy = 0.28
 	add_child(fill)
 	var room_environment := WorldEnvironment.new()
 	var environment := Environment.new()
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#cba77c")
-	environment.ambient_light_energy = 0.38
+	environment.ambient_light_color = Color("#8d7155")
+	environment.ambient_light_energy = 0.27
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	room_environment.environment = environment
 	add_child(room_environment)
@@ -408,7 +416,7 @@ func _build_scene() -> void:
 	# 四根结实的锥形木腿配深色脚套；降低桌高后腿部能进入当前画面。
 	var leg_h := -FLOOR_Y - thick + 0.1
 	var leg_mat := _wood_mat(1.5, 1.5, 0.7)
-	leg_mat.albedo_color = Color("#7a5a3a")
+	leg_mat.albedo_color = Color("#59402c")
 	var foot_mat := _plain_mat(Color("#493321"), 0.62, 0.12)
 	for i in range(4):
 		var sx := -1.0 if i % 2 == 0 else 1.0
@@ -435,15 +443,15 @@ func _build_scene() -> void:
 ## 桌后墙上的酒馆窗：深色木框、四格冷色玻璃和宽窗台，镜头侧有微弱反光。
 func _build_wall_window(center: Vector3, window_width: float) -> void:
 	var wood := _plain_mat(Color("#24170f"), 0.72)
-	var trim := _plain_mat(Color("#684329"), 0.48)
-	var glass := _plain_mat(Color("#486c76"), 0.24, 0.12)
+	var trim := _plain_mat(Color("#49301f"), 0.58)
+	var glass := _plain_mat(Color("#31434a"), 0.32, 0.08)
 	glass.emission_enabled = true
-	glass.emission = Color("#294c63")
-	glass.emission_energy_multiplier = 0.35
+	glass.emission = Color("#203742")
+	glass.emission_energy_multiplier = 0.18
 	var glint := _plain_mat(Color("#9cb9ad"), 0.22, 0.08)
 	glint.emission_enabled = true
 	glint.emission = Color("#668d9a")
-	glint.emission_energy_multiplier = 0.18
+	glint.emission_energy_multiplier = 0.08
 	var scale_factor := clampf(window_width / 9.0, 0.75, 1.5)
 	var w := window_width
 	var h := 2.25
@@ -519,6 +527,7 @@ func _decorate(frame: Dictionary, _sc := 1.0) -> void:
 		sheet.position = Vector3(-w / 2.0 + 0.72 + float(i) * 0.08, y + float(i) * 0.02, far_z + float(i) * 0.06)
 		sheet.rotation.y = -0.12 + float(i) * 0.10
 		decor.add_child(sheet)
+	_bill_anchor = decor.to_global(Vector3(-w / 2.0 + 0.80, y + 0.075, far_z + 0.12))
 	_add_box(Vector3(-w / 2.0 + 0.72, y + 0.067, far_z + 0.02), Vector3(0.55, 0.008, 0.045), _plain_mat(Color("#b84d3a"), 0.8), -0.12, decor)
 	# 金币与筹码混放，暗示玩家刚押下去的一笔钱。
 	var coin_mat := _gold_mat()

@@ -16,11 +16,14 @@ const VIEW_SIZE := 192
 const CAM_PITCH := 0.78 # 45°：桌面 desk3d 是 62°，但太陡会把整张脸压到画面底边——45° 眼珠/鼻孔才可读
 const CAM_DIST := 4.949 # 相机到目标点的距离
 const BANK_ASSET := "res://assets/models/pig_bank.glb" # 用户雕塑的存钱罐（2.8万面，脸朝 +Z；UV+4096 烘焙贴图，条纹另烘在顶点色里）
+const GREEN_ASSET := "res://assets/models/pig_green_low.glb" # 洗牌绿猪：原 GLB 是 Draco 100万面，已解压/焊接/减面到 3万面；UV 与粉猪不同，必须用自带网格
 const PINK_ALBEDO := "res://assets/models/pig_bank_albedo.webp" # 雕塑自带 albedo：粉猪用它，怒眉/眼珠/鼻孔都是画上去的
 # 用户新导出的两只猪：几何和粉猪完全一样（同一雕塑），只有烘焙贴图不同。
 # piggy_bank_2 = 木纹原木色，piggy_bank_3 = 奶白底红蓝波点。抽贴图换皮，不重复塞 100 万面网格。
 const WOOD_ALBEDO := "res://assets/models/pig_wood_albedo.webp"
 const DOTS_ALBEDO := "res://assets/models/pig_dots_albedo.webp"
+# 猪猪洗牌绿猪的 albedo（从原 GLB 提取）；配合 GREEN_ASSET 的自带 UV 才不会把墨镜贴歪。
+const GREEN_ALBEDO := "res://assets/models/pig_green_low_albedo.webp"
 const BANK_SCALE := 1.45 # 雕塑在视口里的整体缩放（1.32 用户仍嫌小；1.45+眼珠细节无裁边）
 static var cam_pitch_override := 0.0
 
@@ -50,9 +53,11 @@ var _bandana: Node3D # 红三角巾（"bandana": true）
 var _star: Node3D # 胸前警长星（"star": true）
 var _body_base_scale := Vector3(1.13, 0.99, 1.04) # 轻微不对称，手工陶器不会是完美椭球
 var _detail_parts: Array[MeshInstance3D] = [] # 程序化瞳孔/鼻孔：粉猪用贴图里的细节，要隐藏这些球
+var asset_variant := "" # "green" = 用绿猪自己的网格/UV；必须在 add_child 之前赋值
 static var _pink_tex: Texture2D # 雕塑自带 albedo（4096 烘焙：怒眉/眼珠/鼻孔/耳内粉）
 static var _wood_tex: Texture2D # 木纹猪 albedo
 static var _dots_tex: Texture2D # 波点猪 albedo
+static var _green_tex: Texture2D # 洗牌目标绿猪 albedo
 static var _grain_tex: ImageTexture # 雕刻颗粒法线贴图（8 只猪共用一份）
 static var _pig_glaze_tex: ImageTexture # 旧陶瓷釉面+磨损掉漆贴图（全部猪共用一份）
 var _base_color := Color("#f2999b") # 陶瓷粉（原 #f7c2bf 太淡发白，用户要求加深）
@@ -304,10 +309,12 @@ func _build_bank(parent: Node3D) -> void:
 
 	# 用户雕塑的存钱罐：单网格自带怒眉/耳朵/鼻孔/投币口/四条腿，减面 2.8 万。
 	# glTF 坐标系里脸朝 +Z、头顶 +Y（Blender -Y 脸经导出器自动转换，无需手动旋转）。
-	var scene: PackedScene = load(BANK_ASSET)
+	var is_green := asset_variant == "green"
+	var scene: PackedScene = load(GREEN_ASSET if is_green else BANK_ASSET)
 	var bank: Node3D = scene.instantiate()
 	bank.name = "BankSculpt"
-	bank.scale = Vector3.ONE * BANK_SCALE
+	# 绿猪模型和粉猪不是同一个雕塑：轮廓更宽、耳朵更高，整体缩一点才和桌面上的猪同档。
+	bank.scale = Vector3.ONE * (BANK_SCALE * (0.78 if is_green else 1.0))
 	parent.add_child(bank)
 	_body = _find_first_mesh(bank)
 	if _body != null:
@@ -452,10 +459,10 @@ func apply_type(t: Dictionary) -> void:
 
 	# 贴图猪（粉/木纹/波点）：用户 GLB 自带的烘焙贴图，五官细节都画在图上，
 	# 比程序化球精致。albedo_color 保持纯白不染贴图；受击压暗走灰色乘法。
-	# 懒加载对应贴图 —— 三张图各 200KB 左右，用到才读。
+	# 懒加载对应贴图 —— 用到才读，别一次性把四张 albedo 全塞进显存。
 	var tex_id := String(t.get("albedo", "")) # 配置可显式指定贴图，缺省按 id 认
 	if tex_id == "":
-		tex_id = id if (id == "piggy" or id == "wood" or id == "dots") else ""
+		tex_id = id if (id == "piggy" or id == "wood" or id == "dots" or id == "green") else ""
 	var tex: Texture2D = null
 	match tex_id:
 		"piggy":
@@ -470,6 +477,10 @@ func apply_type(t: Dictionary) -> void:
 			if _dots_tex == null:
 				_dots_tex = load(DOTS_ALBEDO) as Texture2D
 			tex = _dots_tex
+		"green":
+			if _green_tex == null:
+				_green_tex = load(GREEN_ALBEDO) as Texture2D
+			tex = _green_tex
 	if tex != null:
 		_body_mat.albedo_texture = tex
 		_body_mat.vertex_color_use_as_albedo = false
@@ -539,15 +550,18 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 	var seed_v := float(pig.seed)
 	var vel: Vector2 = pig.velocity
 	var speed := vel.length()
-	# 走路弹跳：与贴图猪同款 hop_phase 正弦；权重随速度趋零，站定时稳稳贴桌不悬空
+	# 走路弹跳：与贴图猪同款 hop_phase 正弦；权重随速度趋零，站定时稳稳贴桌不悬空。
+	# 视口正交相机 size=2.9、纹理 192px、主场景绘制边长≈120px ⇒ 1 世界单位≈41px 屏幕；
+	# 之前的 0.13 只有约 5px，肉眼几乎看不出跳，这里按老贴图猪的 20~28px 抬升重算。
 	var hop_k := clampf(speed / 60.0, 0.0, 1.0)
 	var bounce := absf(sin(float(pig.get("hop_phase", 0.0)))) * hop_k
-	# 受击大跳：pig.hop 是 0.24s 倒计时，正弦包络腾空（2D 路径同款公式；26px≈0.39 世界单位）
+	# 受击大跳：pig.hop 是 0.24s 倒计时，正弦包络腾空。
+	# 主场景 draw_pig 的 3D 路径还会再抬 26px*s，这里只补约 10px，避免砸一下飞出画面。
 	var hit_hop := float(pig.get("hop", 0.0))
-	var lift := bounce * 0.13 + (sin(hit_hop / 0.24 * PI) * 0.38 if hit_hop > 0.0 else 0.0)
+	var lift := bounce * 0.52 + (sin(hit_hop / 0.24 * PI) * 0.24 if hit_hop > 0.0 else 0.0)
 	_root3d.position.y = -0.05 + lift
 	# 卡通跳法：腾空拉长、落地回弹压扁（呼吸起伏叠加其上）
-	var stretch := 1.0 + 0.12 * bounce
+	var stretch := 1.0 + 0.14 * bounce
 	var breath := 1.0 + 0.04 * sin(elapsed * 2.2 + seed_v)
 	_body.scale = _body_base_scale * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
 

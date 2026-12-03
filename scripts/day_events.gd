@@ -1,17 +1,18 @@
 extends Node
 
-## 第十一轮：天数里程碑小游戏 —— 当铺砍价 / 赌桌比大小 / 催债电话连打。
-## 设计案：docs/round11-minigames-design.md。调度 + 三个玩法合并成一个模块：
-## 它们共享同一块面板骨架（Rect2 290,84,700,632）和确认按钮，拆三份只会重复。
+## 第十一轮：天数里程碑小游戏 —— 当铺砍价 / 赌桌比大小 / 催债电话连打 / 猪猪洗牌。
+## 设计案：docs/round11-minigames-design.md。调度 + 四个玩法合并成一个模块：
+## 它们共享同一块面板骨架（Rect2 290,84,700,632）和确认按钮，拆四份只会重复。
 ## 低侵入契约（main 只碰这些）：
 ##   setup(host) / reset_run() / is_open() / handle_click(point) / handle_key(code)
 ##   输入转发、整局暂停由 main 负责；动画与调度在本模块自己的 _process 里。
 
 const PANEL_RECT := Rect2(290, 84, 700, 632)
 const CONFIRM_RECT := Rect2(545, 648, 190, 50) # 结果态的「收下」，与转盘同位
-const SCHEDULE := {2: "pawn", 4: "dice", 6: "calls"} # 天数 → 玩法
+const SCHEDULE := {2: "pawn", 4: "dice", 6: "calls", 8: "shuffle"} # 天数 → 玩法
 const Pawn3DScript := preload("res://scripts/pawn3d.gd")
-const MAX_PER_RUN := 3
+const Pig3DScript := preload("res://scripts/pig3d.gd")
+const MAX_PER_RUN := 4
 const GAP_SECONDS := 0.5 # 两场事件之间的最短间隔
 const WARN_SECONDS := 1.8 # 开桌前预警：顶部横幅先喊一嗓子，别让弹窗凭空砸脸
 const OPEN_GRACE := 0.5 # 入场缓冲：刚弹出的半秒内吞掉点击，防敲猪连点误触
@@ -40,6 +41,19 @@ const CALL_MEMO := [1.5, 1.3, 1.1]
 const CALL_PLAY := [6.0, 5.5, 5.0]
 const CALL_REWARD := 120
 const CALL_FAIL_STAMINA := 45.0
+
+# —— 猪猪洗牌（Piggy Shuffle）——
+# 玩家先选下注额、再点一只猪把钱放进去（那只猪变绿），四猪三轮快速换位后认出它。
+const SHUFFLE_PIG_COUNT := 3
+const SHUFFLE_SLOTS := [Vector2(460, 300), Vector2(640, 300), Vector2(820, 300)]
+const SHUFFLE_BET_RECTS := [Rect2(330, 552, 160, 54), Rect2(520, 552, 160, 54), Rect2(710, 552, 160, 54)]
+const SHUFFLE_BETS := [10, 50, 100]
+const SHUFFLE_PIG_SIZE := 150.0
+const SHUFFLE_ROUNDS := 3
+const SHUFFLE_SWAPS_PER_ROUND := 4
+const SHUFFLE_SWAP_SECONDS := [0.34, 0.27, 0.20] # 每轮换得更快
+# 原作里三只都是戴墨镜的亮绿猪，靠位置而不是外观找目标；下注时只弹字提示记住是哪只。
+const SHUFFLE_TARGET_TYPE := {"id": "green", "color": "#8bdc5a", "scale": 1.0, "rough": 0.42}
 
 var main # 主游戏节点（main.gd），setup() 注入
 var pawn3d # 当铺 3D 场景视口（settings.pawn_3d 控制；headless 下为 null，自绘作保底）
@@ -85,6 +99,23 @@ var calls_memo_i := 0
 var calls_win := false
 var forced_sequence: Array[int] = [] # 测试专用：非空时直接用它当铃声顺序
 
+# —— 洗牌状态 ——
+var shuffle_state := "" # bet / place / watch / pick / result
+var shuffle_bet := 0
+var shuffle_target_pig := -1 # 被下注的猪 id（0~3），它用绿猪贴图
+var shuffle_slot_of_pig: Array[int] = [] # 猪 id → 所在槽位
+var shuffle_pig_pos: Array[Vector2] = [] # 猪 id → 当前绘制位置
+var shuffle_anim_from: Array[Vector2] = []
+var shuffle_anim_to: Array[Vector2] = []
+var shuffle_anim_t := 0.0
+var shuffle_anim_total := 0.0
+var shuffle_t := 0.0 # 距离下一次换位 / 开奖的倒计时
+var shuffle_round := 0
+var shuffle_swaps_done := 0
+var shuffle_win := false
+var shuffle_viewports: Array = [] # 四只 3D 猪的 SubViewport（headless 下为空，走 2D 自绘）
+var forced_shuffle_target := -1 # 测试专用：指定目标猪 id
+
 func setup(host) -> void:
 	main = host
 	# 当铺 3D 场景：和 pig3d 同一套做法——透明 SubViewport 贴回画布。
@@ -93,6 +124,14 @@ func setup(host) -> void:
 		if bool(main.settings.get("pawn_3d", true)):
 			pawn3d = Pawn3DScript.new()
 			add_child(pawn3d)
+		# 洗牌三只绿猪各占一个视口；必须在 add_child 前指定变体，_ready 才会建绿猪网格。
+		for i in range(SHUFFLE_PIG_COUNT):
+			var vp := Pig3DScript.new()
+			vp.asset_variant = "green"
+			add_child(vp)
+			vp.set_cam_pitch(1.0) # 略俯视：比正面更像原作洗牌桌上的三只猪
+			vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			shuffle_viewports.append(vp)
 
 func is_open() -> bool:
 	return active != ""
@@ -109,13 +148,30 @@ func reset_run() -> void:
 	dice_state = ""
 	calls_state = ""
 	calls_round = 0
+	shuffle_state = ""
+	shuffle_bet = 0
+	shuffle_target_pig = -1
+	shuffle_swaps_done = 0
+	shuffle_round = 0
+	shuffle_anim_t = 0.0
+	forced_shuffle_target = -1
+	_shuffle_set_viewport_active(false)
 	forced_deck.clear()
 	forced_sequence.clear()
 
 # ---------------------------------------------------------------- 调度
 
+func _day_events_enabled() -> bool:
+	return bool(main.settings.get("random_day_events_enabled", false))
+
+func _shuffle_enabled() -> bool:
+	return bool(main.settings.get("piggy_shuffle_enabled", false))
+
+func _any_enabled() -> bool:
+	return _day_events_enabled() or _shuffle_enabled()
+
 func _process(delta: float) -> void:
-	if main == null or not bool(main.settings.get("random_day_events_enabled", false)):
+	if main == null or not _any_enabled():
 		return
 	gap_t = maxf(0.0, gap_t - delta)
 	if warn_id != "": # 预警倒计时：走完才开桌；期间被账单/转盘抢先就退回队列顺延
@@ -154,15 +210,23 @@ func _process(delta: float) -> void:
 		calls_t -= delta
 		if calls_t <= 0.0:
 			_calls_end(false) # 超时：和点错一样判负
+	if active == "shuffle" and shuffle_state == "watch":
+		_shuffle_tick(delta)
 
 func _schedule_check() -> void:
-	if main == null or not bool(main.settings.get("random_day_events_enabled", false)):
+	if main == null or not _any_enabled():
 		return
 	var day := int(main.game_day)
 	if day > last_day: # 跨过的里程碑全部入队（advance_calendar 一帧可能跨多天）
 		for m in range(last_day + 1, day + 1):
-			if SCHEDULE.has(m) and served < MAX_PER_RUN:
-				pending.append(String(SCHEDULE[m]))
+			if not SCHEDULE.has(m) or served >= MAX_PER_RUN:
+				continue
+			var id := String(SCHEDULE[m])
+			if id == "shuffle":
+				if _shuffle_enabled():
+					pending.append(id)
+			elif _day_events_enabled():
+				pending.append(id)
 		last_day = day
 	if warn_id != "":
 		return # 预警中：等倒计时走完
@@ -176,7 +240,7 @@ func _schedule_check() -> void:
 
 func _can_open() -> bool:
 	return main.phase == "playing" and not main.intro_open \
-		and not main.wheel.is_open() and not main.build.panel_open \
+		and (main.wheel == null or not main.wheel.is_open()) and not main.build.panel_open \
 		and not main.bill_open and main.bill_detail < 0 \
 		and not main.quick_bill_hover() and not main.help_open \
 		and main.pending_challenge.is_empty() \
@@ -229,6 +293,8 @@ func _open(id: String) -> void:
 			calls_state = "memo"
 			calls_t = float(CALL_MEMO[mini(calls_round - 1, CALL_MEMO.size() - 1)]) / float(calls_seq.size())
 			Sound.play("stamp", 0.7)
+		"shuffle":
+			_shuffle_begin()
 	grace_t = OPEN_GRACE # 入场缓冲：吞掉弹窗瞬间玩家手上还没停下的连点
 
 func _pawn_pick_item() -> String:
@@ -244,6 +310,7 @@ func pawn_mul_now() -> float:
 func _close() -> void:
 	active = ""
 	gap_t = GAP_SECONDS
+	_shuffle_set_viewport_active(false) # 洗牌关掉视口渲染，别让四只 3D 猪空转
 	main.queue_redraw()
 
 # ---------------------------------------------------------------- 输入
@@ -260,6 +327,8 @@ func handle_click(point: Vector2) -> bool:
 			_dice_click(point)
 		"calls":
 			_calls_click(point)
+		"shuffle":
+			_shuffle_click(point)
 	return true
 
 func handle_key(keycode: int) -> bool:
@@ -268,6 +337,16 @@ func handle_key(keycode: int) -> bool:
 	if active == "calls" and calls_state == "play" and keycode >= KEY_1 and keycode <= KEY_6:
 		_calls_pick(int(keycode - KEY_1))
 		return true
+	if active == "shuffle":
+		if shuffle_state == "bet" and keycode >= KEY_1 and keycode <= KEY_3:
+			_shuffle_bet(int(keycode - KEY_1))
+			return true
+		if shuffle_state == "pick" and keycode >= KEY_1 and keycode <= KEY_3:
+			_shuffle_pick(int(keycode - KEY_1))
+			return true
+		if shuffle_state == "result" and (keycode == KEY_SPACE or keycode == KEY_ENTER):
+			_close()
+			return true
 	if keycode == KEY_SPACE or keycode == KEY_ENTER:
 		if active == "pawn":
 			if pawn_state == "ready":
@@ -492,11 +571,182 @@ func _calls_end(win: bool) -> void:
 		main.popups.append({"position": Vector2(640, 420), "life": 1.4, "text": "没挂完 · 力竭 -" + str(int(CALL_FAIL_STAMINA)) + " 体力"})
 		Sound.play("stamp", 0.7)
 
+# ---------------------------------------------------------------- 猪猪洗牌
+
+func _shuffle_begin() -> void:
+	shuffle_state = "bet"
+	shuffle_bet = 0
+	shuffle_target_pig = -1
+	shuffle_win = false
+	shuffle_round = 0
+	shuffle_swaps_done = 0
+	shuffle_t = 0.0
+	shuffle_anim_t = 0.0
+	shuffle_anim_total = 0.0
+	shuffle_slot_of_pig.clear()
+	shuffle_pig_pos.clear()
+	shuffle_anim_from.clear()
+	shuffle_anim_to.clear()
+	for i in range(SHUFFLE_PIG_COUNT):
+		shuffle_slot_of_pig.append(i)
+		shuffle_pig_pos.append(SHUFFLE_SLOTS[i])
+		shuffle_anim_from.append(SHUFFLE_SLOTS[i])
+		shuffle_anim_to.append(SHUFFLE_SLOTS[i])
+	_shuffle_apply_types()
+	_shuffle_set_viewport_active(true)
+	Sound.play("card")
+
+
+func _shuffle_set_viewport_active(on: bool) -> void:
+	# 视口平时 UPDATE_DISABLED：不占 GPU；开桌才逐帧刷新绿猪与诱饵猪。
+	for vp in shuffle_viewports:
+		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+
+
+func _shuffle_types() -> Array:
+	# 三只全是原作款墨镜绿猪：目标不靠外观区分，玩家得记住放钱的是哪只。
+	var out: Array = []
+	for _id in range(SHUFFLE_PIG_COUNT):
+		out.append(Dictionary(SHUFFLE_TARGET_TYPE).duplicate())
+	return out
+
+
+func _shuffle_apply_types() -> void:
+	var types: Array = _shuffle_types()
+	for i in range(mini(shuffle_viewports.size(), types.size())):
+		shuffle_viewports[i].apply_type(Dictionary(types[i]))
+
+
+func _shuffle_bet(index: int) -> void:
+	if index < 0 or index >= SHUFFLE_BETS.size():
+		return
+	var amount := int(SHUFFLE_BETS[index])
+	if int(main.score) < amount:
+		main.popups.append({"position": Vector2(640, 420), "life": 1.2,
+			"text": "余额不足 ¥" + str(amount)})
+		Sound.play("stamp", 0.7)
+		return
+	shuffle_bet = amount
+	main.score -= amount # 先押出去：猜中返 2 倍，猜错这笔就没了
+	shuffle_state = "place"
+	Sound.play("click")
+
+
+func _shuffle_slot_at(point: Vector2) -> int:
+	# 判定跟着当前滑行位置走，换位动画途中点也算，别让玩家点在猪身上却没反应。
+	# 注意 shuffle_pig_pos 按猪 id 索引，返回的是它此刻所在的槽位。
+	for id in range(SHUFFLE_PIG_COUNT):
+		if point.distance_to(shuffle_pig_pos[id] + Vector2(0, 24)) <= 64.0:
+			return shuffle_slot_of_pig[id]
+	return -1
+
+
+func _shuffle_place(slot: int) -> void:
+	if slot < 0 or slot >= SHUFFLE_PIG_COUNT:
+		return
+	shuffle_target_pig = shuffle_slot_of_pig[slot]
+	_shuffle_apply_types() # 三只本来就是绿的；这里只同步状态，不靠外观泄露目标
+	shuffle_state = "watch"
+	shuffle_t = float(SHUFFLE_SWAP_SECONDS[0])
+	shuffle_round = 0
+	shuffle_swaps_done = 0
+	main.popups.append({"position": Vector2(640, 420), "life": 1.2,
+		"text": "¥" + str(shuffle_bet) + " 放进绿猪 · 盯紧它！"})
+	Sound.play("cash", 0.9)
+
+
+func _shuffle_tick(delta: float) -> void:
+	if shuffle_anim_t > 0.0:
+		shuffle_anim_t = maxf(0.0, shuffle_anim_t - delta)
+		var k := 1.0 - shuffle_anim_t / maxf(0.001, shuffle_anim_total)
+		k = k * k * (3.0 - 2.0 * k) # 缓入缓出：滑到位时不会硬停
+		for id in range(SHUFFLE_PIG_COUNT):
+			shuffle_pig_pos[id] = shuffle_anim_from[id].lerp(shuffle_anim_to[id], k)
+	shuffle_t -= delta
+	if shuffle_t > 0.0:
+		return
+	if shuffle_swaps_done >= SHUFFLE_ROUNDS * SHUFFLE_SWAPS_PER_ROUND:
+		shuffle_state = "pick" # 三轮走完：猪停住，等玩家指认
+		shuffle_anim_t = 0.0
+		Sound.play("stamp", 0.9)
+	else:
+		_shuffle_swap()
+
+
+func _shuffle_swap() -> void:
+	var r := int(floor(float(shuffle_swaps_done) / float(SHUFFLE_SWAPS_PER_ROUND)))
+	r = mini(r, SHUFFLE_SWAP_SECONDS.size() - 1)
+	var speed := float(SHUFFLE_SWAP_SECONDS[r])
+	var a := randi() % SHUFFLE_PIG_COUNT
+	var b := randi() % (SHUFFLE_PIG_COUNT - 1)
+	if b >= a:
+		b += 1
+	var pa := -1
+	var pb := -1
+	for id in range(SHUFFLE_PIG_COUNT):
+		if shuffle_slot_of_pig[id] == a:
+			pa = id
+		elif shuffle_slot_of_pig[id] == b:
+			pb = id
+	if pa < 0 or pb < 0:
+		return
+	shuffle_slot_of_pig[pa] = b
+	shuffle_slot_of_pig[pb] = a
+	for id in range(SHUFFLE_PIG_COUNT):
+		shuffle_anim_from[id] = shuffle_pig_pos[id]
+		shuffle_anim_to[id] = SHUFFLE_SLOTS[shuffle_slot_of_pig[id]]
+	shuffle_anim_total = speed * 0.78
+	shuffle_anim_t = shuffle_anim_total
+	shuffle_t = speed
+	shuffle_swaps_done += 1
+	shuffle_round = r
+	Sound.play("click", 0.9 + 0.04 * float(shuffle_swaps_done))
+
+
+func _shuffle_click(point: Vector2) -> void:
+	match shuffle_state:
+		"bet":
+			for i in range(SHUFFLE_BET_RECTS.size()):
+				if SHUFFLE_BET_RECTS[i].has_point(point):
+					_shuffle_bet(i)
+					return
+		"place":
+			_shuffle_place(_shuffle_slot_at(point))
+		"pick":
+			_shuffle_pick(_shuffle_slot_at(point))
+		"result":
+			if CONFIRM_RECT.has_point(point):
+				_close()
+
+
+func _shuffle_pick(slot: int) -> void:
+	if slot < 0 or slot >= SHUFFLE_PIG_COUNT:
+		return
+	# slot 是玩家点的位置，shuffle_target_pig 是猪 id；先找出此刻占着这个槽的是谁。
+	var picked_pig := -1
+	for id in range(SHUFFLE_PIG_COUNT):
+		if shuffle_slot_of_pig[id] == slot:
+			picked_pig = id
+			break
+	shuffle_win = picked_pig == shuffle_target_pig
+	shuffle_state = "result"
+	settle_t = 0.9
+	if shuffle_win:
+		var payout := shuffle_bet * 2 # 本金已经扣过，返 2 倍 = 净赚一倍
+		main.score += payout
+		main.popups.append({"position": Vector2(640, 420), "life": 1.4,
+			"text": "猜中了！+¥" + str(payout)})
+		Sound.play("cash", 1.1)
+	else:
+		main.popups.append({"position": Vector2(640, 420), "life": 1.4,
+			"text": "猜错了 · ¥" + str(shuffle_bet) + " 没了"})
+		Sound.play("stamp", 0.75)
+
 # ---------------------------------------------------------------- 绘制
 
 func draw(p) -> void:
 	## 由 main 在自己的 _draw() 末尾调用：text/panel/button 都画在 main 的画布上。
-	if main == null or not bool(main.settings.get("random_day_events_enabled", false)):
+	if main == null or not _any_enabled():
 		return
 	if warn_id != "":
 		_draw_warn() # 开桌预警横幅：游戏不暂停，玩家可以收完手里这一锤
@@ -513,6 +763,8 @@ func draw(p) -> void:
 			_draw_dice()
 		"calls":
 			_draw_calls()
+		"shuffle":
+			_draw_shuffle()
 
 func _draw_warn() -> void:
 	## 顶部预警横幅：金框 + 呼吸灯边线，提示马上要来的是哪个小游戏
@@ -522,12 +774,13 @@ func _draw_warn() -> void:
 		"pawn": label = "当铺砍价"
 		"dice": label = "赌桌比大小"
 		"calls": label = "催债电话"
+		"shuffle": label = "猪猪洗牌"
 		_: label = warn_id
 	var rect := Rect2(410, 22, 460, 44)
 	var pulse := 0.5 + 0.5 * sin(main.elapsed * 8.0)
 	p.panel(rect, Color("#37251a"), 12)
 	p.draw_rect(rect.grow(-3), Color(1.0, 0.72, 0.35, 0.45 + 0.4 * pulse), false, 2.0)
-	p.text_center("⚠ " + label + "：老板驾到，马上开桌（" + str(int(ceil(warn_t))) + "s）", rect.get_center().x, rect.get_center().y + 2, 16, Color("#ffe092"))
+	p.text_center("⚠ " + label + "：马上开始（" + str(int(ceil(warn_t))) + "s）", rect.get_center().x, rect.get_center().y + 2, 16, Color("#ffe092"))
 
 func _panel_title(title: String, hint: String) -> void:
 	var p = main
@@ -790,7 +1043,74 @@ func _draw_calls() -> void:
 		"play":
 			p.text_center("错一次就前功尽弃", cx, 560, 14, Color("#554636"))
 
-# ---------------------------------------------------------------- 视觉小零件（三个玩法共用的绘制件）
+func _draw_shuffle() -> void:
+	var p = main
+	var cx := PANEL_RECT.get_center().x
+	var hint := ""
+	match shuffle_state:
+		"bet": hint = "选一笔钱放进去 · 猜中返 2 倍 · 猜错血本无归"
+		"place": hint = "点一只猪把 ¥" + str(shuffle_bet) + " 放进去 —— 记住是哪只"
+		"watch": hint = "第 " + str(shuffle_round + 1) + " / " + str(SHUFFLE_ROUNDS) + " 轮 · 盯住那只猪！"
+		"pick": hint = "停！选出刚才放钱的那只猪"
+		"result": hint = "猜中了拿两倍，猜错了这笔钱就没了"
+	_panel_title("猪猪洗牌 · Piggy Shuffle", hint)
+
+	# 原作的深红台面 + 浅色描边，洗牌时猪在上面快速滑行
+	var felt := Rect2(312, 130, 656, 400)
+	p.panel(felt, Color("#6b1f24"), 14)
+	p.draw_rect(felt.grow(-5), Color("#e8d7b0"), false, 1.8)
+	for i in range(SHUFFLE_PIG_COUNT):
+		p.panel(Rect2(SHUFFLE_SLOTS[i].x - 62, SHUFFLE_SLOTS[i].y + 54, 124, 14), Color("#5b3b22"), 4)
+
+	var types: Array = _shuffle_types()
+	for id in range(SHUFFLE_PIG_COUNT):
+		var pos: Vector2 = shuffle_pig_pos[id]
+		_ellipse(p, pos + Vector2(0, 54), 46, 10, Color(0.04, 0.03, 0.02, 0.38)) # 影子留在槽位，猪滑起来才有腾空感
+		if id < shuffle_viewports.size():
+			var vp = shuffle_viewports[id]
+			var half := SHUFFLE_PIG_SIZE / 2.0
+			p.draw_texture_rect(vp.get_texture(),
+				Rect2(pos - Vector2(half, half), Vector2(SHUFFLE_PIG_SIZE, SHUFFLE_PIG_SIZE)), false)
+		else:
+			_draw_shuffle_pig_fallback(p, pos, Dictionary(types[id]))
+		if shuffle_state == "result" and id == shuffle_target_pig:
+			var pulse := 0.5 + 0.5 * sin(main.elapsed * 7.0)
+			p.draw_arc(pos, 66.0, 0.0, TAU, 40, Color(1.0, 0.82, 0.35, 0.55 + 0.35 * pulse), 4.0)
+			p.text_center("目标", pos.x, pos.y - 78, 15, Color("#ffe092"))
+
+	match shuffle_state:
+		"bet":
+			p.text_center("下注金额（余额 ¥" + str(int(main.score)) + "）", cx, 516, 16, Color("#e7c98a"))
+			for i in range(SHUFFLE_BETS.size()):
+				p.button(SHUFFLE_BET_RECTS[i], "押 ¥" + str(SHUFFLE_BETS[i]),
+					int(main.score) >= int(SHUFFLE_BETS[i]), Color("#d5a45f"))
+		"place":
+			p.text_center("¥" + str(shuffle_bet) + " 已离手 —— 点一只猪，记住是哪只", cx, 516, 16, Color("#ffe092"))
+		"watch":
+			p.text_center("换位中…… " + str(maxi(0, int(ceil(shuffle_t)))) + "s 后下一步", cx, 516, 16, Color("#e7c98a"))
+		"pick":
+			p.text_center("点猪，或按 1 ~ 3 选槽位", cx, 516, 16, Color("#ffe092"))
+		"result":
+			p.text_center("猜中了！返还 ¥" + str(shuffle_bet * 2) if shuffle_win else "猜错了 · 损失 ¥" + str(shuffle_bet),
+				cx, 516, 18, Color("#8fd05a") if shuffle_win else Color("#e06c5c"))
+			p.button(CONFIRM_RECT, "收下" if shuffle_win else "认了")
+
+
+func _draw_shuffle_pig_fallback(p, pos: Vector2, t: Dictionary) -> void:
+	## headless / 3D 关闭时的保底画法：颜色跟着猪种走，玩法判定完全一致。
+	var body := Color(String(t.get("color", "#f2999b")))
+	var dark := body.darkened(0.18)
+	p.draw_circle(pos + Vector2(-32, -28), 14, dark)
+	p.draw_circle(pos + Vector2(32, -28), 14, dark)
+	_ellipse(p, pos, 48, 38, body)
+	p.draw_circle(pos + Vector2(0, 16), 15, body.lightened(0.18))
+	p.draw_circle(pos + Vector2(-5, 16), 2.5, dark)
+	p.draw_circle(pos + Vector2(5, 16), 2.5, dark)
+	p.draw_circle(pos + Vector2(-20, -8), 4, Color("#332a21"))
+	p.draw_circle(pos + Vector2(20, -8), 4, Color("#332a21"))
+	p.draw_rect(Rect2(pos.x - 11, pos.y - 40, 22, 5), dark)
+
+# ---------------------------------------------------------------- 视觉小零件（四个玩法共用的绘制件）
 
 func _ease_out() -> float:
 	return 1.0 - pow(1.0 - open_t, 3.0)

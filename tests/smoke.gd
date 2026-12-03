@@ -975,117 +975,116 @@ func run() -> void:
     check(game.pending_strike.is_empty(), "a buffered click that waits too long is dropped")
     game.settings["strike_buffer"] = 0.0
 
-    # ================= A：账单到期考核 =================
-    # 到期不再默默盖章，而是先给一次「凑钱 / 躲催债」的机会。
+    # ================= A：账单到期只发通知，不再弹小游戏 =================
     key_press(KEY_R)
-    game.bill_data["challenge_max_per_run"] = 3
-    game.bill_data["challenge_warning_seconds"] = 0.0 # 老断言按"立即开考"写：预告关掉
-    game.bill_data["challenge_rest_seconds"] = 0.0
     game.next_card = 999999
     game.gamble_used = true
     game.settings["pig_types"] = []
-    game.challenge_count = 0
     game.pending_challenge = {}
+    game.challenge_count = 0
+    game.challenge_warn_t = 0.0
+    game.bill_notice_open = false
     game.score = 800
+    # 隔离日历：后续账单都不到期也不送达，只留两张已送达的账单在桌上
+    for ub in game.unissued_bills:
+        ub["issue_day"] = 999
+    while game.bills.size() < 2 and not game.unissued_bills.is_empty():
+        game.bills.append(game.unissued_bills.pop_front())
+    game.sort_bills()
+    game.bills_fx.sync(game.bills)
+    for b in game.bills:
+        b["due_day"] = game.game_day + 999
     # 把最便宜的一张账单的到期日拉到今天，再把收入推过一天的门槛
     game.bills[0]["due_day"] = game.game_day
+    var due_tag := String(BillManagerScript.tag_of(game.bills[0]))
     var income_day := float(game.bill_data["income_per_game_day"])
     game.earned_total = income_day * 2.0
     game._process(0.016)
-    check(game.phase == "challenge", "a bill falling due opens a payment challenge instead of silently stamping it")
-    check(not game.challenge_bill_tag.is_empty(), "the challenge is bound to the bill that came due")
-    check(game.challenge_count == 1, "the challenge counter goes up exactly once")
-    check(not game.challenge_label.is_empty(), "the challenge panel knows which bill is being chased")
-
-    # 赢了：付掉的是「被催的那一张」，不是最便宜的那一张
-    var bills_before_win: int = game.bills.size()
-    game.finish_challenge(true)
-    check(game.phase == "playing", "clearing the challenge resumes play")
-    check(game.bills.size() == bills_before_win - 1, "winning pays off exactly one bill")
-    check(game.challenge_bill_tag.is_empty(), "the bound bill is released after settlement")
-
-    # 输了：账单当场逾期，钱照扣
+    check(game.phase == "playing", "a bill falling due never interrupts play with a minigame")
+    check(game.pending_challenge.is_empty() and game.challenge_count == 0,
+        "no challenge is scheduled for a due bill")
+    check(game.bill_notice_open and String(game.bill_notice_tag) == due_tag,
+        "the due bill arrives as a payment notice instead")
+    var first_not_stamped := true
+    for b in game.bills:
+        if String(BillManagerScript.tag_of(b)) == due_tag and bool(b.get("overdue", false)):
+            first_not_stamped = false
+    check(first_not_stamped, "the notice does not stamp the bill before the player answers")
+    # 现在支付：直接还掉这张，不经过考核
+    var bills_before_pay: int = game.bills.size()
+    game.resolve_bill_notice(true)
+    check(game.bills.size() < bills_before_pay, "paying from the notice clears the bill without a challenge")
+    check(game.phase == "card", "paying opens the usual upgrade card, never a challenge")
+    check(not game.bill_notice_open and game.challenge_bill_tag.is_empty(),
+        "settling the notice leaves no challenge state behind")
+    game.apply_card() # 收下升级卡，回到游玩
+    game.paid_stamp_elapsed = -1.0 # 跳过缴费回执的 0.95 秒演出，否则 _process 会提前 return
+    # 暂缓支付：当场逾期并挂滞纳金
     game.bills.sort_custom(func(a, b): return int(a.get("due_day", 9999)) < int(b.get("due_day", 9999)))
-    # 排序后的第一张可能是前面日历测试已盖过逾期章的旧账（advance_calendar 会跳过它），
-    # 绑账单必须绑一张还活着的，否则这段断言随 roll_bills 的随机结果时好时坏
-    var _alive := -1
+    var alive := -1
     for bi in range(game.bills.size()):
         if not bool(game.bills[bi].get("overdue", false)):
-            _alive = bi
+            alive = bi
             break
-    game.bills[_alive]["due_day"] = game.game_day
-    # 日历会一次性推进多天（earned_total 已攒了几天的量）：其余账单全部推到远期，
-    # 保证这一步只有被绑定的那张到期 —— 否则逾期计数随随机账单时好时坏
+    game.bills[alive]["due_day"] = game.game_day
+    # 日历会一次性推进多天：其余账单全部推到远期，保证这一步只有被绑定的那张到期
     for bi in range(game.bills.size()):
-        if bi != _alive:
+        if bi != alive:
             game.bills[bi]["due_day"] = game.game_day + 999
-    game.pending_challenge = {}
+    var late_fee_before: int = _count_named("逾期滞纳金")
     game.earned_total += income_day
     game._process(0.016)
-    check(game.phase == "challenge", "the next due bill opens another challenge")
-    var bound_tag_loss: String = game.challenge_bill_tag
-    check(not bound_tag_loss.is_empty(), "the loss challenge is bound to a real bill")
-    var score_before_loss: int = game.score
-    game.finish_challenge(false)
-    # 意图断言：被绑定的那张账单（或同标签的连坐单）当场盖了逾期章。
-    # 不再比较逾期计数 —— 利息单/滞纳单可能与被绑账单同标签，计数会随随机账单漂移。
-    var stamped := false
-    for b in game.bills:
-        if String(BillManagerScript.tag_of(b)) == bound_tag_loss and bool(b.get("overdue", false)):
-            stamped = true
-    check(stamped, "losing stamps the due bill as overdue right away")
-    check(game.score == score_before_loss - int(game.settings.bill_amount), "losing still costs the penalty")
-
-    # 一局有上限：超出上限就退回原来的「直接盖章」
-    game.challenge_count = 3
-    game.bills.sort_custom(func(a, b): return int(a.get("due_day", 9999)) < int(b.get("due_day", 9999)))
-    game.bills[0]["due_day"] = game.game_day
-    game.pending_challenge = {}
-    game.earned_total += income_day
-    game._process(0.016)
+    check(game.bill_notice_open and game.phase == "playing",
+        "the next due bill also stops at the notice")
+    game.resolve_bill_notice(false)
+    check(not game.bill_notice_open, "deferring closes the notice")
+    check(_count_named("逾期滞纳金") > late_fee_before,
+        "deferring a due bill stamps it overdue and adds the late fee")
     check(game.phase == "playing" and game.pending_challenge.is_empty(),
-        "no more challenges once the per-run cap is reached")
-    game.bill_data["challenge_max_per_run"] = 0
+        "still no challenge after deferring")
 
-    # ================= A2：考核预告与喘息冷却 =================
-    # 挂起后不再立即开考：先亮预告横幅倒计时；考核结束有喘息；喘息/让出机会期间到期票推迟不盖章。
+    # ================= A2：多张同日到期也只是一张张通知 =================
     key_press(KEY_R)
-    game.bill_data["challenge_max_per_run"] = 3
-    game.bill_data["challenge_warning_seconds"] = 3.0
-    game.bill_data["challenge_rest_seconds"] = 6.0
     game.next_card = 999999
     game.gamble_used = true
     game.settings["pig_types"] = []
-    game.challenge_count = 0
     game.pending_challenge = {}
+    game.challenge_warn_t = 0.0
+    game.bill_notice_open = false
     game.score = 800
-    # 两张账单同一天到期：一张拿考核机会（先亮预告），另一张不当场盖逾期章
+    # 隔离日历：后续账单都不到期也不送达，只留两张已送达的账单在桌上
+    for ub in game.unissued_bills:
+        ub["issue_day"] = 999
+    while game.bills.size() < 2 and not game.unissued_bills.is_empty():
+        game.bills.append(game.unissued_bills.pop_front())
+    game.sort_bills()
+    game.bills_fx.sync(game.bills)
+    # 两张账单同一天到期：一张拿通知，另一张等下一日，不会排预告也不会开考
     game.bills[0]["due_day"] = game.game_day
     game.bills[1]["due_day"] = game.game_day
+    var second_tag := String(BillManagerScript.tag_of(game.bills[1]))
     game.earned_total = income_day * 2.0
     game._process(0.016)
-    check(game.phase == "playing" and not game.pending_challenge.is_empty(),
-        "a due bill schedules a warning instead of jumping straight into the challenge")
-    check(game.challenge_warn_t > 0.0, "the challenge warning shows a visible countdown")
-    check(not bool(game.bills[1].get("overdue", false)),
-        "a second bill due in the same calendar jump is deferred, not stamped")
-    game._process(4.0) # 预告走完
-    check(game.phase == "challenge", "the challenge starts once the warning expires")
-    game.finish_challenge(true) # 赢了免单：进入喘息期
-    check(game.challenge_rest_t > 0.0, "a finished challenge grants a breathing cooldown")
-    # 喘息期内另一张票仍挂着到期：不挂新考核、也不盖逾期章
-    game.earned_total += income_day
-    game._process(0.016)
     check(game.phase == "playing" and game.pending_challenge.is_empty(),
-        "no new challenge is scheduled during the breathing cooldown")
-    check(not bool(game.bills[1].get("overdue", false)),
-        "bills falling due during the cooldown are deferred, not stamped")
-    game.challenge_rest_t = 0.0 # 冷却结束：下次日历推进时它拿到机会
+        "multiple due bills never schedule a challenge")
+    check(game.challenge_warn_t == 0.0 and game.challenge_rest_t == 0.0,
+        "there is no warning or breathing cooldown without challenges")
+    check(game.bill_notice_open, "the first due bill gets a payment notice")
+    var first_deferred := false
+    for b in game.bills:
+        if String(BillManagerScript.tag_of(b)) == second_tag:
+            first_deferred = not bool(b.get("overdue", false))
+    check(first_deferred, "the second bill is deferred while the notice is open")
+    game.resolve_bill_notice(false)
+    check(not game.bill_notice_open and game.phase == "playing",
+        "deferring keeps play uninterrupted")
     game.earned_total += income_day
     game._process(0.016)
-    check(not game.pending_challenge.is_empty(),
-        "the deferred bill gets its own chance once the cooldown is over")
-    game.bill_data["challenge_max_per_run"] = 0
+    check(game.bill_notice_open and String(game.bill_notice_tag) == second_tag,
+        "the deferred bill gets its own notice on the next day")
+    game.resolve_bill_notice(false)
+    check(game.phase == "playing" and game.pending_challenge.is_empty(),
+        "all due bills settle through notices, never a minigame")
 
     # ================= B：代价型构筑卡 =================
     # 孤注一掷：体力上限砍四成，收益 ×1.8
@@ -1459,16 +1458,15 @@ func run() -> void:
     check(float(chain_pig.respawn) > 0.0 and game.score == s5 + 1,
         "settle_card_break pays a chain-killed pig and schedules its respawn")
 
-    # —— 房东上门 = 躲债：只在"房租欠着 + 收入跨门槛"时触发，不再有主动接单 ——
+    # —— 房东上门：只在"房租欠着 + 收入跨门槛"时警告一次，不再排躲债小游戏 ——
     game.reset_game()
+    for ub in game.unissued_bills:
+        ub["issue_day"] = 999
     game.pending_challenge = {}
     game.challenge_rest_t = 0.0
-    game.bill_data["challenge_max_per_run"] = 3 # 上一段把打断额度关成了 0：这里恢复
-    game.bill_data["challenge_warning_seconds"] = 0.0 # 立即开考便于断言
-    game.bill_data["challenge_rest_seconds"] = 0.0
-    for b in game.bills: # 账单全部推到远期：别让日历到期考核抢这次触发
+    for b in game.bills: # 账单全部推到远期：别让日历到期通知抢这次触发
         b["due_day"] = game.game_day + 999
-    # 随机抽的账单里本来就可能有房租：先清干净，让"房东绑哪张房租"变成唯一解（否则断言会跟抽卡走）
+    # 随机抽的账单里本来就可能有房租：先清干净，让断言只跟我们造的这张走
     for i in range(game.bills.size() - 1, -1, -1):
         if String(game.bills[i].get("effect_id", "")) == "collection":
             game.bills.remove_at(i)
@@ -1479,57 +1477,26 @@ func run() -> void:
     var rent_tag := "rent#T999"
     check(game.bills_fx.is_active("collection"), "unpaid rent puts the collection effect on the table")
     var bills_before_visit: int = game.bills.size()
-    # 收入跨过第一道门槛（¥100）→ 房东上门排班（预告横幅，然后逃跑场面）
+    var rent_due_before: int = game.game_day + 999
+    # 收入跨过第一道门槛（¥100）→ 房东敲门警告，但没有考核、没有逃跑场面
     game.earned_total = game.bills_fx.collection_next
     game.last_observed_score = game.score
     game._process(0.016)
-    check(not game.pending_challenge.is_empty() and String(game.pending_challenge.get("kind", "")) == "dodge",
-        "crossing the rent threshold schedules a landlord dodge")
-    check(bool(game.pending_challenge.get("collection", false)), "the scheduled dodge is a landlord visit")
-    game._process(0.016) # 预告 0 秒：下一帧直接开跑
-    check(game.phase == "challenge" and game.card_type == "dodge" and game.collection_mode,
-        "the landlord visit starts the escape run")
+    check(game.pending_challenge.is_empty() and game.phase == "playing",
+        "crossing the rent threshold never opens a dodge challenge")
+    check(game.challenge_bill_tag.is_empty() and game.challenge_warn_t == 0.0,
+        "the landlord warning leaves no challenge state behind")
+    check(game.collection_flash > 0.0, "the landlord still knocks with a visible warning flash")
+    check(game.escape == null or not game.escape.is_open(), "no escape run is started by the landlord")
+    check(game.bills.size() == bills_before_visit, "the landlord warning clears no bills")
     var rent_idx := -1
     for i in range(game.bills.size()):
         if String(BillManagerScript.tag_of(game.bills[i])) == rent_tag:
             rent_idx = i
-    check(rent_idx >= 0, "the landlord visit is bound to the unpaid rent bill")
-    check(String(game.challenge_bill_tag) == rent_tag, "the run is bound to that rent, not a random bill")
-    var due_before: int = int(game.bills[rent_idx]["due_day"])
-    game.finish_challenge(true)
-    rent_idx = -1
-    for i in range(game.bills.size()):
-        if String(BillManagerScript.tag_of(game.bills[i])) == rent_tag:
-            rent_idx = i
-    check(game.phase == "playing", "dodging the landlord returns to play")
-    check(game.bills.size() == bills_before_visit, "dodging the landlord clears no bills")
-    check(rent_idx >= 0 and int(game.bills[rent_idx]["due_day"]) == maxi(due_before, game.game_day) + 2,
-        "winning only defers the rent: delay, not a free pass")
+    check(rent_idx >= 0 and int(game.bills[rent_idx]["due_day"]) == rent_due_before,
+        "the landlord warning does not touch the rent due date")
     check(rent_idx >= 0 and not bool(game.bills[rent_idx].get("overdue", false)),
-        "a successful dodge leaves the rent unstamped")
-
-    # 输了：房租当场逾期、掉体力
-    game.challenge_rest_t = 0.0
-    game.bills_fx.collection_cd = 0.0
-    game.earned_total = game.bills_fx.collection_next
-    game.last_observed_score = game.score
-    game._process(0.016)
-    check(not game.pending_challenge.is_empty(), "the next threshold brings the landlord back")
-    game._process(0.016)
-    check(game.phase == "challenge", "the second visit also opens a dodge run")
-    game.stamina = maxf(game.stamina, 120.0) # 防止体力见底时失败分支被夹在底线、断言随状态漂移
-    var stamina_before_visit: float = game.stamina
-    game.finish_challenge(false)
-    check(game.phase == "playing", "a lost landlord visit returns to play")
-    check(game.stamina < stamina_before_visit and game.stamina >= 6.0,
-        "losing to the landlord drains stamina but leaves a sliver")
-    rent_idx = -1
-    for i in range(game.bills.size()):
-        if String(BillManagerScript.tag_of(game.bills[i])) == rent_tag:
-            rent_idx = i
-    check(rent_idx >= 0 and bool(game.bills[rent_idx].get("overdue", false)),
-        "getting caught stamps the rent overdue on the spot")
-    game.bill_data["challenge_max_per_run"] = 0 # 后续测试不需要打断：额度关掉，免得房东来抢流程
+        "the rent is only stamped overdue by the calendar, not by a minigame")
     # —— 天数里程碑小游戏：调度 + 当铺砍价 + 赌桌比大小 + 催债电话连打 ——
     game.reset_game()
     check(game.day_events.served == 0 and game.day_events.pending.is_empty() and not game.day_events.is_open(),
