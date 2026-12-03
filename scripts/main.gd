@@ -131,6 +131,7 @@ var coin3d_silver_back # 银币背面：掉落币正反面混搭
 ## 硬币 3D 倾角帧：模型真实旋转渲染（-75°..+75° 每 15°），能看到侧壁厚度，不再是压扁的平面贴图
 const COIN_TILTS := [-75.0, -60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0, 75.0]
 var coin_frames: Dictionary = {} # "gold"/"silver" -> Array[Texture2D]
+var coin_flat_frames: Dictionary = {} # "gold"/"silver" -> [正面, 背面]，平躺币：椭圆币面 + 侧壁厚度（真 3D 俯视渲染）
 var hammer3d # 独立透明视口中的立体锤光标
 var earned_total := 0 # 本局累计赚到的钱（房租催收按它跨阈值触发）
 var last_observed_score := 0
@@ -3004,21 +3005,35 @@ func _load_coin_frames() -> void:
 			var path := "res://assets/art/coin_frames/coin_%s_%02d.png" % [variant, i]
 			frames.append(_load_png_texture(path)) # 走 Image.load_from_file，不依赖 .import
 		coin_frames[variant] = frames
+		# 平躺帧：真 3D 俯角渲染，自带椭圆币面 + 前缘侧壁厚度，落桌停留时替代 2D 压扁
+		var flat: Array[Texture2D] = [
+			_load_png_texture("res://assets/art/coin_frames/coin_%s_flat.png" % variant),
+			_load_png_texture("res://assets/art/coin_frames/coin_%s_flat_back.png" % variant)
+		]
+		coin_flat_frames[variant] = flat
 
 func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver", back_face := false, flatness := 0.0) -> void:
-	# flatness：0=空中正对镜头，1=贴桌平躺（按桌面透视压扁成椭圆）
-	var y_scale := 1.0 - 0.45 * clampf(flatness, 0.0, 1.0)
-	# 优先用 3D 倾角帧：spin 决定币绕 Z 轴侧倾角度，帧里自带椭圆币面 + 侧壁厚度
+	# flatness：0=空中翻滚，1=贴桌平躺。
+	# 落桌用真 3D 俯角渲染的平躺帧（椭圆币面 + 侧壁厚度），不再把正圆帧压扁成薄片；
+	# 飞行段仍用倾角帧，倒下过程交叉淡入平躺帧，避免突变。
+	var flat_t := clampf(flatness, 0.0, 1.0)
 	var frames: Array = coin_frames.get(variant, [])
+	var flat_frames: Array = coin_flat_frames.get(variant, [])
+	var d: float = coin_radius * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px，按目标屏幕直径换算
 	if frames.size() == COIN_TILTS.size() and frames[0] != null:
-		var tilt_deg: float = sin(spin) * 75.0 # 来回摇摆呈现不同侧壁（正反面图案相同，背面象征性反向）
-		if back_face:
-			tilt_deg = -tilt_deg
-		var idx := clampi(roundi((tilt_deg + 75.0) / 15.0), 0, COIN_TILTS.size() - 1)
-		var tex: Texture2D = frames[idx]
-		var d: float = coin_radius * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px，按目标屏幕直径换算
-		draw_set_transform(c, 0.0, Vector2(1.0, y_scale))
-		draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(1, 1, 1, alpha))
+		# 空中：倾角帧随 spin 翻滚，α 随 flat_t 淡出
+		if flat_t < 0.999:
+			var tilt_deg: float = sin(spin) * 75.0
+			if back_face:
+				tilt_deg = -tilt_deg
+			var idx := clampi(roundi((tilt_deg + 75.0) / 15.0), 0, COIN_TILTS.size() - 1)
+			draw_set_transform(c, 0.0, Vector2.ONE)
+			draw_texture_rect(frames[idx], Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(1, 1, 1, alpha * (1.0 - flat_t)))
+		# 落桌：平躺帧自带厚度，不压扁；α 随 flat_t 淡入
+		if flat_t > 0.001 and flat_frames.size() == 2 and flat_frames[0] != null:
+			var face_tex: Texture2D = flat_frames[1] if back_face else flat_frames[0]
+			draw_set_transform(c, 0.0, Vector2.ONE)
+			draw_texture_rect(face_tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(1, 1, 1, alpha * flat_t))
 		draw_set_transform(Vector2.ZERO)
 		return
 	# 回退：无 3D 帧时用原 SubViewport 平面贴图；headless 无渲染视口再退到 2D 手绘币
@@ -3031,10 +3046,11 @@ func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0,
 	var facing := cos(spin)
 	var width := maxf(absf(facing), 0.08)
 	var tilt := sin(spin * 0.43) * 0.45
-	var d: float = coin_radius * 2.0 * (256.0 / 230.0)
+	var d2: float = coin_radius * 2.0 * (256.0 / 230.0)
 	var tex := viewport.get_texture()
+	var y_scale := 1.0 - 0.45 * flat_t
 	draw_set_transform(c, tilt, Vector2(width, y_scale))
-	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(1, 1, 1, alpha))
+	draw_texture_rect(tex, Rect2(-d2 * 0.5, -d2 * 0.5, d2, d2), false, Color(1, 1, 1, alpha))
 	draw_set_transform(Vector2.ZERO)
 
 func _draw_burst_coin_2d(c: Vector2, spin: float, alpha: float, coin_radius := 12.0) -> void:
