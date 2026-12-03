@@ -539,15 +539,18 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 	var seed_v := float(pig.seed)
 	var vel: Vector2 = pig.velocity
 	var speed := vel.length()
-	# 走路弹跳：与贴图猪同款 hop_phase 正弦；权重随速度趋零，站定时稳稳贴桌不悬空
+	# 走路弹跳：与贴图猪同款 hop_phase 正弦；权重随速度趋零，站定时稳稳贴桌不悬空。
+	# 视口正交相机 size=2.9、纹理 192px、主场景绘制边长≈120px ⇒ 1 世界单位≈41px 屏幕；
+	# 之前的 0.13 只有约 5px，肉眼几乎看不出跳，这里按老贴图猪的 20~28px 抬升重算。
 	var hop_k := clampf(speed / 60.0, 0.0, 1.0)
 	var bounce := absf(sin(float(pig.get("hop_phase", 0.0)))) * hop_k
-	# 受击大跳：pig.hop 是 0.24s 倒计时，正弦包络腾空（2D 路径同款公式；26px≈0.39 世界单位）
+	# 受击大跳：pig.hop 是 0.24s 倒计时，正弦包络腾空。
+	# 主场景 draw_pig 的 3D 路径还会再抬 26px*s，这里只补约 10px，避免砸一下飞出画面。
 	var hit_hop := float(pig.get("hop", 0.0))
-	var lift := bounce * 0.13 + (sin(hit_hop / 0.24 * PI) * 0.38 if hit_hop > 0.0 else 0.0)
+	var lift := bounce * 0.52 + (sin(hit_hop / 0.24 * PI) * 0.24 if hit_hop > 0.0 else 0.0)
 	_root3d.position.y = -0.05 + lift
 	# 卡通跳法：腾空拉长、落地回弹压扁（呼吸起伏叠加其上）
-	var stretch := 1.0 + 0.12 * bounce
+	var stretch := 1.0 + 0.14 * bounce
 	var breath := 1.0 + 0.04 * sin(elapsed * 2.2 + seed_v)
 	_body.scale = _body_base_scale * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
 
