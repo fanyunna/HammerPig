@@ -1,5 +1,5 @@
 extends SceneTree
-## 猪猪洗牌（Piggy Shuffle）回归测试：下注、选目标、三轮换位、猜中/猜错结算、里程碑触发。
+## 猪猪洗牌（Piggy Shuffle）回归测试：三只绿猪、下注、选目标、三轮换位、猜中/猜错结算、里程碑触发。
 var game
 var checks := 0
 
@@ -63,7 +63,14 @@ func run() -> void:
 	check(de.shuffle_bet == 50 and de.shuffle_state == "place", "choosing ¥50 moves to pig placement")
 	check(int(game.score) == before - 50, "the wager leaves the wallet immediately")
 
-	# —— 放钱进第 0 只猪：它成为目标（绿猪）——
+	# —— 三只都是绿猪，外观不区分目标；点第 0 只放钱，它成为记忆目标 ——
+	var types: Array = de._shuffle_types()
+	check(types.size() == 3, "exactly three pigs take part in the shuffle")
+	var all_green := true
+	for t in types:
+		if String(Dictionary(t).get("id", "")) != "green":
+			all_green = false
+	check(all_green, "all three pigs are the sunglasses-green model")
 	de.handle_click(Vector2(de.SHUFFLE_SLOTS[0]))
 	check(de.shuffle_target_pig == 0 and de.shuffle_state == "watch", "the clicked pig becomes the target")
 	check(de.shuffle_slot_of_pig[0] == 0, "the target starts in slot 0")
@@ -71,7 +78,7 @@ func run() -> void:
 	# —— 三轮换位：12 次交换后停住，等玩家指认 ——
 	_run_swaps()
 	check(de.shuffle_swaps_done == de.SHUFFLE_ROUNDS * de.SHUFFLE_SWAPS_PER_ROUND,
-		"three rounds of four swaps run before the reveal")
+		"three rounds of swaps run before the reveal")
 	check(de.shuffle_state == "pick", "the pigs stop and wait for the player's pick")
 	var target_slot := _slot_of(0)
 	check(target_slot >= 0, "the target pig is still on the table after shuffling")

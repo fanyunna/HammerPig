@@ -16,14 +16,14 @@ const VIEW_SIZE := 192
 const CAM_PITCH := 0.78 # 45°：桌面 desk3d 是 62°，但太陡会把整张脸压到画面底边——45° 眼珠/鼻孔才可读
 const CAM_DIST := 4.949 # 相机到目标点的距离
 const BANK_ASSET := "res://assets/models/pig_bank.glb" # 用户雕塑的存钱罐（2.8万面，脸朝 +Z；UV+4096 烘焙贴图，条纹另烘在顶点色里）
+const GREEN_ASSET := "res://assets/models/pig_green_low.glb" # 洗牌绿猪：原 GLB 是 Draco 100万面，已解压/焊接/减面到 3万面；UV 与粉猪不同，必须用自带网格
 const PINK_ALBEDO := "res://assets/models/pig_bank_albedo.webp" # 雕塑自带 albedo：粉猪用它，怒眉/眼珠/鼻孔都是画上去的
 # 用户新导出的两只猪：几何和粉猪完全一样（同一雕塑），只有烘焙贴图不同。
 # piggy_bank_2 = 木纹原木色，piggy_bank_3 = 奶白底红蓝波点。抽贴图换皮，不重复塞 100 万面网格。
 const WOOD_ALBEDO := "res://assets/models/pig_wood_albedo.webp"
 const DOTS_ALBEDO := "res://assets/models/pig_dots_albedo.webp"
-# 猪猪洗牌的目标猪：用户新给的 piggy_bank_green.glb 自带 4096 烘焙贴图，
-# UV 与粉猪雕塑一致，所以复用同一套几何，只换 albedo，不把 13MB 模型塞进工程。
-const GREEN_ALBEDO := "res://assets/models/pig_green_albedo.webp"
+# 猪猪洗牌绿猪的 albedo（从原 GLB 提取）；配合 GREEN_ASSET 的自带 UV 才不会把墨镜贴歪。
+const GREEN_ALBEDO := "res://assets/models/pig_green_low_albedo.webp"
 const BANK_SCALE := 1.45 # 雕塑在视口里的整体缩放（1.32 用户仍嫌小；1.45+眼珠细节无裁边）
 static var cam_pitch_override := 0.0
 
@@ -53,6 +53,7 @@ var _bandana: Node3D # 红三角巾（"bandana": true）
 var _star: Node3D # 胸前警长星（"star": true）
 var _body_base_scale := Vector3(1.13, 0.99, 1.04) # 轻微不对称，手工陶器不会是完美椭球
 var _detail_parts: Array[MeshInstance3D] = [] # 程序化瞳孔/鼻孔：粉猪用贴图里的细节，要隐藏这些球
+var asset_variant := "" # "green" = 用绿猪自己的网格/UV；必须在 add_child 之前赋值
 static var _pink_tex: Texture2D # 雕塑自带 albedo（4096 烘焙：怒眉/眼珠/鼻孔/耳内粉）
 static var _wood_tex: Texture2D # 木纹猪 albedo
 static var _dots_tex: Texture2D # 波点猪 albedo
@@ -308,10 +309,12 @@ func _build_bank(parent: Node3D) -> void:
 
 	# 用户雕塑的存钱罐：单网格自带怒眉/耳朵/鼻孔/投币口/四条腿，减面 2.8 万。
 	# glTF 坐标系里脸朝 +Z、头顶 +Y（Blender -Y 脸经导出器自动转换，无需手动旋转）。
-	var scene: PackedScene = load(BANK_ASSET)
+	var is_green := asset_variant == "green"
+	var scene: PackedScene = load(GREEN_ASSET if is_green else BANK_ASSET)
 	var bank: Node3D = scene.instantiate()
 	bank.name = "BankSculpt"
-	bank.scale = Vector3.ONE * BANK_SCALE
+	# 绿猪模型和粉猪不是同一个雕塑：轮廓更宽、耳朵更高，整体缩一点才和桌面上的猪同档。
+	bank.scale = Vector3.ONE * (BANK_SCALE * (0.78 if is_green else 1.0))
 	parent.add_child(bank)
 	_body = _find_first_mesh(bank)
 	if _body != null:

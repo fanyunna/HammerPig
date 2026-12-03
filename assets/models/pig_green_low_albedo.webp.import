@@ -2,16 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bf4ew34xbybwr"
-path="res://.godot/imported/pig_green_albedo.webp-45b9b444977796b2b13787f0dff3f6b8.ctex"
+uid="uid://cbo0vn5lvt3kl"
+path="res://.godot/imported/pig_green_low_albedo.webp-1627ebfdd9d9c4ec82407596cc64d072.ctex"
 metadata={
 "vram_texture": false
+}
+generator_parameters={
+"md5": "f8da3522fb833eb8a084d7a13bf3b1fc"
 }
 
 [deps]
 
-source_file="res://assets/models/pig_green_albedo.webp"
-dest_files=["res://.godot/imported/pig_green_albedo.webp-45b9b444977796b2b13787f0dff3f6b8.ctex"]
+source_file="res://assets/models/pig_green_low_albedo.webp"
+dest_files=["res://.godot/imported/pig_green_low_albedo.webp-1627ebfdd9d9c4ec82407596cc64d072.ctex"]
 
 [params]
 
@@ -23,7 +26,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

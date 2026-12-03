@@ -44,20 +44,16 @@ const CALL_FAIL_STAMINA := 45.0
 
 # —— 猪猪洗牌（Piggy Shuffle）——
 # 玩家先选下注额、再点一只猪把钱放进去（那只猪变绿），四猪三轮快速换位后认出它。
-const SHUFFLE_PIG_COUNT := 4
-const SHUFFLE_SLOTS := [Vector2(390, 300), Vector2(560, 300), Vector2(730, 300), Vector2(900, 300)]
+const SHUFFLE_PIG_COUNT := 3
+const SHUFFLE_SLOTS := [Vector2(460, 300), Vector2(640, 300), Vector2(820, 300)]
 const SHUFFLE_BET_RECTS := [Rect2(330, 552, 160, 54), Rect2(520, 552, 160, 54), Rect2(710, 552, 160, 54)]
 const SHUFFLE_BETS := [10, 50, 100]
-const SHUFFLE_PIG_SIZE := 112.0
+const SHUFFLE_PIG_SIZE := 150.0
 const SHUFFLE_ROUNDS := 3
 const SHUFFLE_SWAPS_PER_ROUND := 4
 const SHUFFLE_SWAP_SECONDS := [0.34, 0.27, 0.20] # 每轮换得更快
-const SHUFFLE_DECOY_TYPES := [
-	{"id": "piggy", "color": "#f2999b", "scale": 1.0},
-	{"id": "wood", "color": "#b98a54", "scale": 1.0},
-	{"id": "dots", "color": "#f4e3d8", "scale": 1.05}
-]
-const SHUFFLE_TARGET_TYPE := {"id": "green", "color": "#8bdc5a", "scale": 1.0, "rough": 0.5}
+# 原作里三只都是戴墨镜的亮绿猪，靠位置而不是外观找目标；下注时只弹字提示记住是哪只。
+const SHUFFLE_TARGET_TYPE := {"id": "green", "color": "#8bdc5a", "scale": 1.0, "rough": 0.42}
 
 var main # 主游戏节点（main.gd），setup() 注入
 var pawn3d # 当铺 3D 场景视口（settings.pawn_3d 控制；headless 下为 null，自绘作保底）
@@ -128,10 +124,12 @@ func setup(host) -> void:
 		if bool(main.settings.get("pawn_3d", true)):
 			pawn3d = Pawn3DScript.new()
 			add_child(pawn3d)
-		# 洗牌四只猪各占一个视口：平时关掉渲染，开桌才亮，别白占 GPU。
+		# 洗牌三只绿猪各占一个视口；必须在 add_child 前指定变体，_ready 才会建绿猪网格。
 		for i in range(SHUFFLE_PIG_COUNT):
 			var vp := Pig3DScript.new()
+			vp.asset_variant = "green"
 			add_child(vp)
+			vp.set_cam_pitch(1.0) # 略俯视：比正面更像原作洗牌桌上的三只猪
 			vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 			shuffle_viewports.append(vp)
 
@@ -343,7 +341,7 @@ func handle_key(keycode: int) -> bool:
 		if shuffle_state == "bet" and keycode >= KEY_1 and keycode <= KEY_3:
 			_shuffle_bet(int(keycode - KEY_1))
 			return true
-		if shuffle_state == "pick" and keycode >= KEY_1 and keycode <= KEY_4:
+		if shuffle_state == "pick" and keycode >= KEY_1 and keycode <= KEY_3:
 			_shuffle_pick(int(keycode - KEY_1))
 			return true
 		if shuffle_state == "result" and (keycode == KEY_SPACE or keycode == KEY_ENTER):
@@ -606,13 +604,10 @@ func _shuffle_set_viewport_active(on: bool) -> void:
 
 
 func _shuffle_types() -> Array:
-	# 数组下标 = 猪 id；被下注的那只换成绿猪贴图，其余三只粉/木/波点当诱饵。
+	# 三只全是原作款墨镜绿猪：目标不靠外观区分，玩家得记住放钱的是哪只。
 	var out: Array = []
-	for id in range(SHUFFLE_PIG_COUNT):
-		var t: Dictionary = Dictionary(SHUFFLE_DECOY_TYPES[id % SHUFFLE_DECOY_TYPES.size()]).duplicate()
-		if id == shuffle_target_pig:
-			t = Dictionary(SHUFFLE_TARGET_TYPE).duplicate()
-		out.append(t)
+	for _id in range(SHUFFLE_PIG_COUNT):
+		out.append(Dictionary(SHUFFLE_TARGET_TYPE).duplicate())
 	return out
 
 
@@ -650,7 +645,7 @@ func _shuffle_place(slot: int) -> void:
 	if slot < 0 or slot >= SHUFFLE_PIG_COUNT:
 		return
 	shuffle_target_pig = shuffle_slot_of_pig[slot]
-	_shuffle_apply_types() # 这只立刻变绿：之后它就是玩家要盯的目标
+	_shuffle_apply_types() # 三只本来就是绿的；这里只同步状态，不靠外观泄露目标
 	shuffle_state = "watch"
 	shuffle_t = float(SHUFFLE_SWAP_SECONDS[0])
 	shuffle_round = 0
@@ -1054,16 +1049,16 @@ func _draw_shuffle() -> void:
 	var hint := ""
 	match shuffle_state:
 		"bet": hint = "选一笔钱放进去 · 猜中返 2 倍 · 猜错血本无归"
-		"place": hint = "点一只猪把 ¥" + str(shuffle_bet) + " 放进去 —— 它会变成绿猪"
-		"watch": hint = "第 " + str(shuffle_round + 1) + " / " + str(SHUFFLE_ROUNDS) + " 轮 · 盯住绿猪！"
+		"place": hint = "点一只猪把 ¥" + str(shuffle_bet) + " 放进去 —— 记住是哪只"
+		"watch": hint = "第 " + str(shuffle_round + 1) + " / " + str(SHUFFLE_ROUNDS) + " 轮 · 盯住那只猪！"
 		"pick": hint = "停！选出刚才放钱的那只猪"
 		"result": hint = "猜中了拿两倍，猜错了这笔钱就没了"
 	_panel_title("猪猪洗牌 · Piggy Shuffle", hint)
 
-	# 毛呢台面 + 四个槽位的木牌，洗牌时猪在上面快速滑行
+	# 原作的深红台面 + 浅色描边，洗牌时猪在上面快速滑行
 	var felt := Rect2(312, 130, 656, 400)
-	p.panel(felt, Color("#2b3b24"), 14)
-	p.draw_rect(felt.grow(-5), Color("#e0b552"), false, 1.8)
+	p.panel(felt, Color("#6b1f24"), 14)
+	p.draw_rect(felt.grow(-5), Color("#e8d7b0"), false, 1.8)
 	for i in range(SHUFFLE_PIG_COUNT):
 		p.panel(Rect2(SHUFFLE_SLOTS[i].x - 62, SHUFFLE_SLOTS[i].y + 54, 124, 14), Color("#5b3b22"), 4)
 
@@ -1090,11 +1085,11 @@ func _draw_shuffle() -> void:
 				p.button(SHUFFLE_BET_RECTS[i], "押 ¥" + str(SHUFFLE_BETS[i]),
 					int(main.score) >= int(SHUFFLE_BETS[i]), Color("#d5a45f"))
 		"place":
-			p.text_center("¥" + str(shuffle_bet) + " 已离手 —— 点一只猪，让它变成绿猪", cx, 516, 16, Color("#ffe092"))
+			p.text_center("¥" + str(shuffle_bet) + " 已离手 —— 点一只猪，记住是哪只", cx, 516, 16, Color("#ffe092"))
 		"watch":
 			p.text_center("换位中…… " + str(maxi(0, int(ceil(shuffle_t)))) + "s 后下一步", cx, 516, 16, Color("#e7c98a"))
 		"pick":
-			p.text_center("点猪，或按 1 ~ 4 选槽位", cx, 516, 16, Color("#ffe092"))
+			p.text_center("点猪，或按 1 ~ 3 选槽位", cx, 516, 16, Color("#ffe092"))
 		"result":
 			p.text_center("猜中了！返还 ¥" + str(shuffle_bet * 2) if shuffle_win else "猜错了 · 损失 ¥" + str(shuffle_bet),
 				cx, 516, 18, Color("#8fd05a") if shuffle_win else Color("#e06c5c"))
