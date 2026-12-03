@@ -21,6 +21,9 @@ const PINK_ALBEDO := "res://assets/models/pig_bank_albedo.webp" # 雕塑自带 a
 # piggy_bank_2 = 木纹原木色，piggy_bank_3 = 奶白底红蓝波点。抽贴图换皮，不重复塞 100 万面网格。
 const WOOD_ALBEDO := "res://assets/models/pig_wood_albedo.webp"
 const DOTS_ALBEDO := "res://assets/models/pig_dots_albedo.webp"
+# 猪猪洗牌的目标猪：用户新给的 piggy_bank_green.glb 自带 4096 烘焙贴图，
+# UV 与粉猪雕塑一致，所以复用同一套几何，只换 albedo，不把 13MB 模型塞进工程。
+const GREEN_ALBEDO := "res://assets/models/pig_green_albedo.webp"
 const BANK_SCALE := 1.45 # 雕塑在视口里的整体缩放（1.32 用户仍嫌小；1.45+眼珠细节无裁边）
 static var cam_pitch_override := 0.0
 
@@ -53,6 +56,7 @@ var _detail_parts: Array[MeshInstance3D] = [] # 程序化瞳孔/鼻孔：粉猪�
 static var _pink_tex: Texture2D # 雕塑自带 albedo（4096 烘焙：怒眉/眼珠/鼻孔/耳内粉）
 static var _wood_tex: Texture2D # 木纹猪 albedo
 static var _dots_tex: Texture2D # 波点猪 albedo
+static var _green_tex: Texture2D # 洗牌目标绿猪 albedo
 static var _grain_tex: ImageTexture # 雕刻颗粒法线贴图（8 只猪共用一份）
 static var _pig_glaze_tex: ImageTexture # 旧陶瓷釉面+磨损掉漆贴图（全部猪共用一份）
 var _base_color := Color("#f2999b") # 陶瓷粉（原 #f7c2bf 太淡发白，用户要求加深）
@@ -452,10 +456,10 @@ func apply_type(t: Dictionary) -> void:
 
 	# 贴图猪（粉/木纹/波点）：用户 GLB 自带的烘焙贴图，五官细节都画在图上，
 	# 比程序化球精致。albedo_color 保持纯白不染贴图；受击压暗走灰色乘法。
-	# 懒加载对应贴图 —— 三张图各 200KB 左右，用到才读。
+	# 懒加载对应贴图 —— 用到才读，别一次性把四张 albedo 全塞进显存。
 	var tex_id := String(t.get("albedo", "")) # 配置可显式指定贴图，缺省按 id 认
 	if tex_id == "":
-		tex_id = id if (id == "piggy" or id == "wood" or id == "dots") else ""
+		tex_id = id if (id == "piggy" or id == "wood" or id == "dots" or id == "green") else ""
 	var tex: Texture2D = null
 	match tex_id:
 		"piggy":
@@ -470,6 +474,10 @@ func apply_type(t: Dictionary) -> void:
 			if _dots_tex == null:
 				_dots_tex = load(DOTS_ALBEDO) as Texture2D
 			tex = _dots_tex
+		"green":
+			if _green_tex == null:
+				_green_tex = load(GREEN_ALBEDO) as Texture2D
+			tex = _green_tex
 	if tex != null:
 		_body_mat.albedo_texture = tex
 		_body_mat.vertex_color_use_as_albedo = false
