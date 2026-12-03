@@ -238,6 +238,9 @@ var hammer_tex: Texture2D = null # 握锤的手贴图；null = 用回 3D 锤
 var bg_tex: Texture2D = null # 西部酒馆背景；null = 用回纯色底
 var pig3d: Array[Pig3D] = [] # 每只猪一个 SubViewport（3D）
 var desk3d: Desk3D = null # 3D 木桌背景（全屏 SubViewport）
+var pigdex_vp: Array[Pig3D] = [] # 图鉴货架专用：三种猪各一个静态 3D 视口
+var pigdex_hover := -1 # 图鉴：当前悬停的卡片下标
+var pigdex_reveal: Dictionary = {} # 图鉴：点开的卡片 id -> true，点击后固定显示概率
 var challenge3d: Challenge3D = null # 考核小游戏的 3D 舞台（金币雨 / 催债追捕）
 var use_3d := false # 由 balance.json 的 pig_3d 控制，headless 下强制关闭
 var use_desk_3d := false # 由 balance.json 的 desk_3d 控制（可单独关桌子、保留 3D 猪）
@@ -293,7 +296,13 @@ func _ready() -> void:
 			var vp := Pig3D.new()
 			add_child(vp)
 			pig3d.append(vp)
-		if bool(settings.get("challenge_3d", true)):
+		# 图鉴货架：每种猪一个静态视口，apply_type 后不再 update_visual（站定不动）
+		var dex_types: Array = settings.get("pig_types", [])
+		for i in range(dex_types.size()):
+			var dv := Pig3D.new()
+			add_child(dv)
+			dv.apply_type(Dictionary(dex_types[i]))
+			pigdex_vp.append(dv)
 			challenge3d = Challenge3D.new()
 			add_child(challenge3d)
 			challenge3d.build(CHALLENGE_STAGE) # 舞台像素 = 屏幕像素，映射不用再算缩放
@@ -1164,53 +1173,80 @@ func separate_pigs(delta: float) -> void:
 
 ## 猪图鉴：像原作那样列出每种猪的 HP 与金币掉落概率档位。
 ## 每张卡显示三档金额区间 + 概率 + 掉币数，越贵的猪高档概率越高；未解锁的猪盖一层暗色。
+## 图鉴卡片矩形：绘制与鼠标命中共用，避免两处各算一遍布局
+func pigdex_card_rect(i: int) -> Rect2:
+	var types: Array = settings.get("pig_types", [])
+	var card_w := 322.0
+	var gap := 18.0
+	var total_w := card_w * float(maxi(1, types.size())) + gap * float(maxi(0, types.size() - 1))
+	var x0 := 640.0 - total_w * 0.5
+	return Rect2(x0 + float(i) * (card_w + gap), 232, card_w, 410)
+
+
+## 货架：木台面 + 两条腿 + 一道高光，让 3D 猪「站在」上面而不是浮在卡片里
+func _draw_pigdex_shelf(cx: float, top_y: float, width: float) -> void:
+	draw_rect(Rect2(cx - width * 0.5 + 18, top_y + 14, 12, 20), Color("#3a2617"))
+	draw_rect(Rect2(cx + width * 0.5 - 30, top_y + 14, 12, 20), Color("#3a2617"))
+	panel(Rect2(cx - width * 0.5, top_y, width, 16), Color("#5d3d26"), 3)
+	draw_rect(Rect2(cx - width * 0.5 + 4, top_y + 2, width - 8, 4), Color("#7a5233"))
+	draw_line(Vector2(cx - width * 0.5 + 8, top_y + 15), Vector2(cx + width * 0.5 - 8, top_y + 15), Color("#2a1b12"), 1.5)
+
+
 func draw_pigdex() -> void:
 	draw_rect(Rect2(0, 0, 1280, 800), Color(0, 0, 0, 0.78))
 	var board := Rect2(110, 120, 1060, 560)
 	panel(board, Color("#241812"), 18)
 	panel(board.grow(-6), Color("#322319"), 14)
 	text_center("猪 图 鉴", 640, 168, 32, Color("#ffe092"))
-	text_center("砸碎存钱罐会按概率掉落金币 · 越贵的猪越可能开出大额", 640, 202, 16, Color("#c9a878"))
+	text_center("鼠标移到货架上的小猪（或点一下）查看金币掉落概率 · 越贵的猪越可能开出大额", 640, 202, 15, Color("#c9a878"))
 	button(PIGDEX_CLOSE, "关闭")
 	var types: Array = settings.get("pig_types", [])
-	var card_w := 322.0
-	var gap := 18.0
-	var total_w := card_w * float(maxi(1, types.size())) + gap * float(maxi(0, types.size() - 1))
-	var x0 := 640.0 - total_w * 0.5
 	for i in range(types.size()):
 		var t: Dictionary = types[i]
 		var id := String(t.get("id", "piggy"))
 		var unlocked := unlocked_pig_ids.has(id)
-		var card := Rect2(x0 + float(i) * (card_w + gap), 232, card_w, 410)
+		var card := pigdex_card_rect(i)
+		var revealed := pigdex_hover == i or bool(pigdex_reveal.get(id, false))
 		panel(card, Color("#3d2a1d"), 12)
 		panel(card.grow(-5), Color("#4a3423" if unlocked else "#2a211c"), 10)
 		# 猪名 + HP
-		text_center(String(t.get("label", id)), card.get_center().x, card.position.y + 34, 26,
+		text_center(String(t.get("label", id)), card.get_center().x, card.position.y + 30, 25,
 			Color("#ffe092") if unlocked else Color("#8a7a68"))
-		text_center("HP " + str(pig_max_hp(t)), card.get_center().x, card.position.y + 66, 20,
+		text_center("HP " + str(pig_max_hp(t)), card.get_center().x, card.position.y + 60, 19,
 			Color("#f0c9a0") if unlocked else Color("#7a6c5c"))
-		draw_line(Vector2(card.position.x + 22, card.position.y + 86), Vector2(card.end.x - 22, card.position.y + 86), Color("#6b4c30"), 1.5)
-		text_center("金币掉落", card.get_center().x, card.position.y + 110, 18, Color("#e8c88a"))
-		# 概率档位：从配置读，按从低到高排
-		var drops: Array = pig_coin_drops(t)
-		for j in range(drops.size()):
-			var d: Dictionary = drops[j]
-			var lo := int(d.get("min", 0))
-			var hi := int(d.get("max", lo))
-			var pct := float(d.get("chance", 0.0)) * 100.0
-			var coins := int(d.get("coins", 3))
-			var yy := card.position.y + 146 + float(j) * 56
-			var tier_colors: Array[Color] = [Color("#cbb389"), Color("#f0c25c"), Color("#ff9d4a")]
-			var tier_col: Color = tier_colors[clampi(j, 0, 2)]
-			text_center("¥%d~%d" % [lo, hi], card.get_center().x, yy, 22, tier_col if unlocked else Color("#6b6055"))
-			text_center("%d%%  ·  %d 枚" % [int(round(pct)), coins], card.get_center().x, yy + 26, 15, Color("#a89376") if unlocked else Color("#5f5448"))
-		# 描述：常见档概率越高说明越"稳"，高档概率越高说明越能暴富
-		var desc := "越常见的小额越稳；越贵的猪，大额档概率越高。"
-		if not unlocked:
-			desc = "未解锁 · 去商店购买后加入猪群"
-		var lines := wrap_text_lines(desc, 20)
-		for k in range(mini(2, lines.size())):
-			text_center(lines[k], card.get_center().x, card.end.y - 42 + float(k) * 20, 13, Color("#9a8264"))
+		draw_line(Vector2(card.position.x + 22, card.position.y + 80), Vector2(card.end.x - 22, card.position.y + 80), Color("#6b4c30"), 1.5)
+		# 货架 + 3D 猪模型（站定不动）；未解锁的猪压暗，仍能看到模样
+		_draw_pigdex_shelf(card.get_center().x, card.position.y + 230, card.size.x - 96)
+		var model := Rect2(card.get_center().x - 76, card.position.y + 88, 152, 152)
+		if use_3d and i < pigdex_vp.size() and pigdex_vp[i] != null:
+			var tint := Color(1, 1, 1, 1) if unlocked else Color(0.40, 0.35, 0.30, 0.92)
+			draw_texture_rect(pigdex_vp[i].get_texture(), model, false, tint)
+		else:
+			# headless / 关 3D：画个占位剪影，逻辑与测试不受影响
+			draw_set_transform(model.get_center(), 0.0, Vector2(0.9, 0.9))
+			draw_circle(Vector2.ZERO, 58, Color("#b98b80") if unlocked else Color("#4a4038"))
+			draw_circle(Vector2(0, -6), 46, Color("#f0b6b5") if unlocked else Color("#5a4e44"))
+			draw_set_transform(Vector2.ZERO)
+		# 概率：默认只给一句提示，悬停/点开才展开三档
+		if revealed:
+			text_center("金币掉落", card.get_center().x, card.position.y + 266, 17, Color("#e8c88a"))
+			var drops: Array = pig_coin_drops(t)
+			for j in range(drops.size()):
+				var d: Dictionary = drops[j]
+				var lo := int(d.get("min", 0))
+				var hi := int(d.get("max", lo))
+				var pct := float(d.get("chance", 0.0)) * 100.0
+				var coins := int(d.get("coins", 3))
+				var yy := card.position.y + 292 + float(j) * 40
+				var tier_colors: Array[Color] = [Color("#cbb389"), Color("#f0c25c"), Color("#ff9d4a")]
+				var tier_col: Color = tier_colors[clampi(j, 0, 2)]
+				text_center("¥%d~%d" % [lo, hi], card.get_center().x - 46, yy, 20, tier_col if unlocked else Color("#6b6055"))
+				text_center("%d%%  ·  %d 枚" % [int(round(pct)), coins], card.get_center().x + 62, yy, 15, Color("#a89376") if unlocked else Color("#5f5448"))
+		else:
+			var hint := "移上去或点一下 · 看掉落概率"
+			if not unlocked:
+				hint = "未解锁 · 去商店购买后加入猪群"
+			text_center(hint, card.get_center().x, card.position.y + 320, 14, Color("#9a8264"))
 	text_center("按 G / Esc 关闭", 640, 652, 15, Color("#b8935f"))
 
 
@@ -1649,16 +1685,45 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	# 猪图鉴：G 开/关，打开时 Esc 关闭（图鉴是模态的，吞掉其余输入）
 	if pigdex_open:
+		if event is InputEventMouseMotion:
+			var mp := get_global_mouse_position()
+			var hit := -1
+			var types: Array = settings.get("pig_types", [])
+			for i in range(types.size()):
+				if pigdex_card_rect(i).has_point(mp):
+					hit = i
+					break
+			if hit != pigdex_hover:
+				pigdex_hover = hit
+				queue_redraw()
+			return
 		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_G or event.keycode == KEY_ESCAPE):
 			pigdex_open = false
+			pigdex_hover = -1
+			pigdex_reveal.clear()
 			sync_cursor()
 			queue_redraw()
 			return
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and PIGDEX_CLOSE.has_point(get_global_mouse_position()):
-			pigdex_open = false
-			sync_cursor()
-			queue_redraw()
-			return
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var mp := get_global_mouse_position()
+			if PIGDEX_CLOSE.has_point(mp):
+				pigdex_open = false
+				pigdex_hover = -1
+				pigdex_reveal.clear()
+				sync_cursor()
+				queue_redraw()
+				return
+			var types: Array = settings.get("pig_types", [])
+			for i in range(types.size()):
+				if pigdex_card_rect(i).has_point(mp):
+					var id := String(Dictionary(types[i]).get("id", "piggy"))
+					if pigdex_reveal.has(id):
+						pigdex_reveal.erase(id)
+					else:
+						pigdex_reveal[id] = true
+					Sound.play("click")
+					queue_redraw()
+					return
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_G:
 		pigdex_open = true
