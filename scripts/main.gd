@@ -92,11 +92,13 @@ var pigdex_open := false # 猪图鉴：展示每种猪的 HP 与金币掉落概�
 var bill_open := false # 账本是否摊开（摊开时游戏暂停）
 var bill_page := 0 # 账本翻到第几页
 var bill_detail := -1 # 正在放大看第几张（-1 = 没在看）
-var gamble_state := "none" # none / ready（特殊金币待敲）/ strike（锤击演出）/ flip / result
+var gamble_state := "none" # none / bet（选择下注）/ ready（桌上金币待敲）/ strike / flip / result
 var gamble_t := 0.0 # 抛硬币动画与结果定格的计时
 var gamble_heads := true # 这一抛是正面还是反面
 var gamble_assets_before := 0
-var gamble_used := false # 本局是否已经赌过（赌过就没了；不赌的话硬币一直在桌上等着）
+var gamble_bet := 0
+var gamble_dragging := false # 下注滑条是否正在被拖动
+var gamble_used := false # 本局是否已经完成或放弃这次赌局
 var unpaid_bills := 7 # = bills.size()：应付掉一张 -1，逾期 +1（越欠越多）
 var intro_open := false # 开场序幕是否正在显示（headless 下自动关掉，免得挡住自动化测试）
 var story_page := 0 # 剧情对话页码：< 页数在放对话，>= 页数就是标题页
@@ -1520,6 +1522,8 @@ func reset_game() -> void:
 	gamble_t = 0.0
 	gamble_heads = true
 	gamble_used = false
+	gamble_bet = 0
+	gamble_dragging = false
 	collection_mode = false
 	particles.clear()
 	popups.clear()
@@ -1560,6 +1564,12 @@ func reset_game() -> void:
 	day_events.reset_run() # 新局：里程碑日程重排，排队事件清空
 	escape.reset_run() # 逃跑场面复位（防结算瞬间残留在 intro/run 态）
 	queue_redraw()
+
+# 窗口失焦时松开下注滑条，避免鼠标在窗口外抬起后仍跟着移动改金额
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		gamble_dragging = false
+
 
 func _process(delta: float) -> void:
 	card_ui.tick(delta, get_global_mouse_position(), UPGRADE_CARD_RECTS, phase == "card")
@@ -1774,8 +1784,58 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if paid_stamp_elapsed >= 0.0:
 		return # 印章落下期间锁住输入，避免跳过缴费反馈
-	if gamble_state in ["strike", "flip", "result"]:
+	# 序幕期间一切游戏内模态都不许抢输入：否则开局资金恰好够赌局门槛时，
+	# bet 态会吞掉序幕页的点击，玩家点「敲开第一只」毫无反应（F5 复现过）。
+	# 加 not intro_open 守卫，让点击落到下面的 intro_open 分支。
+	if gamble_state in ["strike", "flip", "result"] and not intro_open:
 		return # 锤击、翻面和结果展示期间锁定操作，保证动画完整播完
+	if gamble_state == "bet" and not intro_open:
+		if event is InputEventMouseButton:
+			var bet_point: Vector2 = event.position
+			if event.pressed and GAMBLE_SLIDER_HIT.has_point(bet_point):
+				# 滑条支持点击定位 + 按住拖动，金额可取 1~当前资产的任意整数
+				if event.button_index == MOUSE_BUTTON_LEFT:
+					gamble_dragging = true
+					_set_gamble_bet_from_x(bet_point.x)
+					Sound.play("click")
+					return
+				if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+					_nudge_gamble_bet(-1)
+					return
+				if event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+					_nudge_gamble_bet(1)
+					return
+			if event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				if GAMBLE_CONFIRM_RECT.has_point(bet_point):
+					_confirm_gamble_bet()
+					return
+				if GAMBLE_CANCEL_RECT.has_point(bet_point):
+					_cancel_gamble_bet()
+					return
+			elif not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and gamble_dragging:
+				gamble_dragging = false
+				return
+			return
+		if event is InputEventMouseMotion and gamble_dragging:
+			_set_gamble_bet_from_x(event.position.x, false)
+			return
+		if event is InputEventKey and event.pressed and not event.echo:
+			match event.keycode:
+				KEY_ESCAPE:
+					_cancel_gamble_bet()
+				KEY_LEFT, KEY_UP:
+					_nudge_gamble_bet(-1)
+				KEY_RIGHT, KEY_DOWN:
+					_nudge_gamble_bet(1)
+				KEY_PAGEUP:
+					_nudge_gamble_bet(-10)
+				KEY_PAGEDOWN:
+					_nudge_gamble_bet(10)
+				KEY_HOME:
+					_set_gamble_bet(1)
+				KEY_END:
+					_set_gamble_bet(score)
+			return
 	if OS.get_environment("HAMMERPIG_INPUT_DEBUG") == "1" and event is InputEventMouseButton and event.pressed:
 		print("INPUT-DEBUG unhandled 收到点击 phase=", phase, " intro_open=", intro_open, " story_page=", story_page)
 	if shop != null and shop.is_open(): # 道具商店/背包打开：输入全转发给 shop（购买/拖拽、T/I/Esc 关闭）
@@ -3308,8 +3368,10 @@ func story_line(key: String, fallback: String) -> String:
 
 ## 赌徒心理的实时诱导语：按「最该煽动哪一个」排优先级，同一时刻只显示一句
 func gamble_hint() -> String:
+	if gamble_state == "bet":
+		return "选择下注金额：正面赢得双倍下注，反面输掉下注"
 	if gamble_state == "ready":
-		return "特殊金币已出现：用锤子砸它！正面资产翻倍，反面资产清零"
+		return "下注 ¥" + str(gamble_bet) + " 已放上赌桌：挥锤砸金币，正面双倍，反面归零"
 	var cost := float(settings.get("stamina_cost", 4))
 	if stamina < cost * 3.0:
 		return story_line("gamble_tired", "手快抬不起来了……再挥一次？")
@@ -3333,7 +3395,12 @@ func draw_gamble_hint() -> void:
 	text_center(line, 640, 692, 18, Color("#e7c98a")) # 底部信息栏第一行，暗底由 _draw 统一铺
 
 
-const COIN_SLOT := Rect2(80, 392, 120, 120) # 桌边的特殊金币（落在桌内，避开底部说明栏）
+const COIN_SLOT := Rect2(580, 370, 120, 120) # 桌面中央的特殊金币，留出周围挥锤空间
+const GAMBLE_PANEL := Rect2(420, 120, 440, 250)
+const GAMBLE_SLIDER_TRACK := Rect2(456, 236, 368, 14)
+const GAMBLE_SLIDER_HIT := Rect2(444, 216, 392, 54)
+const GAMBLE_CONFIRM_RECT := Rect2(623, 312, 205, 38)
+const GAMBLE_CANCEL_RECT := Rect2(450, 312, 150, 38)
 const GAMBLE_STRIKE_TIME := 0.48
 const GAMBLE_IMPACT_AT := 0.20
 const GAMBLE_ROLL_TIME := 0.75 # 硬币从画面外滚到位的时间
@@ -3345,20 +3412,62 @@ func gamble_threshold() -> int:
 	return int(settings.get("gamble_threshold", 60))
 
 
-## 那枚硬币：攒够阈值才从画面外滚进来等着；抛起来和看结果的时候整局暂停。返回 true = 本帧被硬币占住
+func _set_gamble_bet(amount: int, play_sound := true) -> void:
+	var next := clampi(amount, 1, maxi(1, score))
+	if next == gamble_bet:
+		return
+	gamble_bet = next
+	if play_sound:
+		Sound.play("click")
+	queue_redraw()
+
+
+func _set_gamble_bet_from_x(x: float, play_sound := true) -> void:
+	var ratio := clampf((x - GAMBLE_SLIDER_TRACK.position.x) / GAMBLE_SLIDER_TRACK.size.x, 0.0, 1.0)
+	_set_gamble_bet(maxi(1, int(round(ratio * float(maxi(1, score))))), play_sound)
+
+
+func _nudge_gamble_bet(step: int) -> void:
+	_set_gamble_bet(gamble_bet + step)
+
+
+func _cancel_gamble_bet() -> void:
+	gamble_dragging = false
+	gamble_state = "none"
+	gamble_used = true
+	Sound.play("click")
+	queue_redraw()
+
+
+func _confirm_gamble_bet() -> void:
+	if gamble_state != "bet" or gamble_bet <= 0 or gamble_bet > score:
+		return
+	gamble_dragging = false
+	gamble_state = "ready"
+	gamble_t = 0.0
+	Sound.play("coin_roll")
+	popups.append({"position": Vector2(COIN_SLOT.get_center().x, 530), "life": 2.2, "text": "下注 ¥" + str(gamble_bet) + " · 命运金币上桌"})
+	queue_redraw()
+
+
+## 达到门槛后先选下注金额，再让特殊金币滚到桌面中央；赌局动画期间暂停游戏。
 func update_gamble(delta: float) -> bool:
 	if gamble_state == "none":
-		if not gamble_used and phase == "playing" and score >= gamble_threshold():
-			gamble_state = "ready"
-			gamble_t = 0.0 # 滚进来的动画从这里开始计时
-			Sound.play("coin_roll")
-			popups.append({"position": Vector2(112, 530), "life": 2.6, "text": "命运金币滚到桌边"})
+		# 序幕期间不要开赌局：否则开局资金够门槛时 bet 态会和 intro 同时为真，
+		# 玩家在序幕页的点击会被 bet 输入分支吞掉（F5 复现过）。序幕结束自然开启。
+		if not gamble_used and phase == "playing" and not intro_open and score >= gamble_threshold():
+			gamble_state = "bet"
+			gamble_t = 0.0
+			gamble_bet = mini(score, maxi(1, int(round(float(score) * 0.50))))
+			popups.append({"position": Vector2(640, 530), "life": 2.6, "text": "命运赌局已开放：选择下注金额"})
 		return false
+	if gamble_state == "bet":
+		return true
 	if gamble_state == "ready":
 		if gamble_t < GAMBLE_ROLL_TIME and gamble_t + delta >= GAMBLE_ROLL_TIME:
 			Sound.play("coin_land") # 滚到位的一声响
 		gamble_t += delta
-		return false
+		return true # 赌局进行时暂时冻结猪和收入，保证选中的下注金额不变化
 	if gamble_state == "strike":
 		var old_t := gamble_t
 		gamble_t += delta
@@ -3396,22 +3505,22 @@ func start_gamble() -> void:
 	Sound.play("pop", 0.85, 0.5) # 举锤预备声，接触时再配硬币声
 
 
-## 硬币落定：正面存款翻倍，反面一分不剩
+## 硬币落定：只结算玩家选择的下注额，正面返还双倍，反面失去下注额。
 func resolve_gamble() -> void:
 	gamble_used = true
 	gamble_state = "result"
 	gamble_t = 0.0
 	if gamble_heads:
-		score = gamble_assets_before * 2
+		score = gamble_assets_before + gamble_bet
 		gamble_wins += 1
 		Sound.play("heads")
-		popups.append({"position": Vector2(640, 530), "life": 2.4, "text": "正面！¥" + str(gamble_assets_before) + " → ¥" + str(score)})
+		popups.append({"position": Vector2(640, 530), "life": 2.4, "text": "正面！下注 ¥" + str(gamble_bet) + " 返还 ¥" + str(gamble_bet * 2)})
 	else:
-		score = 0
+		score = maxi(0, gamble_assets_before - gamble_bet)
 		gamble_losses += 1
 		shake = 0.6
 		Sound.play("tails")
-		popups.append({"position": Vector2(640, 530), "life": 2.4, "text": "反面！资产 ¥" + str(gamble_assets_before) + " → ¥0"})
+		popups.append({"position": Vector2(640, 530), "life": 2.4, "text": "反面！失去下注 ¥" + str(gamble_bet)})
 
 
 ## 特殊金币：攒够阈值才从画面外滚进来，滚到位后等待玩家用锤子击中。
@@ -3426,7 +3535,7 @@ func draw_gamble_coin() -> void:
 	draw_circle(Vector2.ZERO, 52.0 * e, Color(0.05, 0.07, 0.07, 0.45)) # 影子跟着硬币一起到位
 	draw_set_transform(Vector2.ZERO)
 	if p < 1.0: # 滚的过程中在自转：绕竖轴翻，停下前转得越来越慢
-		draw_coin_face(pos, 50.0, maxf(absf(cos(gamble_t * 15.0)), 0.25), true)
+		draw_special_coin_face(pos, 50.0, maxf(absf(cos(gamble_t * 15.0)), 0.25), true)
 		return
 	var pulse: float = 1.0 + sin(elapsed * 3.2) * 0.05
 	var squash := 1.0
@@ -3435,9 +3544,65 @@ func draw_gamble_coin() -> void:
 		squash = 1.0 - 0.28 * exp(-pow((hit_phase - 0.42) * 18.0, 2.0))
 	var halo_alpha := 0.38 + 0.20 * sin(elapsed * 5.0)
 	draw_arc(pos, 59.0 * pulse, 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 3.0, true)
-	draw_coin_face(pos, 50.0 * pulse * squash, 1.0, true)
+	draw_special_coin_face(pos, 50.0 * pulse * squash, 1.0, true)
 	text_center("命运金币", c.x, c.y - 62, 16, Color("#ffe092"))
-	text_center("挥锤砸金币 · 正面资产×2 / 反面清零", c.x, c.y + 76, 13, Color("#ffe092"))
+	var stake_center := c + Vector2(160, 32)
+	for layer in range(3):
+		var coin_y := stake_center.y - float(layer) * 8.0
+		draw_coin_face(Vector2(stake_center.x, coin_y), 16.0, 1.0, layer % 2 == 0)
+	text_center("下注 ¥" + str(gamble_bet), stake_center.x, stake_center.y - 43, 18, Color("#fff0bd"))
+	text_center("挥锤砸金币 · 正面下注×2 / 反面失去下注", c.x, c.y + 76, 13, Color("#ffe092"))
+
+
+## 选择注额的赌场面板；下注金额和特殊金币分开呈现，避免玩家误以为自动押上全部资产。
+func draw_gamble_bet_ui() -> void:
+	if gamble_state != "bet":
+		return
+	draw_rect(Rect2(0, 0, 1280, 800), Color(0.025, 0.018, 0.012, 0.34))
+	panel(GAMBLE_PANEL, Color("#392619"), 12)
+	draw_rect(GAMBLE_PANEL, Color("#d1a15f"), false, 2.0)
+	text_center("命运赌局", 640, 148, 28, Color("#ffe092"))
+	text_center("拖动滑条，想押多少押多少", 640, 178, 17, Color("#e6d0ae"))
+	text_center("下注 ¥" + str(gamble_bet), 640, 201, 30, Color("#fff0bd"))
+	var track := GAMBLE_SLIDER_TRACK
+	panel(track, Color("#1c130d"), 7)
+	var ratio := 0.0 if score <= 0 else clampf(float(gamble_bet) / float(score), 0.0, 1.0)
+	var filled := Rect2(track.position, Vector2(track.size.x * ratio, track.size.y))
+	if filled.size.x > 0.0:
+		panel(filled, Color("#d5a45f"), 7)
+	for mark in [0.25, 0.5, 0.75]:
+		var mark_x := track.position.x + track.size.x * float(mark)
+		draw_line(Vector2(mark_x, track.position.y + 2.0), Vector2(mark_x, track.end.y - 2.0), Color(1.0, 1.0, 1.0, 0.22), 1.0)
+	var thumb := Vector2(track.position.x + track.size.x * ratio, track.get_center().y)
+	draw_circle(thumb, 12.0, Color("#ffe092"))
+	draw_circle(thumb, 6.0, Color("#8a541c"))
+	if gamble_dragging or GAMBLE_SLIDER_HIT.has_point(get_local_mouse_position()):
+		draw_arc(thumb, 15.0, 0.0, TAU, 32, Color("#fff2d0"), 2.0, true)
+	text_center("¥1", track.position.x, track.end.y + 10, 12, Color("#bda27c"))
+	text_center("¥" + str(maxi(1, score)), track.end.x, track.end.y + 10, 12, Color("#bda27c"))
+	text_fit_center("滚轮/方向键微调 · 正面返还 ¥" + str(gamble_bet * 2) + " · 反面失去下注", 640, 280, 14, 400, Color("#f2d7a2"))
+	button(GAMBLE_CANCEL_RECT, "暂不下注")
+	button(GAMBLE_CONFIRM_RECT, "确认下注并上桌", gamble_bet > 0 and gamble_bet <= score, Color("#d5a45f"))
+
+
+## 赌局专用币面：正面写×2，反面写0；后续收到玩家制作的硬币模型后可替换这一处渲染。
+func draw_special_coin_face(c: Vector2, r: float, sx: float, heads: bool) -> void:
+	if sx < 0.3:
+		panel(Rect2(c - Vector2(r * 0.2, r), Vector2(r * 0.4, r * 2.0)), Color("#8a541c"), 5)
+		return
+	draw_set_transform(c, 0.0, Vector2(sx, 1.0))
+	var rim := Color("#8a541c")
+	var face := Color("#f5c65d") if heads else Color("#c98a42")
+	var inset := Color("#ffe7a0") if heads else Color("#8d552f")
+	draw_circle(Vector2.ZERO, r, rim)
+	draw_circle(Vector2.ZERO, r * 0.9, Color("#e9ad43"))
+	draw_circle(Vector2.ZERO, r * 0.78, face)
+	draw_arc(Vector2.ZERO, r * 0.66, 0.0, TAU, 40, inset, maxf(1.0, r * 0.045), true)
+	for i in range(16):
+		var a := float(i) / 16.0 * TAU
+		draw_line(Vector2(cos(a), sin(a)) * r * 0.91, Vector2(cos(a), sin(a)) * r * 0.99, Color("#6b431e"), 1.4, true)
+	text_center("×2" if heads else "0", 0.0, r * 0.34, int(r * 0.82), Color("#704719") if heads else Color("#fff0d0"))
+	draw_set_transform(Vector2.ZERO)
 
 
 ## 一枚硬币：sx 是横向压缩（模拟绕竖轴翻转，接近 0 时看到的是侧面）
@@ -3580,11 +3745,11 @@ func draw_gamble_flip() -> void:
 		var pulse := 1.0 + sin(gamble_t * 24.0) * 0.08
 		draw_arc(target, 61.0 * pulse, 0.0, TAU, 48, Color("#ffd76a", 0.88), 3.0, true)
 		text_center("重锤砸下！", 640, 226, 36, Color("#ffe092"))
-		text_center("正面：当前资产翻倍　·　反面：资产清零", 640, 570, 20, Color("#f2d7a2"))
+		text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 570, 20, Color("#f2d7a2"))
 		return
 	draw_rect(Rect2(0, 0, 1280, 800), Color(0.055, 0.033, 0.02, 0.72))
 	var p: float = 1.0 if gamble_state == "result" else clampf(gamble_t / GAMBLE_FLIP_TIME, 0.0, 1.0)
-	var c := Vector2(640, 320)
+	var c := COIN_SLOT.get_center()
 	var h: float = -sin(p * PI) * 130.0 # 抛起来再落下
 	var sx: float = 1.0
 	var face_heads := gamble_heads
@@ -3595,14 +3760,14 @@ func draw_gamble_flip() -> void:
 	else: # 定格：翻成这一抛的结果
 		sx = lerpf(0.34, 1.0, clampf((p - 0.76) / 0.24, 0.0, 1.0))
 		face_heads = gamble_heads
-	draw_set_transform(Vector2(c.x, c.y + 168.0), 0.0, Vector2(1.0, 0.28))
+	draw_set_transform(Vector2(c.x + 8.0, c.y + 58.0), 0.0, Vector2(1.0, 0.28))
 	draw_circle(Vector2.ZERO, maxf(18.0, 62.0 + h * 0.12), Color(0.02, 0.04, 0.04, 0.5)) # 抛得越高影子越小
 	draw_set_transform(Vector2.ZERO)
-	draw_coin_face(c + Vector2(0.0, h), 66.0, sx, face_heads)
+	draw_special_coin_face(c + Vector2(0.0, h), 66.0, sx, face_heads)
 	if gamble_state == "result":
-		text_center("正面！资产翻倍" if gamble_heads else "反面！资产清零", 640, 226, 38, Color("#ffe092") if gamble_heads else Color("#e7a6a4"))
-		text_center("¥" + str(gamble_assets_before) + "  →  ¥" + str(score), 640, 274, 26, Color("#f2d7a2"))
-		text_center("手气正旺，继续敲！" if gamble_heads else "一夜归零，重新开始。", 640, 486, 22, Color("#c9bfae"))
+		text_center("正面！下注翻倍" if gamble_heads else "反面！下注归零", 640, 226, 38, Color("#ffe092") if gamble_heads else Color("#e7a6a4"))
+		text_center("下注 ¥" + str(gamble_bet) + "  →  " + ("返还 ¥" + str(gamble_bet * 2) if gamble_heads else "失去 ¥" + str(gamble_bet)), 640, 274, 26, Color("#f2d7a2"))
+		text_center("余额：¥" + str(score), 640, 486, 22, Color("#c9bfae"))
 	else:
 		text_center("硬币正在翻转…", 640, 226, 30, Color("#e7c98a"))
 
@@ -4128,6 +4293,7 @@ func _draw() -> void:
 	if phase == "playing":
 		if gamble_state != "strike":
 			draw_gamble_coin() # 待砸金币画在锤子之后，保持清晰可点击
+		draw_gamble_bet_ui()
 	elif phase == "challenge":
 		if card_type == "collect":
 			draw_collect()
