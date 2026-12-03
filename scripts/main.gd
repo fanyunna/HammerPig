@@ -66,7 +66,10 @@ var quick_paid_timer := 0.0
 var quick_paid_text := ""
 var paid_count := 0 # 本局已还掉的张数
 const HELP_BUTTON := Rect2(54, 744, 116, 32)
+const PIGDEX_BUTTON := Rect2(180, 744, 116, 32) # 猪图鉴入口（帮助按钮右侧）
+const PIGDEX_CLOSE := Rect2(910, 148, 84, 34)
 var help_open := false
+var pigdex_open := false # 猪图鉴：展示每种猪的 HP 与金币掉落概率档位
 var bill_open := false # 账本是否摊开（摊开时游戏暂停）
 var bill_page := 0 # 账本翻到第几页
 var bill_detail := -1 # 正在放大看第几张（-1 = 没在看）
@@ -963,7 +966,7 @@ func random_pig_velocity(type := {}) -> Vector2:
 func sync_cursor() -> void:
 	var hide: bool = bool(settings.get("hammer_cursor", true))
 	hide = hide and phase == "playing" # 躲债关改成鼠标跟手：系统箭头得留着（人跟着箭头跑，锤子别挡路）
-	hide = hide and not intro_open and not bill_open and bill_detail < 0 and not quick_bill_hover() and not help_open and not (build != null and build.panel_open)
+	hide = hide and not intro_open and not bill_open and bill_detail < 0 and not quick_bill_hover() and not help_open and not pigdex_open and not (build != null and build.panel_open)
 	hide = hide and not (wheel != null and wheel.is_open()) # 转盘弹窗里得看得见箭头
 	hide = hide and not (day_events != null and day_events.is_open()) # 小游戏弹窗同理：全靠点击，藏箭头就没法玩了
 	hide = hide and not (shop != null and shop.is_open()) # 道具商店/背包也一样：拖拽全靠箭头
@@ -993,9 +996,53 @@ func pick_pig_type() -> Dictionary:
 func pig_max_hp(t: Dictionary) -> int:
 	return int(t.get("hp", settings.get("pig_hp", 2)))
 
-## 这一只值多少（催债猪是负数 —— 碎了要倒贴）
+## 这一只的基准值（图鉴/提示用；催债猪是负数 —— 碎了要倒贴）
 func pig_value(t: Dictionary) -> int:
 	return int(t.get("value", settings.get("points_per_pig", 10)))
+
+
+## 砸碎这一只实际掉多少金币：按猪种的概率档位抽取，再在区间内随机取值。
+## 便宜的猪高档概率低，越贵的猪开出大额的概率越高（见 balance.json 的 pig_coin_drops）。
+## 没有配置（老存档/催债猪）时回退到固定 value。
+func roll_pig_gain(t: Dictionary) -> int:
+	var drops: Array = pig_coin_drops(t)
+	if drops.is_empty():
+		return pig_value(t)
+	var total := 0.0
+	for d in drops:
+		total += maxf(0.0, float(d.get("chance", 0.0)))
+	if total <= 0.0:
+		return pig_value(t)
+	var roll := randf() * total
+	for d in drops:
+		roll -= maxf(0.0, float(d.get("chance", 0.0)))
+		if roll <= 0.0:
+			var lo := int(d.get("min", 0))
+			var hi := int(d.get("max", lo))
+			return randi_range(lo, maxi(lo, hi))
+	return pig_value(t)
+
+
+## 取某个猪种的金币掉落档位（找不到就空数组）
+func pig_coin_drops(t: Dictionary) -> Array:
+	# 没写 id 的默认猪（测试里清空 pig_types 的情形）走固定 value，保持老基线
+	if not t.has("id"):
+		return []
+	var all: Dictionary = settings.get("pig_coin_drops", {})
+	var key := String(t.get("id", ""))
+	if all.has(key):
+		return all[key]
+	return []
+
+
+## 这一只掉落的币枚数：按抽中的金额落在哪个档位，用该档配置的 coins（金额越大撒越多）
+func pig_coin_count(t: Dictionary, gain: int) -> int:
+	for d in pig_coin_drops(t):
+		var lo := int(d.get("min", 0))
+		var hi := int(d.get("max", lo))
+		if gain >= lo and gain <= hi:
+			return maxi(1, int(d.get("coins", 3)))
+	return 3
 
 func pig_scale(t: Dictionary) -> float:
 	return float(t.get("scale", 1.0))
@@ -1113,6 +1160,58 @@ func separate_pigs(delta: float) -> void:
 		a.position += push * 2.6 * delta
 		a.position.x = clampf(a.position.x, PIG_BOUNDS.position.x, PIG_BOUNDS.end.x)
 		a.position.y = clampf(a.position.y, PIG_BOUNDS.position.y, PIG_BOUNDS.end.y)
+
+
+## 猪图鉴：像原作那样列出每种猪的 HP 与金币掉落概率档位。
+## 每张卡显示三档金额区间 + 概率 + 掉币数，越贵的猪高档概率越高；未解锁的猪盖一层暗色。
+func draw_pigdex() -> void:
+	draw_rect(Rect2(0, 0, 1280, 800), Color(0, 0, 0, 0.78))
+	var board := Rect2(110, 120, 1060, 560)
+	panel(board, Color("#241812"), 18)
+	panel(board.grow(-6), Color("#322319"), 14)
+	text_center("猪 图 鉴", 640, 168, 32, Color("#ffe092"))
+	text_center("砸碎存钱罐会按概率掉落金币 · 越贵的猪越可能开出大额", 640, 202, 16, Color("#c9a878"))
+	button(PIGDEX_CLOSE, "关闭")
+	var types: Array = settings.get("pig_types", [])
+	var card_w := 322.0
+	var gap := 18.0
+	var total_w := card_w * float(maxi(1, types.size())) + gap * float(maxi(0, types.size() - 1))
+	var x0 := 640.0 - total_w * 0.5
+	for i in range(types.size()):
+		var t: Dictionary = types[i]
+		var id := String(t.get("id", "piggy"))
+		var unlocked := unlocked_pig_ids.has(id)
+		var card := Rect2(x0 + float(i) * (card_w + gap), 232, card_w, 410)
+		panel(card, Color("#3d2a1d"), 12)
+		panel(card.grow(-5), Color("#4a3423" if unlocked else "#2a211c"), 10)
+		# 猪名 + HP
+		text_center(String(t.get("label", id)), card.get_center().x, card.position.y + 34, 26,
+			Color("#ffe092") if unlocked else Color("#8a7a68"))
+		text_center("HP " + str(pig_max_hp(t)), card.get_center().x, card.position.y + 66, 20,
+			Color("#f0c9a0") if unlocked else Color("#7a6c5c"))
+		draw_line(Vector2(card.position.x + 22, card.position.y + 86), Vector2(card.end.x - 22, card.position.y + 86), Color("#6b4c30"), 1.5)
+		text_center("金币掉落", card.get_center().x, card.position.y + 110, 18, Color("#e8c88a"))
+		# 概率档位：从配置读，按从低到高排
+		var drops: Array = pig_coin_drops(t)
+		for j in range(drops.size()):
+			var d: Dictionary = drops[j]
+			var lo := int(d.get("min", 0))
+			var hi := int(d.get("max", lo))
+			var pct := float(d.get("chance", 0.0)) * 100.0
+			var coins := int(d.get("coins", 3))
+			var yy := card.position.y + 146 + float(j) * 56
+			var tier_colors: Array[Color] = [Color("#cbb389"), Color("#f0c25c"), Color("#ff9d4a")]
+			var tier_col: Color = tier_colors[clampi(j, 0, 2)]
+			text_center("¥%d~%d" % [lo, hi], card.get_center().x, yy, 22, tier_col if unlocked else Color("#6b6055"))
+			text_center("%d%%  ·  %d 枚" % [int(round(pct)), coins], card.get_center().x, yy + 26, 15, Color("#a89376") if unlocked else Color("#5f5448"))
+		# 描述：常见档概率越高说明越"稳"，高档概率越高说明越能暴富
+		var desc := "越常见的小额越稳；越贵的猪，大额档概率越高。"
+		if not unlocked:
+			desc = "未解锁 · 去商店购买后加入猪群"
+		var lines := wrap_text_lines(desc, 20)
+		for k in range(mini(2, lines.size())):
+			text_center(lines[k], card.get_center().x, card.end.y - 42 + float(k) * 20, 13, Color("#9a8264"))
+	text_center("按 G / Esc 关闭", 640, 652, 15, Color("#b8935f"))
 
 
 ## 底部那行猪价目表：从 pig_types 直接生成，改了配置就不用跟着改文案。
@@ -1548,9 +1647,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		sync_cursor()
 		queue_redraw()
 		return
+	# 猪图鉴：G 开/关，打开时 Esc 关闭（图鉴是模态的，吞掉其余输入）
+	if pigdex_open:
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_G or event.keycode == KEY_ESCAPE):
+			pigdex_open = false
+			sync_cursor()
+			queue_redraw()
+			return
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and PIGDEX_CLOSE.has_point(get_global_mouse_position()):
+			pigdex_open = false
+			sync_cursor()
+			queue_redraw()
+			return
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_G:
+		pigdex_open = true
+		sync_cursor()
+		queue_redraw()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if HELP_BUTTON.has_point(get_global_mouse_position()) or help_open:
 			help_open = not help_open
+			sync_cursor()
+			queue_redraw()
+			return
+		if PIGDEX_BUTTON.has_point(get_global_mouse_position()):
+			pigdex_open = true
 			sync_cursor()
 			queue_redraw()
 			return
@@ -2018,7 +2140,8 @@ func strike(point: Vector2, power := 1.0) -> void:
 				pig.respawn = float(settings.respawn_seconds)
 				shake = float(settings.get("shake_duration", 0.12))
 				var kind: String = String(pig.type.get("id", "piggy"))
-				var gain := pig_value(pig.type)
+				var gain := roll_pig_gain(pig.type) # 按概率档位随机掉落：贵猪更容易开出大额
+				var drop_coins := pig_coin_count(pig.type, gain) # 金额越大这一档撒的币越多
 				var crit := false # 这一锤有没有暴击：只放大正收益，绝不放大黑猪的亏损
 				if gain > 0:
 					# 玻璃猎人：点名的猪种翻倍、其余打折 —— 这一局你要盯着某一类猪砸。
@@ -2052,7 +2175,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 					if gain > best_gain:
 						best_gain = gain # 结算高光：本局最豪的一锤
 					if gain > 0:
-						spawn_balance_coin_flight(pig.position, gain)
+						spawn_balance_coin_flight(pig.position, gain, drop_coins)
 				broken += 1
 				build.progress("hunter", self) # 猎猪执照：击碎计数成长
 				spawn_particles(pig.position, kind, gain)
@@ -2154,7 +2277,8 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 	pig.respawn = float(settings.respawn_seconds)
 	shake = float(settings.get("shake_duration", 0.12))
 	var kind: String = String(pig.type.get("id", "piggy"))
-	var gain := pig_value(pig.type)
+	var gain := roll_pig_gain(pig.type) # 连锁击碎同样按档位随机掉落
+	var drop_coins := pig_coin_count(pig.type, gain)
 	if gain > 0:
 		gain = roundi(float(gain) * earnings_multiplier * build.income_multiplier())
 		if secondary:
@@ -2177,7 +2301,7 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 			gain = roundi(float(gain) * shop.score_mul())
 		score += gain
 		if gain > 0:
-			spawn_balance_coin_flight(pig.position, gain)
+			spawn_balance_coin_flight(pig.position, gain, drop_coins)
 	broken += 1
 	if tutorial_step == 2: # 新手引导：第一只猪碎了，收尾横幅展示入账金额
 		tutorial_step = 3
@@ -3657,6 +3781,7 @@ func _draw() -> void:
 	if active_names != "暂无":
 		text_center(active_names, 640, 714, 15, Color("#ffb86b"))
 	button(HELP_BUTTON, "帮助 [H]")
+	button(PIGDEX_BUTTON, "图鉴 [G]")
 	if cursor_hidden:
 		draw_hammer() # 锤子是光标：只在它真的顶掉了系统箭头时才画（躲催债那关也要看得见自己）
 	if charging and phase == "playing":
@@ -3706,7 +3831,9 @@ func _draw() -> void:
 			text_center(legend_lines[i], 640, 435 + i * 25, 16, Color("#c9b08a"))
 		text_center("敲碎 " + str(broken) + " 只 · 成长碎片 " + str(meta_shards), 640, 531, 17)
 		text_center("游戏已暂停 · 点击任意位置或按 H / Esc 返回", 640, 575, 16, Color("#efbc72"))
-	build.draw_status(self) # 卡片2.0：C 面板提示与构筑清单，盖在最上层
+	build.draw_status(self) # 卡片2.0：C 面板提示与构筑清单
+	if pigdex_open:
+		draw_pigdex() # 猪图鉴：盖在构筑提示之上，最顶层模态面板
 	day_events.draw(self) # 天数小游戏弹窗（当铺/赌桌/电话）：盖在一切之上，输入已被转发
 	if shop_open:
 		draw_legacy_shop() # 传承商店：最顶层。商店只在序幕/结算画面打开，不会和小游戏弹窗同时存在
@@ -4203,34 +4330,39 @@ func _draw_balance_coin_2d(center: Vector2, radius: float, is_top: bool) -> void
 	draw_set_transform(Vector2.ZERO)
 
 
-func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
+func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3) -> void:
 	if value <= 0:
 		return
 	var displayed_total := balance_coin_total(hud_coin_balance)
 	var pending_count := coin_flights.size()
 	var target_total := balance_coin_total(float(score))
-	# 每次砸猪固定弹 3 枚：先落在桌上一拍，再飞向钱堆（用户要求砸币要看得见）
-	var count := 3
+	# 币枚数随金额档位走：低档少、高档多（大额时撒一大把），但不超过总值且给个上限防卡顿
+	var count := clampi(requested_count, 1, mini(value, 16))
 	var assigned := 0
 	var silver_index := randi_range(0, count - 1) # 银币落点每轮随机，不再总是最右那枚
 	var rest_tilts := [-0.20, -0.10, 0.0, 0.10, 0.20]
-	rest_tilts.shuffle() # 落地后基本平躺：只留 ±15° 以内的小倾角，靠正反面和落点区分三枚
+	rest_tilts.shuffle() # 落地后基本平躺：只留 ±15° 以内的小倾角，靠正反面和落点区分
+	var tilt_i := 0
 	for i in range(count):
 		var portion := int(value / count) if i < count - 1 else value - assigned
 		assigned += portion
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
 		var target := MONEY_STACK_POS - Vector2(0.0, float(slot) * 5.2)
-		# 桌面落点：横向错开避免叠成一坨，但间距、高度每轮都重新抖动
+		# 桌面落点：横向错开避免叠成一坨；枚数多时收窄间距、分两排，避免飞出画面
+		var cols := mini(count, 6)
+		var col := i % cols
+		var row := i / cols
+		var spread := 42.0 if count <= 5 else 34.0
 		var table_spot: Vector2 = origin + Vector2(
-			float(i - 1) * randf_range(40.0, 54.0) + randf_range(-16.0, 16.0),
-			randf_range(44.0, 92.0)
+			(float(col) - float(cols - 1) * 0.5) * spread + randf_range(-10.0, 10.0),
+			48.0 + float(row) * 30.0 + randf_range(-10.0, 10.0)
 		)
 		coin_flights.append({
 			"from": origin + Vector2(randf_range(-14.0, 14.0), randf_range(-12.0, 6.0)),
 			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
-			"variant": "silver" if i == silver_index else "gold", # 三枚里一枚银两枚金，位置随机
-			"table_spin": float(rest_tilts[i]) + randf_range(-0.03, 0.03), # 落地后平躺，最多 15° 倾角保留一点侧壁厚度
+			"variant": "silver" if i == silver_index else "gold", # 每把里一枚银，位置随机
+			"table_spin": float(rest_tilts[tilt_i % rest_tilts.size()]) + randf_range(-0.03, 0.03), # 落地后平躺，最多 15° 倾角保留一点侧壁厚度
 			"back": randf() < 0.5, # 正反面随机混搭
 			"duration": randf_range(0.94, 1.22),
 			"delay": randf_range(0.0, 0.26), # 弹出先后每轮随机，不再固定 0/1/2 顺序
@@ -4240,6 +4372,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int) -> void:
 			"pop_height": randf_range(30.0, 58.0),
 			"return_arc": randf_range(70.0, 115.0)
 		})
+		tilt_i += 1
 
 
 func update_coin_flights(delta: float) -> void:
