@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dllrsrijv5vb5"
-path="res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.ctex"
+path.s3tc="res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "73dded828d7ae7852a5bc9b24bac6c9b"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/pig_bank_albedo.webp"
-dest_files=["res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.ctex"]
+dest_files=["res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

@@ -1,0 +1,49 @@
+[gd_scene format=3 uid="uid://ct3cgtul6xw3g"]
+
+[ext_resource type="PackedScene" uid="uid://bohdledotd1gh" path="res://models/market_stall_clean.glb" id="1_5fyuy"]
+[ext_resource type="Texture2D" uid="uid://1f4d3ujrwa1k" path="res://textures/wood_floor.png" id="2_2fhp8"]
+[ext_resource type="Script" path="res://scripts/shelf_right.gd" id="3_shelf"]
+[ext_resource type="Script" path="res://scripts/shelf_left.gd" id="4_shelf"]
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_htemk"]
+size = Vector2(12, 12)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_14cdr"]
+albedo_color = Color(0.5921653, 0.5255249, 0.48132354, 1)
+albedo_texture = ExtResource("2_2fhp8")
+roughness = 0.9
+uv1_scale = Vector3(3, 3, 3)
+
+[sub_resource type="Environment" id="Environment_htemk"]
+background_mode = 1
+background_color = Color(0.09411765, 0.09411765, 0.09411765, 1)
+
+[node name="PropShop" type="Node3D" unique_id=1849420952]
+
+[node name="market_stall_clean" parent="." unique_id=552749046 instance=ExtResource("1_5fyuy")]
+transform = Transform3D(2.52, 0, 0, 0, 2.52, 0, 0, 0, 2.52, 0, 0, 0)
+
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=922919095]
+transform = Transform3D(0.8660255, 0.38302222, -0.32139385, 0, 0.64278764, 0.76604456, 0.50000006, -0.66341394, 0.5566705, 0, 0, 0)
+
+[node name="FullLight" type="OmniLight3D" parent="." unique_id=1895886683]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 4)
+
+[node name="ShopCamera" type="Camera3D" parent="." unique_id=995198415]
+transform = Transform3D(1, 0, 0, 0, 0.9914449, 0.1305262, 0, -0.1305262, 0.9914449, 0, 0.8, 5.2)
+current = true
+fov = 40.0
+
+[node name="Floor" type="MeshInstance3D" parent="." unique_id=197760327]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.8, 0)
+mesh = SubResource("PlaneMesh_htemk")
+surface_material_override/0 = SubResource("StandardMaterial3D_14cdr")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=1624992064]
+environment = SubResource("Environment_htemk")
+
+[node name="ShelfRight" type="Node3D" parent="."]
+script = ExtResource("3_shelf")
+
+[node name="ShelfLeft" type="Node3D" parent="."]
+script = ExtResource("4_shelf")
