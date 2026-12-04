@@ -31,3 +31,7 @@ window/stretch/mode="canvas_items"
 "#æçªå£/å¨å±æ¶ä¿ææ¯ä¾ï¼å¦åç»é¢ä¼è¢«æåå½¢[rendering]renderer/rendering_method"="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
+
+[filesystem]
+
+import/blender/enabled=false
