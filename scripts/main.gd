@@ -1124,6 +1124,8 @@ func sync_cursor() -> void:
 	hide = hide and not (wheel != null and wheel.is_open()) # 转盘弹窗里得看得见箭头
 	hide = hide and not (day_events != null and day_events.is_open()) # 小游戏弹窗同理：全靠点击，藏箭头就没法玩了
 	hide = hide and not (shop != null and shop.is_open()) # 道具商店/背包也一样：拖拽全靠箭头
+	hide = hide and not shop_open # 技能树也能在游玩中打开，别藏箭头（否则面板盖住锤子就没指针了）
+	hide = hide and gamble_state != "bet" # 下注面板要普通箭头拖滑条：锤子画在面板下方会被盖住
 	if hide == cursor_hidden:
 		return
 	cursor_hidden = hide
@@ -3445,6 +3447,12 @@ func _confirm_gamble_bet() -> void:
 	gamble_dragging = false
 	gamble_state = "ready"
 	gamble_t = 0.0
+	# 冷却在赌局暂停期间不会走表，会把上一锤的冷却一直带着，导致这枚金币永远敲不动。
+	# 上桌时清掉冷却和残留排队锤，保证立刻能挥锤砸金币。
+	cooldown = 0.0
+	pending_strike = {}
+	pending_t = 0.0
+	stun_t = 0.0
 	Sound.play("coin_roll")
 	popups.append({"position": Vector2(COIN_SLOT.get_center().x, 530), "life": 2.2, "text": "下注 ¥" + str(gamble_bet) + " · 命运金币上桌"})
 	queue_redraw()
@@ -3464,6 +3472,7 @@ func update_gamble(delta: float) -> bool:
 	if gamble_state == "bet":
 		return true
 	if gamble_state == "ready":
+		hammer_position = get_global_mouse_position() # 待砸金币期间锤子仍要跟手，否则冻在原地没法瞄准
 		if gamble_t < GAMBLE_ROLL_TIME and gamble_t + delta >= GAMBLE_ROLL_TIME:
 			Sound.play("coin_land") # 滚到位的一声响
 		gamble_t += delta
@@ -3528,23 +3537,7 @@ func draw_gamble_coin() -> void:
 	if gamble_state not in ["ready", "strike"] or gamble_used or phase != "playing":
 		return
 	var c := COIN_SLOT.get_center()
-	var p := 1.0 if gamble_state == "strike" else clampf(gamble_t / GAMBLE_ROLL_TIME, 0.0, 1.0)
-	var e := 1.0 - pow(1.0 - p, 3.0) # ease-out：滚进来后减速停住
-	var pos := Vector2(lerpf(-80.0, c.x, e), c.y)
-	draw_set_transform(Vector2(pos.x + 4.0, c.y + 58.0), 0.0, Vector2(1.0, 0.3))
-	draw_circle(Vector2.ZERO, 52.0 * e, Color(0.05, 0.07, 0.07, 0.45)) # 影子跟着硬币一起到位
-	draw_set_transform(Vector2.ZERO)
-	if p < 1.0: # 滚的过程中在自转：绕竖轴翻，停下前转得越来越慢
-		draw_special_coin_face(pos, 50.0, maxf(absf(cos(gamble_t * 15.0)), 0.25), true)
-		return
-	var pulse: float = 1.0 + sin(elapsed * 3.2) * 0.05
-	var squash := 1.0
-	if gamble_state == "strike":
-		var hit_phase := clampf(gamble_t / GAMBLE_STRIKE_TIME, 0.0, 1.0)
-		squash = 1.0 - 0.28 * exp(-pow((hit_phase - 0.42) * 18.0, 2.0))
-	var halo_alpha := 0.38 + 0.20 * sin(elapsed * 5.0)
-	draw_arc(pos, 59.0 * pulse, 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 3.0, true)
-	draw_special_coin_face(pos, 50.0 * pulse * squash, 1.0, true)
+	_draw_fate_coin_flat(c)
 	text_center("命运金币", c.x, c.y - 62, 16, Color("#ffe092"))
 	var stake_center := c + Vector2(160, 32)
 	for layer in range(3):
@@ -3552,6 +3545,30 @@ func draw_gamble_coin() -> void:
 		draw_coin_face(Vector2(stake_center.x, coin_y), 16.0, 1.0, layer % 2 == 0)
 	text_center("下注 ¥" + str(gamble_bet), stake_center.x, stake_center.y - 43, 18, Color("#fff0bd"))
 	text_center("挥锤砸金币 · 正面下注×2 / 反面失去下注", c.x, c.y + 76, 13, Color("#ffe092"))
+
+
+## 敲金币翻面时的镜头拉近系数：strike 起 0.3s 内拉到 1.16，flip/result 保持，结束回到 1.0。
+func _gamble_zoom() -> float:
+	if gamble_state in ["strike", "flip", "result"]:
+		return lerpf(1.0, 1.16, clampf(gamble_t / 0.3, 0.0, 1.0))
+	return 1.0
+
+
+## 待砸的命运金币：复用游戏的 3D 硬币贴图（coin_flat_frames，见 draw_burst_coin），
+## 滚入 + 鼓动 + 被砸扁全部是 2D 绘制，不新开视口，不再卡顿。
+func _draw_fate_coin_flat(c: Vector2) -> void:
+	var p := 1.0 if gamble_state == "strike" else clampf(gamble_t / GAMBLE_ROLL_TIME, 0.0, 1.0)
+	var e := 1.0 - pow(1.0 - p, 3.0) # ease-out：滚进来后减速停住
+	var pos := Vector2(lerpf(-80.0, c.x, e), c.y)
+	var pulse: float = 1.0 + sin(elapsed * 3.2) * 0.05
+	var squash := 1.0
+	if gamble_state == "strike":
+		var hit_phase := clampf(gamble_t / GAMBLE_STRIKE_TIME, 0.0, 1.0)
+		squash = 1.0 - 0.28 * exp(-pow((hit_phase - 0.42) * 18.0, 2.0))
+	draw_coin_shadow(pos, 50.0 * e * squash * _gamble_zoom(), 0.0) # 用游戏的软阴影把金币压在桌面
+	var halo_alpha := 0.38 + 0.20 * sin(elapsed * 5.0)
+	draw_arc(pos, 59.0 * pulse * _gamble_zoom(), 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 3.0, true)
+	draw_burst_coin(pos, 0.0, 1.0, 50.0 * e * pulse * squash * _gamble_zoom(), "gold", false, 1.0)
 
 
 ## 选择注额的赌场面板；下注金额和特殊金币分开呈现，避免玩家误以为自动押上全部资产。
@@ -3747,23 +3764,21 @@ func draw_gamble_flip() -> void:
 		text_center("重锤砸下！", 640, 226, 36, Color("#ffe092"))
 		text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 570, 20, Color("#f2d7a2"))
 		return
-	draw_rect(Rect2(0, 0, 1280, 800), Color(0.055, 0.033, 0.02, 0.72))
+	draw_rect(Rect2(0, 0, 1280, 800), Color(0.055, 0.033, 0.02, 0.42))
 	var p: float = 1.0 if gamble_state == "result" else clampf(gamble_t / GAMBLE_FLIP_TIME, 0.0, 1.0)
 	var c := COIN_SLOT.get_center()
 	var h: float = -sin(p * PI) * 130.0 # 抛起来再落下
-	var sx: float = 1.0
+	var spin := p * 34.0
 	var face_heads := gamble_heads
+	var flatness := 0.0
 	if p < 0.76: # 空中翻转：正反面交替
-		var spin := p * 34.0
-		sx = maxf(absf(cos(spin)), 0.22)
 		face_heads = cos(spin) >= 0.0
-	else: # 定格：翻成这一抛的结果
-		sx = lerpf(0.34, 1.0, clampf((p - 0.76) / 0.24, 0.0, 1.0))
+	else: # 定格：翻成这一抛的结果，逐渐躺平
+		flatness = lerpf(0.0, 1.0, clampf((p - 0.76) / 0.24, 0.0, 1.0))
 		face_heads = gamble_heads
-	draw_set_transform(Vector2(c.x + 8.0, c.y + 58.0), 0.0, Vector2(1.0, 0.28))
-	draw_circle(Vector2.ZERO, maxf(18.0, 62.0 + h * 0.12), Color(0.02, 0.04, 0.04, 0.5)) # 抛得越高影子越小
-	draw_set_transform(Vector2.ZERO)
-	draw_special_coin_face(c + Vector2(0.0, h), 66.0, sx, face_heads)
+	draw_coin_shadow(c, 66.0 * _gamble_zoom(), maxf(0.0, -h)) # 软阴影随硬币高度变淡，避免悬浮
+	# 用游戏的 3D 硬币倾角帧翻腾（带侧壁厚度），落地用平躺帧淡入
+	draw_burst_coin(c + Vector2(0.0, h), spin, 1.0, 66.0 * _gamble_zoom(), "gold", not face_heads, flatness)
 	if gamble_state == "result":
 		text_center("正面！下注翻倍" if gamble_heads else "反面！下注归零", 640, 226, 38, Color("#ffe092") if gamble_heads else Color("#e7a6a4"))
 		text_center("下注 ¥" + str(gamble_bet) + "  →  " + ("返还 ¥" + str(gamble_bet * 2) if gamble_heads else "失去 ¥" + str(gamble_bet)), 640, 274, 26, Color("#f2d7a2"))
@@ -4157,9 +4172,11 @@ func _tutorial_banner(label: String, alpha := 1.0) -> void:
 
 
 func _draw() -> void:
-	# 视角跟随：背景视差跟随手部微移，制造纵深
+	# 视角跟随：背景视差跟随手部微移，制造纵深；敲金币翻面时镜头再拉近聚焦到金币
+	var cam_zoom := _gamble_zoom()
+	var cam_center := COIN_SLOT.get_center()
 	var _cam_parallax := -(hammer_position - Vector2(640.0, 400.0)) * 0.035
-	draw_set_transform(_cam_parallax, 0.0, Vector2.ONE)
+	draw_set_transform(_cam_parallax + cam_center * (1.0 - cam_zoom), 0.0, Vector2.ONE * cam_zoom)
 	if bg_tex != null: # 西部酒馆全景：多画一圈边距，视差偏移时不露边
 		draw_texture_rect(bg_tex, Rect2(-40.0, -40.0, 1360.0, 880.0), false)
 		draw_rect(Rect2(-40.0, -40.0, 1360.0, 880.0), Color(0.0, 0.0, 0.0, 0.35))
