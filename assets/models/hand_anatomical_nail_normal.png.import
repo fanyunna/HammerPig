@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://8xxhkbmut6bk"
 path.s3tc="res://.godot/imported/hand_anatomical_nail_normal.png-7b7557c5cfc9260afee08bb802529a90.s3tc.ctex"
+path.etc2="res://.godot/imported/hand_anatomical_nail_normal.png-7b7557c5cfc9260afee08bb802529a90.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/hand_anatomical_nail_normal.png"
-dest_files=["res://.godot/imported/hand_anatomical_nail_normal.png-7b7557c5cfc9260afee08bb802529a90.s3tc.ctex"]
+dest_files=["res://.godot/imported/hand_anatomical_nail_normal.png-7b7557c5cfc9260afee08bb802529a90.s3tc.ctex", "res://.godot/imported/hand_anatomical_nail_normal.png-7b7557c5cfc9260afee08bb802529a90.etc2.ctex"]
 
 [params]
 

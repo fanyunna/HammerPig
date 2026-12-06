@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cbo0vn5lvt3kl"
 path.s3tc="res://.godot/imported/pig_green_low_albedo.webp-1627ebfdd9d9c4ec82407596cc64d072.s3tc.ctex"
+path.etc2="res://.godot/imported/pig_green_low_albedo.webp-1627ebfdd9d9c4ec82407596cc64d072.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/pig_green_low_albedo.webp"
-dest_files=["res://.godot/imported/pig_green_low_albedo.webp-1627ebfdd9d9c4ec82407596cc64d072.s3tc.ctex"]
+dest_files=["res://.godot/imported/pig_green_low_albedo.webp-1627ebfdd9d9c4ec82407596cc64d072.s3tc.ctex", "res://.godot/imported/pig_green_low_albedo.webp-1627ebfdd9d9c4ec82407596cc64d072.etc2.ctex"]
 
 [params]
 

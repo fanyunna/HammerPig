@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://csv8jfrueoqka"
 path.s3tc="res://.godot/imported/hammer_grip_tex.png-1d9cecdba381674cf007ba86a46b1949.s3tc.ctex"
+path.etc2="res://.godot/imported/hammer_grip_tex.png-1d9cecdba381674cf007ba86a46b1949.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={}
@@ -13,7 +14,7 @@ generator_parameters={}
 [deps]
 
 source_file="res://assets/models/textures/hammer_grip_tex.png"
-dest_files=["res://.godot/imported/hammer_grip_tex.png-1d9cecdba381674cf007ba86a46b1949.s3tc.ctex"]
+dest_files=["res://.godot/imported/hammer_grip_tex.png-1d9cecdba381674cf007ba86a46b1949.s3tc.ctex", "res://.godot/imported/hammer_grip_tex.png-1d9cecdba381674cf007ba86a46b1949.etc2.ctex"]
 
 [params]
 
