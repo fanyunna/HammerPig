@@ -22,8 +22,8 @@ const CONTINUE_RECT := Rect2(535, 563, 210, 52)
 const LEGACY_SHOP_RECT := Rect2(400, 563, 120, 52) # 结算面板上的「技能树」按钮（在再来一轮左边）
 const INTRO_SHOP_RECT := Rect2(116, 586, 234, 44) # 序幕上的入口（在「任意键开始」下方）
 const STORY_SKIP_RECT := Rect2(1088, 44, 108, 40) # 剧情对话页右上「跳过剧情」
-const LEGACY_PANEL := Rect2(240, 80, 800, 584) # 技能树全屏面板
-const LEGACY_CLOSE_RECT := Rect2(585, 600, 110, 40) # 商店关闭按钮（鼠标玩家的出口；键盘 B/Esc 也行）
+const LEGACY_PANEL := Rect2(64, 80, 1152, 584) # 技能树全屏面板
+const LEGACY_CLOSE_RECT := Rect2(1050, 600, 110, 40) # 商店关闭按钮（鼠标玩家的出口；键盘 B/Esc 也行）
 const INTRO_RECT := Rect2(112, 476, 234, 52) # 开场序幕的「敲开第一只」按钮
 const NAV_BAR_RECT := Rect2(636, 18, 628, 56) # 顶栏黑底：五个入口统一成商店那种导航样式
 const SKILL_TREE_BUTTON_RECT := Rect2(640, 23, 118, 46)
@@ -241,24 +241,13 @@ var meta_unlocked: Array[String] = []
 var meta_rewarded := false
 ## 技能树：碎片是可花货币（原版 Bills Must Be Paid 的传承点思路）。
 ## 里程碑解锁（steady_start 等）保留自动发放，商店是在其之上“玩家自己选成长方向”的一层。
-const LEGACY_ITEMS := [
-	{"id": "watch", "name": "旧怀表", "desc": "开局资金 +¥20/级", "max": 3, "costs": [4, 8, 12]},
-	{"id": "grip", "name": "健身房训练", "desc": "体力上限 +12/级", "max": 3, "costs": [4, 8, 12]},
-	{"id": "ring", "name": "幸运训练", "desc": "暴击率 +1.5%/级", "max": 3, "costs": [5, 9, 14]},
-	{"id": "abacus", "name": "商人算盘", "desc": "收益加成 +6%/级", "max": 3, "costs": [5, 9, 14]},
-	{"id": "flask", "name": "咖啡因补给", "desc": "体力回复 +0.12/秒/级", "max": 3, "costs": [4, 8, 12]},
-	{"id": "wrist", "name": "手腕训练", "desc": "挥锤冷却 -4%/级", "max": 3, "costs": [5, 9, 14]},
-	{"id": "caffeine", "name": "耐力训练", "desc": "体力消耗速度 -5%/级", "max": 3, "costs": [5, 9, 14]},
-	{"id": "force", "name": "握力强化", "desc": "挥锤基础伤害 +1/级", "max": 3, "costs": [6, 10, 16]},
-]
-const SKILL_PREREQUISITES := {"watch": [], "grip": [], "ring": [{"id":"grip", "level":1}], "abacus": [{"id":"watch", "level":1}], "flask": [{"id":"grip", "level":1}], "wrist": [{"id":"grip", "level":1}], "caffeine": [{"id":"flask", "level":1}], "force": [{"id":"grip", "level":1}, {"id":"wrist", "level":1}]}
-const SKILL_NODE_POS := {
-	"watch": Vector2(272, 214), "grip": Vector2(272, 414),
-	"abacus": Vector2(482, 214), "ring": Vector2(482, 314),
-	"flask": Vector2(482, 414), "wrist": Vector2(482, 514),
-	"caffeine": Vector2(692, 414), "force": Vector2(692, 514),
-}
-const SKILL_NODE_SIZE := Vector2(180, 72)
+const SkillTreeV2 = preload("res://scripts/skill_tree_v2.gd")
+const LEGACY_ITEMS = SkillTreeV2.LEGACY_ITEMS
+const SKILL_PREREQUISITES = SkillTreeV2.SKILL_PREREQUISITES
+const SKILL_NODE_POS = SkillTreeV2.SKILL_NODE_POS
+const SKILL_NODE_SIZE = SkillTreeV2.SKILL_NODE_SIZE
+var skill_feedback := ""
+var skill_feedback_until := 0
 var meta_shop: Dictionary = {} # 饰品 id → 已买等级
 var shop_open := false # 技能树面板开着时：整局暂停、输入只认商店
 var shop # 局内道具商店（锤子/技能/背包/快捷栏）：独立子节点，挂在最上层自绘
@@ -635,18 +624,11 @@ func meta_starting_cash() -> int:
 
 ## —— 技能树：碎片买永久饰品，下一局开局生效 ——
 func legacy_level(id: String) -> int:
-	return int(meta_shop.get(id, 0))
+	return SkillTreeV2.level(meta_shop, id)
 
 
 func legacy_next_cost(id: String) -> int:
-	for item in LEGACY_ITEMS:
-		if String(item.id) == id:
-			for req in SKILL_PREREQUISITES.get(id, []):
-				if legacy_level(String(req.id)) < int(req.level):
-					return -1
-			var lv := legacy_level(id)
-			return -1 if lv >= int(item.max) else int(item.costs[lv])
-	return -1
+	return SkillTreeV2.next_cost(meta_shop, id)
 
 
 func legacy_buy(id: String) -> bool:
@@ -712,6 +694,8 @@ func pay_bill(index: int, receipt_rect: Rect2 = DETAIL_RECT) -> void:
 		if String(child.get("source", "")) == source_tag and not extra.has(source_tag):
 			extra.append(source_tag) # 逾期滞纳金也归属本金账单
 	score -= due_amount
+	var legacy_refund := SkillTreeV2.rebate(due_amount, legacy_level("rebate"))
+	score += legacy_refund
 	bills.remove_at(index)
 	paid_count += 1
 	build.record_payment(self) # 卡片2.0：债务操盘手/收据收藏家的还款成长与返现
@@ -731,10 +715,10 @@ func pay_bill(index: int, receipt_rect: Rect2 = DETAIL_RECT) -> void:
 	# 支付奖励只给电费：挥锤冷却短时减免。
 	# ⚠️ 不能再用"恢复体力"当电费奖励 —— pay_bill() 本来就会返还 18 点体力，
 	# 两个叠上去就是白给，正好踩中任务书 §3.1 警告的重复叠加失衡。
-	var tail := ""
+	var tail := " · 返现 ¥" + str(legacy_refund) if legacy_refund > 0 else ""
 	if String(b.get("effect_id", "")) == "blackout":
 		bonus_timer = bills_fx.number("blackout", "payment_bonus_duration", 8.0)
-		tail = " · 已复电"
+		tail += " · 已复电"
 	if cleared > 0:
 		tail += " · 免息 ¥" + str(cleared)
 	for old_rule in synergies_before:
@@ -1448,7 +1432,7 @@ func reset_game() -> void:
 	game_day = 1
 	meta_rewarded = false
 	roll_bills() # 里面会 bills_fx.reset() 并按新账单重建效果来源
-	score = meta_starting_cash() + legacy_level("watch") * 20 # 旧怀表：开局资金
+	score = meta_starting_cash() + legacy_level("watch") * 20 + legacy_level("capital") * 35 # 旧怀表：开局资金
 	hud_coin_balance = float(score)
 	coin_flights.clear()
 	coin_land_pulse = 0.0
@@ -1703,7 +1687,7 @@ func _process(delta: float) -> void:
 	if phase == "playing":
 		var stamina_max := float(settings.get("stamina_max", 100))
 		var stamina_decay := float(settings.get("stamina_decay_per_second", 1.0))
-		stamina = maxf(0.0, stamina - stamina_decay * delta)
+		stamina = maxf(0.0, stamina - stamina_decay * SkillTreeV2.decay_multiplier(stamina / maxf(1.0, stamina_max), legacy_level("reserve")) * delta)
 		var stamina_regen := float(settings.get("stamina_regen_per_second", 0.0)) + stamina_regen_bonus
 		if bills_fx.is_synergy_active("health_fatigue"):
 			var fatigue_rule: Dictionary = bills_fx.synergy_rule("health_fatigue")
@@ -2377,7 +2361,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 		return
 	hammer_position = point - AIM_OFFSET # 锤头悬在命中点的右上（AIM_OFFSET 的反方向）
 	swing = 0.48
-	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) # 本局卡牌与永久腕力训练相乘
+	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 本局卡牌与永久腕力训练相乘
 	stamina -= cost
 	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
 			and point.distance_to(COIN_SLOT.get_center()) <= 64.0:
@@ -2418,7 +2402,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 			combo_timer = float(settings.get("combo_window", 1.5))
 			var hit_damage := 1 + hammer_damage_bonus
 			if power >= 1.30:
-				hit_damage += 1 # 蓄满的重锤多打一血：这是它值得慢半秒的理由
+				hit_damage += 1 + legacy_level("heavy") # 蓄满的重锤多打一血：这是它值得慢半秒的理由
 			if hammer_damage_bonus > 0 and combo_count >= 3:
 				hit_damage += 1 # 重锤 + 连击：連击热度达到 3 后再加一伤害
 			if light_hammer_off:
@@ -2428,7 +2412,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 			if hit_damage > 0: # 断臂求生的零伤锤不吃卡片增伤
 				build.progress("berserker", self) # 狂战士训练：每命中一次记一次成长
 				hit_damage += build.damage_bonus() + build.consume_focus(self) # 暴走 +1 / 校准锤蓄伤
-				stamina = minf(float(settings.get("stamina_max", 100)), stamina + float(settings.get("stamina_hit_refund", 1.0))) # 打准了喘口气：命中回一点体力
+				stamina = minf(float(settings.get("stamina_max", 100)), stamina + float(settings.get("stamina_hit_refund", 1.0)) + 0.5 * legacy_level("breath")) # 打准了喘口气：命中回一点体力
 			if combo_count == 5:
 				build.progress("steadiness", self) # 稳手学徒：五连击计成长
 			var lucky_crit: bool = build.roll_critical() # 幸运马蹄铁的独立暴击：伤害翻倍（与本地连击暴击相互独立）
@@ -2504,6 +2488,8 @@ func strike(point: Vector2, power := 1.0) -> void:
 						if shop.kill_bonus_mul() > 1.0: # 神秘盲盒：接下来三次击碎额外倍率
 							gain = roundi(float(gain) * shop.kill_bonus_mul())
 							shop.consume_kill()
+					if gain > 0:
+						gain += 2 * legacy_level("salvage")
 					score += gain
 					pig_income_total += maxi(0, gain)
 					if gain > best_gain:
@@ -2628,6 +2614,8 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 		gain = roundi(float(gain) * wheel_score_mul()) # 转盘得分×2与卡片加成独立叠乘
 		if shop != null:
 			gain = roundi(float(gain) * shop.score_mul())
+		if gain > 0:
+			gain += 2 * legacy_level("salvage")
 		score += gain
 		if gain > 0:
 			pig_income_total += gain
@@ -2697,6 +2685,8 @@ func strike_release(point: Vector2, power: float) -> void:
 ## 暴击：连击越高越容易出，封顶 30%。只放大正收益（调用处保证）。
 func crit_chance(combo: int) -> float:
 	var base := float(settings.get("crit_base_chance", 0.06)) + 0.015 * legacy_level("ring") # 幸运戒指：永久暴击
+	if combo >= 5:
+		base += 0.03 * legacy_level("precision")
 	var per := float(settings.get("crit_per_combo", 0.015))
 	var cap := float(settings.get("crit_max_chance", 0.30))
 	return minf(cap, maxf(0.0, base + float(maxi(0, combo - 1)) * per))
@@ -5379,62 +5369,90 @@ func _draw_skill_link(parent_id: String, child_id: String, required_level := 1) 
 	var child_rect := _skill_node_rect(child_id)
 	var active := legacy_level(parent_id) >= required_level
 	var color := Color("#d6a557", 0.88) if active else Color("#76634b", 0.58)
-	var start := Vector2(parent_rect.end.x, parent_rect.get_center().y)
-	var finish := Vector2(child_rect.position.x, child_rect.get_center().y)
-	var elbow_x := (start.x + finish.x) * 0.5
-	draw_line(start, Vector2(elbow_x, start.y), color, 3.0, true)
-	draw_line(Vector2(elbow_x, start.y), Vector2(elbow_x, finish.y), color, 3.0, true)
-	draw_line(Vector2(elbow_x, finish.y), finish, color, 3.0, true)
-	draw_circle(start, 4.0, color)
-	draw_circle(finish, 4.0, color)
+	var start := parent_rect.get_center()
+	var finish := child_rect.get_center()
+	draw_line(start, finish, color, 3.0, true)
 
 
 func draw_legacy_shop() -> void:
 	panel(LEGACY_PANEL, Color("#24160f"), 22)
-	draw_rect(LEGACY_PANEL.grow(-4), Color("#be874d"), false, 2.0)
-	text_center("技能树 · 碎片 " + str(meta_shards), 640, 128, 30, Color("#ffe092"))
-	text_center("起点分支成长 · 灰线代表前置未解锁 · 点击亮起节点升级", 640, 164, 15, Color("#c9a789"))
-	text_center("起步", 362, 198, 14, Color("#b59a7c"))
-	text_center("训练分支", 572, 198, 14, Color("#b59a7c"))
-	text_center("进阶专精", 782, 198, 14, Color("#b59a7c"))
-	# 先画树枝，再画节点；路线由基础训练分成耐力、幸运、收益与重击专精。
-	_draw_skill_link("watch", "abacus")
-	_draw_skill_link("grip", "ring")
-	_draw_skill_link("grip", "flask")
-	_draw_skill_link("grip", "wrist")
-	_draw_skill_link("flask", "caffeine")
-	_draw_skill_link("grip", "force")
-	_draw_skill_link("wrist", "force")
+	draw_rect(LEGACY_PANEL.grow(-5), Color("#be874d"), false, 2.0)
+	var total := 0
+	var maximum := 0
+	for item in LEGACY_ITEMS:
+		total += mini(legacy_level(String(item.id)), int(item.max))
+		maximum += int(item.max)
+	text_center("西部传承 · 技能图谱", 640, 120, 30, Color("#ffe092"))
+	text_center("碎片 " + str(meta_shards) + "    ·    成长 " + str(total) + "/" + str(maximum), 640, 154, 18, Color("#e7b86c"))
+	var colors := [Color("#d78b68"), Color("#e1b763"), Color("#79b98e")]
+	text_at("重锤 / 战斗", Vector2(970, 190), 16, colors[0])
+	text_at("黄金 / 经济", Vector2(970, 220), 16, colors[1])
+	text_at("坚韧 / 生存", Vector2(970, 250), 16, colors[2])
+	for item in LEGACY_ITEMS:
+		for req in SKILL_PREREQUISITES.get(String(item.id), []):
+			_draw_skill_link(String(req.id), String(item.id), int(req.level))
+	var hovered := ""
 	for item in LEGACY_ITEMS:
 		var id := String(item.id)
 		var rect := _skill_node_rect(id)
 		var lv := legacy_level(id)
 		var cost := legacy_next_cost(id)
-		var locked := false
-		for req in SKILL_PREREQUISITES.get(id, []):
-			if legacy_level(String(req.id)) < int(req.level):
-				locked = true
-		var edge := Color("#74604a") if locked else (Color("#e1b763") if cost >= 0 else Color("#79b98e"))
-		var fill := Color("#211a15") if locked else (Color("#3d2a19") if cost >= 0 else Color("#29382d"))
-		panel(rect, fill, 10)
-		draw_rect(rect.grow(-1), edge, false, 2.0)
-		draw_circle(rect.position + Vector2(15, 16), 5.0, edge)
-		text_at(String(item.name), rect.position + Vector2(28, 7), 16, Color("#ffe092") if not locked else Color("#a39480"))
-		text_at(String(item.desc), rect.position + Vector2(10, 31), 12, Color("#d0b994") if not locked else Color("#827869"))
-		text_at("Lv." + str(lv) + "/" + str(int(item.max)), rect.position + Vector2(10, 53), 12, Color("#e7a655"))
-		var chip := Rect2(rect.end - Vector2(76, 27), Vector2(68, 20))
-		var chip_text := "前置锁定" if locked else ("已满级" if cost < 0 else "升级 " + str(cost))
-		panel(chip, edge.darkened(0.3), 5)
-		text_fit_center(chip_text, chip.get_center().x, chip.position.y + 14, 11, chip.size.x - 4, Color.WHITE)
+		var full := lv >= int(item.max)
+		var locked := cost < 0 and not full
+		var edge: Color = colors[SkillTreeV2.route(id)]
+		if locked:
+			edge = Color("#74604a")
+		elif full:
+			edge = Color("#b7dba4")
+		elif meta_shards < cost:
+			edge = edge.darkened(0.35)
+		var hover := rect.has_point(get_local_mouse_position())
+		if hover:
+			hovered = id
+		panel(rect, Color("#47311f") if hover else Color("#30231a"), 8)
+		draw_rect(rect.grow(-2), edge, false, 2.0)
+		text_at(String(item.name), rect.position + Vector2(10, 5), 16, edge)
+		text_at(String(item.desc), rect.position + Vector2(10, 29), 12, Color("#d0b994"))
+		var status := "满级" if full else ("前置锁定" if locked else ("碎片不足 " if meta_shards < cost else "升级 ") + str(cost))
+		text_at(str(lv) + "/" + str(item.max) + "  ·  " + status, rect.position + Vector2(10, 51), 12, edge)
+	for item in LEGACY_ITEMS:
+		if String(item.id) != hovered:
+			continue
+		text_at(String(item.name), Vector2(970, 300), 18, Color("#ffe092"))
+		text_at(String(item.desc), Vector2(970, 330), 12)
+		text_at("前置要求：", Vector2(970, 360), 14)
+		var y := 385
+		for req in SKILL_PREREQUISITES.get(hovered, []):
+			for parent in LEGACY_ITEMS:
+				if String(parent.id) == String(req.id):
+					text_at(String(parent.name) + " " + str(legacy_level(String(req.id))) + "/" + str(req.level), Vector2(970, y), 12)
+					y += 22
+		if hovered in ["watch", "capital"]:
+			text_at("下一局生效", Vector2(970, 455), 14)
+		else:
+			text_at("购买后即时生效", Vector2(970, 455), 14)
+	if Time.get_ticks_msec() < skill_feedback_until:
+		text_center(skill_feedback, 640, 580, 17, Color("#ffe092"))
+	else:
+		text_center("悬停查看前置 · 点击升级 · 永久保留", 640, 580, 15, Color("#c9a789"))
 	button(LEGACY_CLOSE_RECT, "关闭")
-	text_center("按 K / B / Esc 关闭 · 还账卡片是本局构筑，技能树升级永久保留", 640, 652, 13, Color("#8a6a4a"))
+	text_center("K / B / Esc 关闭 · 单局卡牌与永久技能独立", 640, 642, 13, Color("#b59a7c"))
 
 
 func legacy_shop_click(p: Vector2) -> void:
 	for item in LEGACY_ITEMS:
 		var id := String(item.id)
 		if _skill_node_rect(id).has_point(p):
-			legacy_buy(id)
+			var cost := legacy_next_cost(id)
+			if legacy_buy(id):
+				skill_feedback = "已升级：" + String(item.name) + " Lv." + str(legacy_level(id))
+			elif legacy_level(id) >= int(item.max):
+				skill_feedback = "该技能已满级"
+			elif cost < 0:
+				skill_feedback = "尚未满足前置条件"
+			else:
+				skill_feedback = "碎片不足，还差 " + str(cost - meta_shards)
+			skill_feedback_until = Time.get_ticks_msec() + 1800
 			queue_redraw()
 			return
 	if LEGACY_CLOSE_RECT.has_point(p):
