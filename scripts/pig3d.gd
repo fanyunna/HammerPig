@@ -17,6 +17,8 @@ const CAM_PITCH := 0.78 # 45°：桌面 desk3d 是 62°，但太陡会把整张�
 const CAM_DIST := 4.949 # 相机到目标点的距离
 const BANK_ASSET := "res://assets/models/pig_bank.glb" # 用户雕塑的存钱罐（2.8万面，脸朝 +Z；UV+4096 烘焙贴图，条纹另烘在顶点色里）
 const GREEN_ASSET := "res://assets/models/pig_green_low.glb" # 洗牌绿猪：原 GLB 是 Draco 100万面，已解压/焊接/减面到 3万面；UV 与粉猪不同，必须用自带网格
+const SHORTLOG_ASSET := "res://assets/models/pig_short_log.glb" # 短圆木猪：原 GLB Draco 100万面，减面到 3万面；自带木纹 UV 与五官，替代旧木纹换皮猪
+const SHORTLOG_ALBEDO := "res://assets/models/pig_short_log_albedo.webp" # 短圆木猪自带 albedo（木纹+怒眉+眼鼻）
 const PINK_ALBEDO := "res://assets/models/pig_bank_albedo.webp" # 雕塑自带 albedo：粉猪用它，怒眉/眼珠/鼻孔都是画上去的
 # 用户新导出的两只猪：几何和粉猪完全一样（同一雕塑），只有烘焙贴图不同。
 # piggy_bank_2 = 木纹原木色，piggy_bank_3 = 奶白底红蓝波点。抽贴图换皮，不重复塞 100 万面网格。
@@ -58,6 +60,11 @@ static var _pink_tex: Texture2D # 雕塑自带 albedo（4096 烘焙：怒眉/眼
 static var _wood_tex: Texture2D # 木纹猪 albedo
 static var _dots_tex: Texture2D # 波点猪 albedo
 static var _green_tex: Texture2D # 洗牌目标绿猪 albedo
+static var _shortlog_tex: Texture2D # 短圆木猪自带 albedo
+var _bank_main: Node3D # 粉猪/绿猪雕塑（默认显示）
+var _shortlog_bank: Node3D # 短圆木猪雕塑（wood 猪种显示）
+var _shortlog_body: MeshInstance3D
+var _shortlog_mat: StandardMaterial3D
 static var _grain_tex: ImageTexture # 雕刻颗粒法线贴图（8 只猪共用一份）
 static var _pig_glaze_tex: ImageTexture # 旧陶瓷釉面+磨损掉漆贴图（全部猪共用一份）
 var _base_color := Color("#f2999b") # 陶瓷粉（原 #f7c2bf 太淡发白，用户要求加深）
@@ -316,6 +323,7 @@ func _build_bank(parent: Node3D) -> void:
 	# 绿猪模型和粉猪不是同一个雕塑：轮廓更宽、耳朵更高，整体缩一点才和桌面上的猪同档。
 	bank.scale = Vector3.ONE * (BANK_SCALE * (0.78 if is_green else 1.0))
 	parent.add_child(bank)
+	_bank_main = bank
 	_body = _find_first_mesh(bank)
 	if _body != null:
 		_body.material_override = _body_mat # 覆盖雕塑自带材质，猪种换色走这里
@@ -353,7 +361,33 @@ func _build_bank(parent: Node3D) -> void:
 	_coin = _part(parent, coin_mesh, gold_mat, Vector3(0.0, 0.74, 0.02)) # 催债猪要把它藏起来
 	_coin.rotation = Vector3(PI / 2.0, 0.0, 0.26)
 
+	# 短圆木猪走懒加载（见 _ensure_shortlog）：只在真正切到 wood 猪种时才建。
+	# 不能在这里无条件加载 —— 会消耗随机数、改变洗牌换位序列，绿猪洗牌测试依赖那个序列。
+
 	_build_western(parent) # 西部配件一次建好、默认全藏，apply_type 按种类开关
+
+
+## 懒加载短圆木猪雕塑：自带网格+木纹 UV+五官，替代旧的"粉猪网格换木纹贴图"。
+## 只在 wood 猪种首次出现时建一次，之后猪重生换皮只切可见性（不重建网格）。
+func _ensure_shortlog() -> void:
+	if _shortlog_bank != null:
+		return
+	if _shortlog_tex == null:
+		_shortlog_tex = load(SHORTLOG_ALBEDO) as Texture2D
+	var sl_scene: PackedScene = load(SHORTLOG_ASSET)
+	if sl_scene == null:
+		return
+	var sl: Node3D = sl_scene.instantiate()
+	sl.name = "ShortLogSculpt"
+	sl.scale = Vector3.ONE * (BANK_SCALE * 0.78) # 与绿猪同档：新猪比粉猪宽
+	_root3d.add_child(sl)
+	_shortlog_body = _find_first_mesh(sl)
+	_shortlog_mat = _glazed(Color.WHITE, 0.78, false)
+	_shortlog_mat.albedo_texture = _shortlog_tex
+	if _shortlog_body != null:
+		_shortlog_body.material_override = _shortlog_mat
+	sl.visible = false
+	_shortlog_bank = sl
 
 
 ## 找到 GLB 实例里的第一个网格节点（雕塑是单网格）
@@ -445,6 +479,16 @@ func _build_western(parent: Node3D) -> void:
 ## t 是 balance.json 里 pig_types 的一项（空字典 = 用默认的脏粉釉面陶猪）。
 func apply_type(t: Dictionary) -> void:
 	var id := String(t.get("id", "piggy"))
+	# 木纹猪用独立的短圆木猪雕塑（自带木纹/五官），不再拿粉猪网格换木纹贴图
+	var use_shortlog: bool = id == "wood" and asset_variant != "green"
+	if use_shortlog:
+		_ensure_shortlog()
+	if _shortlog_bank != null:
+		_shortlog_bank.visible = use_shortlog
+	if _bank_main != null:
+		_bank_main.visible = not use_shortlog
+	for part in _detail_parts: # 投币币/瞳孔等挂在粉猪身上的细节随主雕塑一起隐藏
+		part.visible = part.visible and not use_shortlog
 	_base_color = _color(t, "color", "#f2999b")
 	# 玻璃罐的透明度要写进 _base_color：update_visual 每帧都拿 _base_color 覆盖材质颜色，
 	# 只改材质的话第一帧之后就被刷回不透明了
@@ -564,6 +608,9 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 	var stretch := 1.0 + 0.14 * bounce
 	var breath := 1.0 + 0.04 * sin(elapsed * 2.2 + seed_v)
 	_body.scale = _body_base_scale * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+	if _shortlog_body != null and _shortlog_bank != null and _shortlog_bank.visible:
+		# 新木猪的呼吸/弹跳由 bank 整体做（body 是自带网格，别再叠一次 scale）
+		_shortlog_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
 
 	var col := _base_color
 	var max_hp: float = float(pig.get("max_hp", 2))
@@ -573,6 +620,8 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 	if flash > 0.0:
 		col = col.lerp(Color.WHITE, clampf(flash / 0.14, 0.0, 1.0))
 	_body_mat.albedo_color = col
+	if _shortlog_mat != null: # 短圆木猪同样跟随受击压暗/闪白
+		_shortlog_mat.albedo_color = col
 	if _body_mat.emission_enabled: # 金猪自发光持续明暗闪烁
 		_body_mat.emission_energy_multiplier = 0.8 + 0.5 * (0.5 + 0.5 * sin(elapsed * 5.0 + seed_v))
 
