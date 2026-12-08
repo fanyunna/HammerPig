@@ -3549,8 +3549,9 @@ func draw_gamble_stage() -> void:
 	for i in range(5):
 		var r := 190.0 - float(i) * 30.0
 		draw_circle(c, r, Color(0.95, 0.72, 0.28, 0.022))
-	text_center("命 运 金 币", 640, 292, 15, Color("#ffe092"))
-	text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 618, 18, Color("#f2d7a2"))
+	text_center("命 运 金 币", 640, 186, 15, Color("#ffe092"))
+	if gamble_state != "strike": # strike 阶段 draw_gamble_flip 已经画了同样的提示，别重复两行
+		text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 618, 18, Color("#f2d7a2"))
 
 
 ## 舞台上的下注金币堆：flip/result 阶段 draw_gamble_coin 不画了，这里补上，
@@ -4635,21 +4636,24 @@ func update_hammer_lean(delta: float) -> void:
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
 	var swing_progress := clampf(1.0 - swing / 0.48, 0.0, 1.0)
-	# punch: 0=抬起待机，缓挥下砸（总长 0.48s，下砸段 42%），短暂停在命中点，再回弹。
-	# 旧曲线把 0 和 1 的姿势反了，导致动画一开始就平贴桌面。
-	var rec := swing_progress
+	# 砸下去要有真实的高→低位移：手和锤子从高处落下，不再只是 yaw 角度在转。
+	# 总长 0.48s：0~42% 加速下落，42~52% 贴住命中点，之后抬回；lift=1 最高、0 落定。
+	const LIFT_HEIGHT := 170.0
 	var punch := 0.0
+	var lift := 1.0
 	var rebound := 0.0
 	if swing > 0.0:
 		var down := clampf(swing_progress / 0.42, 0.0, 1.0)
-		down = down * down * (3.0 - 2.0 * down)
+		# ease-in：起手慢、越接近金币越快，像真臂抡下去而不是匀速转角度
+		lift = 1.0 - down * down
 		rebound = clampf((swing_progress - 0.52) / 0.48, 0.0, 1.0)
 		rebound = rebound * rebound * (3.0 - 2.0 * rebound)
-		punch = down * (1.0 - rebound)
-	# 回弹阶段才带弧线摆动；贴桌期间 angle=0，打击面钉在命中点上
-	var angle := hammer_lean - 0.36 * sin(rebound * PI)
+		punch = down * down * (3.0 - 2.0 * down) * (1.0 - rebound)
+		lift = lift * (1.0 - rebound) + rebound
+	# 抬起时手腕稍稍后仰，落定瞬间回正；回弹阶段另加弧线摆动
+	var angle := hammer_lean - 0.36 * sin(rebound * PI) - 0.10 * lift
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
-	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch
+	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch + Vector2(0.0, -LIFT_HEIGHT * lift)
 	if impact_timer > 0.0:
 		var progress := 1.0 - impact_timer / 0.18
 		var radius := lerpf(9.0, 48.0 if impact_broken else 30.0, progress)
@@ -4660,9 +4664,6 @@ func draw_hammer() -> void:
 			draw_line(impact_position + direction * radius * 0.6, impact_position + direction * (radius + 9.0), color, 2.0, true)
 	if over:
 		pivot += Vector2(58, 46)
-	if SHOW_HAND:
-		# 握点取柄的下段（不是末端）：柄尾要露在拳头外面，"握着"才看得懂
-		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
 		# 挥锤下砸（对齐原作 contact 帧）：pitch 全程保持翘起不变（杜绝"向前倾倒/翻转"），
 		# 只转 yaw 让锤头以手为支点沿屏面圆弧从上（10点半）经左（9点）挥到左下，
@@ -4684,8 +4685,8 @@ func draw_hammer() -> void:
 		var anchor := hammer_position + AIM_OFFSET # 命中判定点
 		if over:
 			anchor += Vector2(58, 46)
-		# 待机时锤头悬在目标上方；下砸时走完这段距离，打击面在接触帧落到准心。
-		var face_anchor := anchor + Vector2(0.0, -64.0 * (1.0 - punch))
+		# 待机时锤头高高悬在目标上方；下砸时走完这段落差，打击面在接触帧落到准心。
+		var face_anchor := anchor + Vector2(0.0, -LIFT_HEIGHT * lift)
 		# 反算贴图原点，补偿当前旋转和悬停缩放，保证接触帧打击面准确压在准心上。
 		var grip_pivot := face_anchor - (face_uv - fist_uv).rotated(angle) * HS * k
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
@@ -4693,9 +4694,13 @@ func draw_hammer() -> void:
 			Rect2(-fist_uv.x * HS, -fist_uv.y * HS, HS, HS), false)
 		draw_set_transform(Vector2.ZERO)
 		if SHOW_HAND:
+			# 手臂接到拳头实际握点：抬锤时整条手臂跟着一起抬起
+			draw_shadow_arm(grip_pivot + Vector2(19, 74).rotated(angle))
 			draw_shadow_fist(grip_pivot, angle)
-		_draw_aim_reticle(grip_pivot + (face_uv - fist_uv).rotated(angle) * HS * k)
+		_draw_aim_reticle(anchor) # 准心钉在真正的命中判定点，不跟锤面抬高
 		return
+	if SHOW_HAND:
+		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	draw_set_transform(pivot, angle, Vector2(k, k))
 	panel(Rect2(11, -2, 17, 100), Color("#5e412f"), 6)
 	panel(Rect2(8, -5, 15, 98), Color("#c59859"), 5)
