@@ -2363,8 +2363,12 @@ func strike(point: Vector2, power := 1.0) -> void:
 	swing = 0.48
 	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 本局卡牌与永久腕力训练相乘
 	stamina -= cost
+	# 命运金币判定用「鼠标真实位置」还原锤头偏移：point 是锤头落点（已 +AIM_OFFSET），
+	# 直接拿它比金币中心会让正对金币的一锤偏掉 ~57px，贴着 64 的边界，稍微点偏就砸不中。
+	# 金币视觉还有脉冲放大/镜头拉近，判定半径放宽到 76，点了金币本体或光环都算命中。
+	var aim_point: Vector2 = point - AIM_OFFSET
 	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
-			and point.distance_to(COIN_SLOT.get_center()) <= 64.0:
+			and aim_point.distance_to(COIN_SLOT.get_center()) <= 76.0:
 		start_gamble() # 特殊金币是可砸目标：正常扣体力并播放真实挥锤动作
 		return
 	if shop != null and shop.current_hammer_id == "gravity": # 重力锤：蓄力越久伤害与范围越大，落地硬直
@@ -2672,8 +2676,10 @@ func fire_pending_strike() -> void:
 func strike_release(point: Vector2, power: float) -> void:
 	var idx := charge_pig
 	charge_pig = -1
+	# 与 strike() 内一致：用还原后的鼠标位置判定，金币脉冲放大/拉近时点本体或光环都能砸中。
+	var aim_point: Vector2 = point - AIM_OFFSET
 	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
-			and point.distance_to(COIN_SLOT.get_center()) <= 64.0:
+			and aim_point.distance_to(COIN_SLOT.get_center()) <= 76.0:
 		strike(point, power) # 有特殊金币时优先锁定金币，避免叠在附近的小猪抢走这一锤
 		return
 	if idx >= 0 and idx < pigs.size() and int(pigs[idx].hp) > 0 \
