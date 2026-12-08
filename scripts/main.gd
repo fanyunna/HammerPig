@@ -1558,6 +1558,11 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	# 命运金币是独立舞台：右上角商店按钮（独立 CanvasLayer）也要跟着藏起来，
+	# 否则干净画面上会孤零零挂一个商店图标。每帧同步，状态切换点不用逐一改。
+	var shop_layer := get_node_or_null("ShopLayer")
+	if shop_layer != null:
+		shop_layer.visible = not _gamble_stage_active()
 	card_ui.tick(delta, get_global_mouse_position(), UPGRADE_CARD_RECTS, phase == "card")
 	quick_paid_timer = maxf(0.0, quick_paid_timer - delta)
 	sync_cursor() # 必须排在所有提前 return 之前：翻账本时整局是停的，但箭头得还回来
@@ -3528,6 +3533,38 @@ func resolve_gamble() -> void:
 		popups.append({"position": Vector2(640, 530), "life": 2.4, "text": "反面！失去下注 ¥" + str(gamble_bet)})
 
 
+## 是否在「砸金币」的独立舞台里：确认下注后到结算结束这一段，
+## 桌面上原本的猪/账单/筹码/导航条全部不画，只留金币与下注筹码。
+func _gamble_stage_active() -> bool:
+	return phase == "playing" and not intro_open and gamble_state in ["ready", "strike", "flip", "result"]
+
+
+## 赌局专属舞台：干净的暗底 + 打在金币上的一束暖光，桌面杂物一律不画。
+func draw_gamble_stage() -> void:
+	var c := COIN_SLOT.get_center()
+	draw_rect(Rect2(0, 0, 1280, 800), Color("#0a0705"))
+	# 多层半透明圆叠出柔光池，让光只落在金币周围
+	for i in range(7):
+		var r := 460.0 - float(i) * 52.0
+		draw_circle(c, r, Color(0.30, 0.21, 0.10, 0.055))
+	# 简洁的下注圈，取代桌面那圈杂乱的线
+	draw_set_transform(c, 0.0, Vector2(1.35, 0.62))
+	draw_arc(Vector2.ZERO, 150, 0.0, TAU, 96, Color("#d4ac51", 0.26), 2.2)
+	draw_arc(Vector2.ZERO, 112, 0.0, TAU, 96, Color("#d4ac51", 0.14), 1.5)
+	draw_set_transform(Vector2.ZERO)
+	text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 700, 18, Color("#c9a86a"))
+
+
+## 舞台上的下注金币堆：flip/result 阶段 draw_gamble_coin 不画了，这里补上，
+## 让玩家全程看得到自己押的那几枚。
+func draw_gamble_stake_stack(c: Vector2) -> void:
+	var stake_center := c + Vector2(160, 32)
+	for layer in range(3):
+		var coin_y := stake_center.y - float(layer) * 8.0
+		draw_coin_face(Vector2(stake_center.x, coin_y), 16.0, 1.0, layer % 2 == 0)
+	text_center("下注 ¥" + str(gamble_bet), stake_center.x, stake_center.y - 43, 18, Color("#fff0bd"))
+
+
 ## 特殊金币：攒够阈值才从画面外滚进来，滚到位后等待玩家用锤子击中。
 func draw_gamble_coin() -> void:
 	if gamble_state not in ["ready", "strike"] or gamble_used or phase != "playing":
@@ -3778,7 +3815,7 @@ func draw_gamble_flip() -> void:
 	if gamble_state == "result":
 		text_center("正面！下注翻倍" if gamble_heads else "反面！下注归零", 640, 226, 38, Color("#ffe092") if gamble_heads else Color("#e7a6a4"))
 		text_center("下注 ¥" + str(gamble_bet) + "  →  " + ("返还 ¥" + str(gamble_bet * 2) if gamble_heads else "失去 ¥" + str(gamble_bet)), 640, 274, 26, Color("#f2d7a2"))
-		text_center("余额：¥" + str(score), 640, 486, 22, Color("#c9bfae"))
+		text_center("余额：¥" + str(score), 640, 540, 22, Color("#c9bfae"))
 	else:
 		text_center("硬币正在翻转…", 640, 226, 30, Color("#e7c98a"))
 
@@ -4179,6 +4216,18 @@ func _draw() -> void:
 	else:
 		draw_rect(Rect2(0, 0, 1280, 800), Color("#241610")) # 背景图没读到时用回纯色底
 		draw_circle(Vector2(1050, 180), 380, Color("#312012"))
+	# 命运金币独立舞台：确认下注后清空桌面，只留暖光、下注筹码、待砸金币和锤子。
+	# 猪/账单/粒子/钱堆/HUD/导航条一概不画，画面聚焦到这一锤上。
+	if _gamble_stage_active():
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		draw_gamble_stage()
+		if gamble_state == "ready":
+			draw_gamble_coin() # 待砸金币（含下注堆与提示）
+		elif gamble_state in ["strike", "flip", "result"]:
+			draw_gamble_stake_stack(COIN_SLOT.get_center()) # 下注筹码全程可见
+		draw_hammer() # 砸金币时锤子就是光标，必须画
+		draw_gamble_flip() # 重锤/翻面/结果盖在最上层
+		return
 	draw_watchers() # 桌后那排黑影：画在桌子之前，才像"站在你身后看着"
 	draw_desk() # 桌面先铺，后面的 HUD / 猪 / 卡片都在它上面
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE) # 背景层结束，恢复默认变换
