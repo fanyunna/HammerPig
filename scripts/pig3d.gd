@@ -21,6 +21,10 @@ const SHORTLOG_ASSET := "res://assets/models/pig_short_log.glb" # 短圆木猪�
 const SHORTLOG_ALBEDO := "res://assets/models/pig_short_log_albedo.webp" # 短圆木猪自带 albedo（木纹+怒眉+眼鼻）
 const PINK2_ASSET := "res://assets/models/pig_pink2.glb" # 新粉猪：原 GLB Draco 100万面，减面到 3万面；自带粉色贴图+怒眉五官，替代旧粉猪雕塑
 const PINK2_ALBEDO := "res://assets/models/pig_pink2_albedo.webp" # 新粉猪自带 albedo（粉色+怒眉+眼鼻）
+const BLUE_ASSET := "res://assets/models/pig_blue.glb" # 蓝猪：原 GLB Draco 100万面，减面到 3万面；自带灰蓝贴图+怒眉五官，保留原色
+const BLUE_ALBEDO := "res://assets/models/pig_blue_albedo.webp" # 蓝猪自带 albedo（灰蓝+粉鼻粉耳）
+const WINGED_ASSET := "res://assets/models/pig_winged.glb" # 翅膀猪：原 GLB Draco 5万面，减面到 3万面；自带奶油白贴图+白翅膀，保留原色
+const WINGED_ALBEDO := "res://assets/models/pig_winged_albedo.webp" # 翅膀猪自带 albedo（奶油白+白翅膀+粉鼻）
 const PINK_ALBEDO := "res://assets/models/pig_bank_albedo.webp" # 旧雕塑自带 albedo：其他换皮猪仍用它，怒眉/眼珠/鼻孔都是画上去的
 # 用户新导出的两只猪：几何和粉猪完全一样（同一雕塑），只有烘焙贴图不同。
 # piggy_bank_2 = 木纹原木色，piggy_bank_3 = 奶白底红蓝波点。抽贴图换皮，不重复塞 100 万面网格。
@@ -64,6 +68,8 @@ static var _dots_tex: Texture2D # 波点猪 albedo
 static var _green_tex: Texture2D # 洗牌目标绿猪 albedo
 static var _shortlog_tex: Texture2D # 短圆木猪自带 albedo
 static var _pink2_tex: Texture2D # 新粉猪自带 albedo
+static var _blue_tex: Texture2D # 蓝猪自带 albedo
+static var _winged_tex: Texture2D # 翅膀猪自带 albedo
 var _bank_main: Node3D # 主雕塑（piggy/green/dots 等换皮猪用）
 var _shortlog_bank: Node3D # 短圆木猪雕塑（wood 猪种显示）
 var _shortlog_body: MeshInstance3D
@@ -71,6 +77,12 @@ var _shortlog_mat: StandardMaterial3D
 var _pink2_bank: Node3D # 新粉猪雕塑（piggy 猪种显示）
 var _pink2_body: MeshInstance3D
 var _pink2_mat: StandardMaterial3D
+var _blue_bank: Node3D # 蓝猪雕塑（blue 猪种显示）
+var _blue_body: MeshInstance3D
+var _blue_mat: StandardMaterial3D
+var _winged_bank: Node3D # 翅膀猪雕塑（winged 猪种显示）
+var _winged_body: MeshInstance3D
+var _winged_mat: StandardMaterial3D
 static var _grain_tex: ImageTexture # 雕刻颗粒法线贴图（8 只猪共用一份）
 static var _pig_glaze_tex: ImageTexture # 旧陶瓷釉面+磨损掉漆贴图（全部猪共用一份）
 var _base_color := Color("#f2999b") # 陶瓷粉（原 #f7c2bf 太淡发白，用户要求加深）
@@ -419,6 +431,52 @@ func _ensure_pink2() -> void:
 	_pink2_bank = p2
 
 
+## 懒加载自带贴图的独立雕塑（蓝猪/翅膀猪）：保留模型原色，不换色不染色。
+## 只在对应猪种首次出现时建一次；用参数回写 bank/body/mat，避免为两只猪写两遍。
+func _ensure_standalone(asset_path: String, albedo_path: String, node_name: String,
+		tex: Texture2D, out: Array) -> void:
+	var scene: PackedScene = load(asset_path)
+	if scene == null:
+		return
+	var inst: Node3D = scene.instantiate()
+	inst.name = node_name
+	inst.scale = Vector3.ONE * (BANK_SCALE * 0.78) # 自带雕塑比粉猪宽，缩一档才和桌面同尺寸
+	_root3d.add_child(inst)
+	var body := _find_first_mesh(inst)
+	var mat := _glazed(Color.WHITE, 0.78, false) # albedo 用纯白，贴图原色原样显示
+	mat.albedo_texture = tex
+	if body != null:
+		body.material_override = mat
+	inst.visible = false
+	out[0] = inst
+	out[1] = body
+	out[2] = mat
+
+
+func _ensure_blue() -> void:
+	if _blue_bank != null:
+		return
+	if _blue_tex == null:
+		_blue_tex = load(BLUE_ALBEDO) as Texture2D
+	var out: Array = [null, null, null]
+	_ensure_standalone(BLUE_ASSET, BLUE_ALBEDO, "BlueSculpt", _blue_tex, out)
+	_blue_bank = out[0]
+	_blue_body = out[1]
+	_blue_mat = out[2]
+
+
+func _ensure_winged() -> void:
+	if _winged_bank != null:
+		return
+	if _winged_tex == null:
+		_winged_tex = load(WINGED_ALBEDO) as Texture2D
+	var out: Array = [null, null, null]
+	_ensure_standalone(WINGED_ASSET, WINGED_ALBEDO, "WingedSculpt", _winged_tex, out)
+	_winged_bank = out[0]
+	_winged_body = out[1]
+	_winged_mat = out[2]
+
+
 ## 找到 GLB 实例里的第一个网格节点（雕塑是单网格）
 func _find_first_mesh(node: Node) -> MeshInstance3D:
 	if node is MeshInstance3D:
@@ -508,21 +566,32 @@ func _build_western(parent: Node3D) -> void:
 ## t 是 balance.json 里 pig_types 的一项（空字典 = 用默认的脏粉釉面陶猪）。
 func apply_type(t: Dictionary) -> void:
 	var id := String(t.get("id", "piggy"))
-	# 独立雕塑：木纹猪→短圆木猪，默认粉猪→新粉猪（都自带 UV/五官）；绿猪洗牌用 asset_variant 走主雕塑不换。
+	# 独立雕塑：木纹猪→短圆木猪，默认粉猪→新粉猪，蓝猪/翅膀猪→各自自带网格（都自带 UV/五官、保留原色）；
+	# 绿猪洗牌用 asset_variant 走主雕塑不换。
 	var use_shortlog: bool = id == "wood" and asset_variant != "green"
 	var use_pink2: bool = id == "piggy" and asset_variant != "green"
+	var use_blue: bool = id == "blue" and asset_variant != "green"
+	var use_winged: bool = id == "winged" and asset_variant != "green"
 	if use_shortlog:
 		_ensure_shortlog()
 	if use_pink2:
 		_ensure_pink2()
+	if use_blue:
+		_ensure_blue()
+	if use_winged:
+		_ensure_winged()
 	if _shortlog_bank != null:
 		_shortlog_bank.visible = use_shortlog
 	if _pink2_bank != null:
 		_pink2_bank.visible = use_pink2
+	if _blue_bank != null:
+		_blue_bank.visible = use_blue
+	if _winged_bank != null:
+		_winged_bank.visible = use_winged
 	if _bank_main != null:
-		_bank_main.visible = not use_shortlog and not use_pink2
+		_bank_main.visible = not use_shortlog and not use_pink2 and not use_blue and not use_winged
 	for part in _detail_parts: # 投币币/瞳孔等挂在主雕塑上的细节：用独立雕塑时全部隐藏
-		part.visible = part.visible and not use_shortlog and not use_pink2
+		part.visible = part.visible and not use_shortlog and not use_pink2 and not use_blue and not use_winged
 	_base_color = _color(t, "color", "#f2999b")
 	# 玻璃罐的透明度要写进 _base_color：update_visual 每帧都拿 _base_color 覆盖材质颜色，
 	# 只改材质的话第一帧之后就被刷回不透明了
@@ -540,7 +609,7 @@ func apply_type(t: Dictionary) -> void:
 	# 懒加载对应贴图 —— 用到才读，别一次性把四张 albedo 全塞进显存。
 	var tex_id := String(t.get("albedo", "")) # 配置可显式指定贴图，缺省按 id 认
 	if tex_id == "":
-		tex_id = id if (id == "piggy" or id == "wood" or id == "dots" or id == "green") else ""
+		tex_id = id if (id == "piggy" or id == "wood" or id == "dots" or id == "green" or id == "blue" or id == "winged") else ""
 	var tex: Texture2D = null
 	match tex_id:
 		"piggy":
@@ -562,6 +631,13 @@ func apply_type(t: Dictionary) -> void:
 			if _green_tex == null:
 				_green_tex = load(GREEN_ALBEDO) as Texture2D
 			tex = _green_tex
+		"blue", "winged":
+			# 两只新猪走独立雕塑自带贴图（_blue_mat/_winged_mat），保留模型原色。
+			# 这里 _body_mat 保持无贴图；_base_color 给白，update_visual 只做受击压暗/闪白。
+			_base_color = Color.WHITE
+			_hurt_color = Color(0.72, 0.72, 0.72)
+			for part in _detail_parts:
+				part.visible = false
 	if tex != null:
 		_body_mat.albedo_texture = tex
 		_body_mat.vertex_color_use_as_albedo = false
@@ -651,6 +727,10 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 	if _pink2_body != null and _pink2_bank != null and _pink2_bank.visible:
 		# 新粉猪同理：呼吸/弹跳由 bank 整体缩放
 		_pink2_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+	if _blue_body != null and _blue_bank != null and _blue_bank.visible:
+		_blue_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+	if _winged_body != null and _winged_bank != null and _winged_bank.visible:
+		_winged_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
 
 	var col := _base_color
 	var max_hp: float = float(pig.get("max_hp", 2))
@@ -664,6 +744,10 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 		_shortlog_mat.albedo_color = col
 	if _pink2_mat != null: # 新粉猪跟随受击压暗/闪白
 		_pink2_mat.albedo_color = col
+	if _blue_mat != null: # 蓝猪跟随受击压暗/闪白
+		_blue_mat.albedo_color = col
+	if _winged_mat != null: # 翅膀猪跟随受击压暗/闪白
+		_winged_mat.albedo_color = col
 	if _body_mat.emission_enabled: # 金猪自发光持续明暗闪烁
 		_body_mat.emission_energy_multiplier = 0.8 + 0.5 * (0.5 + 0.5 * sin(elapsed * 5.0 + seed_v))
 
