@@ -1267,11 +1267,13 @@ func update_pig_motion(pig: Dictionary, delta: float, hammer_at: Vector2) -> voi
 
 
 func separate_pigs(delta: float) -> void:
-	var min_dist: float = 76.0 * (pig_size() / PIG3D_SIZE) # 跟着猪的尺寸走：猪缩小了就该靠得更近
+	# 真 3D 碰撞体：两只猪的碰撞半径取各自视觉半宽（贴图是方形，半宽=边长/2），
+	# 不同猪种体型不同（scale），用两者半宽之和做最小中心距，保证任何两只都不叠模。
 	for i in range(pigs.size()):
 		var a: Dictionary = pigs[i]
 		if a.hp <= 0: # 碎掉的猪不占位置
 			continue
+		var a_r: float = pig_size() * pig_scale(a.type) * 0.5
 		var push := Vector2.ZERO
 		for j in range(pigs.size()):
 			if i == j:
@@ -1279,13 +1281,21 @@ func separate_pigs(delta: float) -> void:
 			var b: Dictionary = pigs[j]
 			if b.hp <= 0:
 				continue
+			var b_r: float = pig_size() * pig_scale(b.type) * 0.5
+			var need: float = a_r + b_r
 			var d: Vector2 = a.position - b.position
 			var dist := d.length()
-			if dist > 0.01 and dist < min_dist:
-				push += d / dist * (min_dist - dist)
+			if dist >= need:
+				continue
+			if dist < 0.01: # 完全重合：给个确定方向，避免除以零卡在一起
+				d = Vector2.RIGHT.rotated(float(i) * TAU / maxf(1.0, float(pigs.size())))
+				dist = 0.01
+			push += d / dist * (need - dist)
 		if push == Vector2.ZERO:
 			continue
-		a.position += push * 2.6 * delta
+		# 一帧内推出重叠（不再用 2.6*delta 慢慢蹭，那追不上猪的跑动速度）。
+		# 每只猪只推一半：它和对方各自推 0.5 正好分离到 need，不会弹过头。
+		a.position += push * 0.5
 		a.position.x = clampf(a.position.x, PIG_BOUNDS.position.x, PIG_BOUNDS.end.x)
 		a.position.y = clampf(a.position.y, PIG_BOUNDS.position.y, PIG_BOUNDS.end.y)
 
