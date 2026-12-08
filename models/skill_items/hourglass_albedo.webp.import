@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ym2tsyelkasp"
 path.s3tc="res://.godot/imported/hourglass_albedo.webp-242b82877696556a049d487c611e60b7.s3tc.ctex"
+path.etc2="res://.godot/imported/hourglass_albedo.webp-242b82877696556a049d487c611e60b7.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/skill_items/hourglass_albedo.webp"
-dest_files=["res://.godot/imported/hourglass_albedo.webp-242b82877696556a049d487c611e60b7.s3tc.ctex"]
+dest_files=["res://.godot/imported/hourglass_albedo.webp-242b82877696556a049d487c611e60b7.s3tc.ctex", "res://.godot/imported/hourglass_albedo.webp-242b82877696556a049d487c611e60b7.etc2.ctex"]
 
 [params]
 
