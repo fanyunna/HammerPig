@@ -25,9 +25,8 @@ const STORY_SKIP_RECT := Rect2(1088, 44, 108, 40) # 剧情对话页右上「跳�
 const LEGACY_PANEL := Rect2(64, 80, 1152, 584) # 技能树全屏面板
 const LEGACY_CLOSE_RECT := Rect2(1050, 600, 110, 40) # 商店关闭按钮（鼠标玩家的出口；键盘 B/Esc 也行）
 const INTRO_RECT := Rect2(112, 476, 234, 52) # 开场序幕的「敲开第一只」按钮
-const NAV_BAR_RECT := Rect2(636, 18, 628, 56) # 顶栏黑底：五个入口统一成商店那种导航样式
-const SKILL_TREE_BUTTON_RECT := Rect2(640, 23, 118, 46)
-const SHOP_BUTTON_RECT := Rect2(758, 23, 100, 46)
+const NAV_BAR_RECT := Rect2(736, 18, 528, 56) # 顶栏黑底：四个入口（商店图标已移到右上角 ShopLayer，这里不再重复）
+const SKILL_TREE_BUTTON_RECT := Rect2(740, 23, 118, 46)
 const PIGDEX_NAV_RECT := Rect2(858, 23, 106, 46) # 存钱罐：查看猪的等级/图鉴
 const GAME_MONEY_RECT := Rect2(964, 23, 194, 46) # GAME FOR MONEY：赌徒心理小游戏入口（玩法未做，占位）
 const RESET_RECT := Rect2(1158, 23, 106, 46)
@@ -2075,12 +2074,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			sync_cursor()
 			queue_redraw()
 			return
-		if phase in ["playing", "day_end"] and shop != null and SHOP_BUTTON_RECT.has_point(point):
-			shop.try_open_shop()
-			Sound.play("click")
-			sync_cursor()
-			queue_redraw()
-			return
 		if phase in ["playing", "day_end"] and PIGDEX_NAV_RECT.has_point(point):
 			pigdex_open = true # 存钱罐：查看猪的等级/图鉴
 			Sound.play("click")
@@ -3344,13 +3337,11 @@ func button(rect: Rect2, label: String, active := true, color := Color("#d49f59"
 func draw_shop_button() -> void:
 	panel(NAV_BAR_RECT, Color("#050609", 0.96), 0)
 	# 四项之间画细分隔线，和原来商店/重开之间那条一致
-	var xs := [SHOP_BUTTON_RECT.position.x, PIGDEX_NAV_RECT.position.x,
-		GAME_MONEY_RECT.position.x, RESET_RECT.position.x]
+	var xs := [PIGDEX_NAV_RECT.position.x, GAME_MONEY_RECT.position.x, RESET_RECT.position.x]
 	for x in xs:
 		draw_line(Vector2(float(x), NAV_BAR_RECT.position.y + 10),
 			Vector2(float(x), NAV_BAR_RECT.end.y - 10), Color("#24252b"), 1.0)
 	_draw_nav_item(SKILL_TREE_BUTTON_RECT, "技能树 [K]", false)
-	_draw_nav_item(SHOP_BUTTON_RECT, "商店", true)
 	_draw_nav_item(PIGDEX_NAV_RECT, "存钱罐", false)
 	_draw_nav_item(GAME_MONEY_RECT, "GAME FOR MONEY", false)
 	_draw_nav_item(RESET_RECT, "重新开始", false)
