@@ -3546,16 +3546,10 @@ func _gamble_stage_active() -> bool:
 func draw_gamble_stage() -> void:
 	var c := COIN_SLOT.get_center()
 	draw_rect(Rect2(0, 0, 1280, 800), Color("#08070c"))
-	# 顶灯聚光锥：从画面上方收窄到金币处，明确"这是另一个舞台"
-	var apex := Vector2(640, -60.0)
-	var cone := PackedVector2Array([
-		apex,
-		apex + Vector2(320.0, 0.0),
-		Vector2(c.x + 130.0, c.y + 60.0),
-		Vector2(c.x - 130.0, c.y + 60.0),
-		apex - Vector2(320.0, 0.0),
-	])
-	draw_colored_polygon(cone, Color(0.38, 0.29, 0.14, 0.20))
+	# 金色圆形柔光包住金币：没有任何梯形/水平底边，避免看成"一张桌子的透视"
+	for i in range(10):
+		var r := 260.0 - float(i) * 22.0
+		draw_circle(c, r, Color(0.30, 0.22, 0.10, 0.045))
 	text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 700, 18, Color("#c9a86a"))
 	text_center("命 运 金 币", 640, 78, 15, Color("#8d7a5a"))
 
@@ -3817,7 +3811,7 @@ func draw_gamble_flip() -> void:
 	else: # 定格：翻成这一抛的结果，逐渐躺平
 		flatness = lerpf(0.0, 1.0, clampf((p - 0.76) / 0.24, 0.0, 1.0))
 		face_heads = gamble_heads
-	draw_coin_shadow(c, 66.0 * _gamble_zoom(), maxf(0.0, -h)) # 软阴影随硬币高度变淡，避免悬浮
+	# 虚空舞台：不画落地阴影，金币在空中翻腾
 	# 用游戏的 3D 硬币倾角帧翻腾（带侧壁厚度），落地用平躺帧淡入
 	draw_burst_coin(c + Vector2(0.0, h), spin, 1.0, 66.0 * _gamble_zoom(), "gold", not face_heads, flatness)
 	if gamble_state == "result":
