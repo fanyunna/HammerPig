@@ -1104,7 +1104,7 @@ func random_pig_velocity(type := {}) -> Vector2:
 func sync_cursor() -> void:
 	var hide: bool = bool(settings.get("hammer_cursor", true))
 	hide = hide and phase == "playing" # 躲债关改成鼠标跟手：系统箭头得留着（人跟着箭头跑，锤子别挡路）
-	hide = hide and not intro_open and not bill_open and not bill_notice_open and bill_detail < 0 and not quick_bill_hover() and not help_open and not pigdex_open and not (build != null and build.panel_open)
+	hide = hide and not intro_open and not bill_open and (not bill_notice_open or _gamble_stage_active()) and bill_detail < 0 and not quick_bill_hover() and not help_open and not pigdex_open and not (build != null and build.panel_open)
 	hide = hide and not (wheel != null and wheel.is_open()) # 转盘弹窗里得看得见箭头
 	hide = hide and not (day_events != null and day_events.is_open()) # 小游戏弹窗同理：全靠点击，藏箭头就没法玩了
 	hide = hide and not (shop != null and shop.is_open()) # 道具商店/背包也一样：拖拽全靠箭头
@@ -1608,7 +1608,9 @@ func _process(delta: float) -> void:
 		update_coin_flights(delta) # 最后一锤的金币仍要飞完并落到账堆
 		queue_redraw()
 		return
-	if bill_open or bill_notice_open or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()): # 账单/构筑/小游戏/商店都是模态界面
+	# 账单通知在赌局独立舞台期间让路：舞台把弹窗遮住了，若这里还在 bill_notice_open 上提前 return，
+	# 赌局状态机（含锤子跟手）就永远不推进 —— 画面看似正常、锤子却钉死在金币上（实测复现）。
+	if bill_open or (bill_notice_open and not _gamble_stage_active()) or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()): # 账单/构筑/小游戏/商店都是模态界面
 		queue_redraw()
 		return
 	if shop != null:
@@ -1639,7 +1641,7 @@ func _process(delta: float) -> void:
 	last_observed_score = score
 	challenge_rest_t = maxf(0.0, challenge_rest_t - delta) # 考核后的喘息冷却只在游玩态走表
 	advance_calendar()
-	if bill_notice_open:
+	if bill_notice_open and not _gamble_stage_active(): # 赌局舞台期间通知排队，别冻住锤子和状态机
 		queue_redraw()
 		return
 	if not pending_challenge.is_empty() and phase == "playing" and not bill_notice_open:
@@ -1892,7 +1894,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event is InputEventKey and event.pressed and not event.echo:
 			day_events.handle_key(event.keycode)
 		return
-	if bill_notice_open: # 自动弹出的账单通知：暂停敲猪，明确选择现在支付或暂缓
+	if bill_notice_open and not _gamble_stage_active(): # 自动弹出的账单通知：暂停敲猪，明确选择现在支付或暂缓；赌局期间让路给砸金币
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var notice_point := get_global_mouse_position()
 			if BILL_NOTICE_PAY_RECT.has_point(notice_point):
@@ -3539,20 +3541,37 @@ func _gamble_stage_active() -> bool:
 	return phase == "playing" and not intro_open and gamble_state in ["ready", "strike", "flip", "result"]
 
 
-## 赌局专属舞台：干净的暗底 + 打在金币上的一束暖光，桌面杂物一律不画。
+## 赌局专属舞台：完全脱离桌面的一块深色幕布 + 顶灯打下的聚光锥。
+## 不画任何桌沿/木纹/椭圆桌圈，避免"还在桌上砸"的观感。
 func draw_gamble_stage() -> void:
 	var c := COIN_SLOT.get_center()
-	draw_rect(Rect2(0, 0, 1280, 800), Color("#0a0705"))
-	# 多层半透明圆叠出柔光池，让光只落在金币周围
-	for i in range(7):
-		var r := 460.0 - float(i) * 52.0
-		draw_circle(c, r, Color(0.30, 0.21, 0.10, 0.055))
-	# 简洁的下注圈，取代桌面那圈杂乱的线
-	draw_set_transform(c, 0.0, Vector2(1.35, 0.62))
-	draw_arc(Vector2.ZERO, 150, 0.0, TAU, 96, Color("#d4ac51", 0.26), 2.2)
-	draw_arc(Vector2.ZERO, 112, 0.0, TAU, 96, Color("#d4ac51", 0.14), 1.5)
+	draw_rect(Rect2(0, 0, 1280, 800), Color("#070509"))
+	# 幕布竖向暗纹：微弱到只是质感的层次，不像桌板
+	for x in range(0, 1280, 64):
+		draw_rect(Rect2(x, 0, 2, 800), Color(0.16, 0.13, 0.18, 0.10))
+	# 顶灯聚光锥：从画面上方收窄到金币处，明确"这是另一个舞台"
+	var apex := Vector2(640, -60.0)
+	var top_half := 300.0
+	var bot_half := 118.0
+	var bottom_y := c.y + 30.0
+	var cone := PackedVector2Array([
+		apex,
+		apex + Vector2(top_half, 0),
+		Vector2(c.x + bot_half, bottom_y),
+		Vector2(c.x - bot_half, bottom_y),
+		apex - Vector2(top_half, 0),
+	])
+	draw_colored_polygon(cone, Color(0.42, 0.31, 0.13, 0.22))
+	# 金币脚下的亮池（径向多层），替代桌面光圈的实体感
+	for i in range(8):
+		var r := 300.0 - float(i) * 34.0
+		draw_circle(c, r, Color(0.34, 0.24, 0.11, 0.05))
+	# 悬浮台座：一圈虚线光环，暗示金币悬在台上而非躺在木桌
+	draw_set_transform(c, 0.0, Vector2(1.0, 0.30))
+	draw_arc(Vector2.ZERO, 132, 0.0, TAU, 72, Color("#e0b45f", 0.30), 2.0, true)
 	draw_set_transform(Vector2.ZERO)
 	text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 700, 18, Color("#c9a86a"))
+	text_center("命 运 金 币", 640, 78, 15, Color("#8d7a5a"))
 
 
 ## 舞台上的下注金币堆：flip/result 阶段 draw_gamble_coin 不画了，这里补上，
@@ -3587,8 +3606,8 @@ func _gamble_zoom() -> float:
 	return 1.0
 
 
-## 待砸的命运金币：复用游戏的 3D 硬币贴图（coin_flat_frames，见 draw_burst_coin），
-## 滚入 + 鼓动 + 被砸扁全部是 2D 绘制，不新开视口，不再卡顿。
+## 待砸的命运金币：悬浮在聚光灯里的立体币（倾斜帧，不再平躺桌面），
+## 缓慢左右摆动像在空中翻转；滚入 + 鼓动 + 被砸扁全部 2D 绘制，不新开视口。
 func _draw_fate_coin_flat(c: Vector2) -> void:
 	var p := 1.0 if gamble_state == "strike" else clampf(gamble_t / GAMBLE_ROLL_TIME, 0.0, 1.0)
 	var e := 1.0 - pow(1.0 - p, 3.0) # ease-out：滚进来后减速停住
@@ -3598,10 +3617,15 @@ func _draw_fate_coin_flat(c: Vector2) -> void:
 	if gamble_state == "strike":
 		var hit_phase := clampf(gamble_t / GAMBLE_STRIKE_TIME, 0.0, 1.0)
 		squash = 1.0 - 0.28 * exp(-pow((hit_phase - 0.42) * 18.0, 2.0))
-	draw_coin_shadow(pos, 50.0 * e * squash * _gamble_zoom(), 0.0) # 用游戏的软阴影把金币压在桌面
-	var halo_alpha := 0.38 + 0.20 * sin(elapsed * 5.0)
-	draw_arc(pos, 59.0 * pulse * _gamble_zoom(), 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 3.0, true)
-	draw_burst_coin(pos, 0.0, 1.0, 50.0 * e * pulse * squash * _gamble_zoom(), "gold", false, 1.0)
+	# 悬浮投影：压扁的椭圆贴在台座上，币本身离地一段距离
+	draw_set_transform(pos + Vector2(0, 46), 0.0, Vector2(1.0, 0.24))
+	draw_circle(Vector2.ZERO, 34.0 * e * squash, Color(0.0, 0.0, 0.0, 0.38))
+	draw_set_transform(Vector2.ZERO)
+	var halo_alpha := 0.30 + 0.18 * sin(elapsed * 5.0)
+	draw_arc(pos, 58.0 * pulse * _gamble_zoom(), 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 2.5, true)
+	# 用倾斜帧（flatness=0）：币面立起、缓慢摆动，正面朝玩家，不再是躺在桌上的椭圆
+	var sway := sin(elapsed * 1.9) * 0.9
+	draw_burst_coin(pos, sway, 1.0, 46.0 * e * pulse * squash * _gamble_zoom(), "gold", false, 0.0)
 
 
 ## 选择注额的赌场面板；下注金额和特殊金币分开呈现，避免玩家误以为自动押上全部资产。
