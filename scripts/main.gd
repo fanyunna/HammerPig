@@ -3541,17 +3541,16 @@ func _gamble_stage_active() -> bool:
 	return phase == "playing" and not intro_open and gamble_state in ["ready", "strike", "flip", "result"]
 
 
-## 赌局专属舞台：完全脱离桌面的虚空舞台——纯深色背景 + 一束顶灯，
-## 画面里只有待砸金币和下注金币堆。不画任何桌沿、木纹、椭圆桌圈、落地阴影。
+## 赌局在敲猪的原木桌上进行：桌子由 _draw() 正常绘制，这里只补一层很淡的暖光
+## 和玩法提示，不盖住桌沿/木纹，让金币确实"摆在桌上"而不是悬在虚空里。
 func draw_gamble_stage() -> void:
 	var c := COIN_SLOT.get_center()
-	draw_rect(Rect2(0, 0, 1280, 800), Color("#08070c"))
-	# 金色圆形柔光包住金币：没有任何梯形/水平底边，避免看成"一张桌子的透视"
-	for i in range(10):
-		var r := 260.0 - float(i) * 22.0
-		draw_circle(c, r, Color(0.30, 0.22, 0.10, 0.045))
-	text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 700, 18, Color("#c9a86a"))
-	text_center("命 运 金 币", 640, 78, 15, Color("#8d7a5a"))
+	# 淡淡一圈暖光把视线聚到金币，透明度很低，底下的木桌仍然看得清
+	for i in range(5):
+		var r := 190.0 - float(i) * 30.0
+		draw_circle(c, r, Color(0.95, 0.72, 0.28, 0.022))
+	text_center("命 运 金 币", 640, 292, 15, Color("#ffe092"))
+	text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 618, 18, Color("#f2d7a2"))
 
 
 ## 舞台上的下注金币堆：flip/result 阶段 draw_gamble_coin 不画了，这里补上，
@@ -3586,8 +3585,8 @@ func _gamble_zoom() -> float:
 	return 1.0
 
 
-## 待砸的命运金币：悬浮在聚光灯里的立体币（倾斜帧，不再平躺桌面），
-## 缓慢左右摆动像在空中翻转；滚入 + 鼓动 + 被砸扁全部 2D 绘制，不新开视口。
+## 待砸的命运金币：复用游戏的 3D 硬币贴图（coin_flat_frames，见 draw_burst_coin），
+## 平躺在敲猪的木桌上；滚入 + 鼓动 + 被砸扁全部 2D 绘制，不新开视口。
 func _draw_fate_coin_flat(c: Vector2) -> void:
 	var p := 1.0 if gamble_state == "strike" else clampf(gamble_t / GAMBLE_ROLL_TIME, 0.0, 1.0)
 	var e := 1.0 - pow(1.0 - p, 3.0) # ease-out：滚进来后减速停住
@@ -3597,13 +3596,11 @@ func _draw_fate_coin_flat(c: Vector2) -> void:
 	if gamble_state == "strike":
 		var hit_phase := clampf(gamble_t / GAMBLE_STRIKE_TIME, 0.0, 1.0)
 		squash = 1.0 - 0.28 * exp(-pow((hit_phase - 0.42) * 18.0, 2.0))
-	# 虚空舞台：不画任何贴地/投影椭圆，金币悬在光里；只留一圈柔光光晕
-	var halo_alpha := 0.30 + 0.18 * sin(elapsed * 5.0)
-	draw_circle(pos, 66.0 * pulse * _gamble_zoom(), Color(0.95, 0.70, 0.24, 0.08))
-	draw_arc(pos, 58.0 * pulse * _gamble_zoom(), 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 2.5, true)
-	# 用倾斜帧（flatness=0）：币面立起、缓慢摆动，正面朝玩家，不再是躺在桌上的椭圆
-	var sway := sin(elapsed * 1.9) * 0.9
-	draw_burst_coin(pos, sway, 1.0, 46.0 * e * pulse * squash * _gamble_zoom(), "gold", false, 0.0)
+	# 软阴影把金币压在木桌上，不再悬在虚空里
+	draw_coin_shadow(pos, 50.0 * e * squash * _gamble_zoom(), 0.0)
+	var halo_alpha := 0.38 + 0.20 * sin(elapsed * 5.0)
+	draw_arc(pos, 59.0 * pulse * _gamble_zoom(), 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 3.0, true)
+	draw_burst_coin(pos, 0.0, 1.0, 50.0 * e * pulse * squash * _gamble_zoom(), "gold", false, 1.0)
 
 
 ## 选择注额的赌场面板；下注金额和特殊金币分开呈现，避免玩家误以为自动押上全部资产。
@@ -3811,8 +3808,9 @@ func draw_gamble_flip() -> void:
 	else: # 定格：翻成这一抛的结果，逐渐躺平
 		flatness = lerpf(0.0, 1.0, clampf((p - 0.76) / 0.24, 0.0, 1.0))
 		face_heads = gamble_heads
-	# 虚空舞台：不画落地阴影，金币在空中翻腾
+	# 软阴影随硬币弹起高度变淡，落回木桌时贴住桌面
 	# 用游戏的 3D 硬币倾角帧翻腾（带侧壁厚度），落地用平躺帧淡入
+	draw_coin_shadow(c, 66.0 * _gamble_zoom(), maxf(0.0, -h))
 	draw_burst_coin(c + Vector2(0.0, h), spin, 1.0, 66.0 * _gamble_zoom(), "gold", not face_heads, flatness)
 	if gamble_state == "result":
 		text_center("正面！下注翻倍" if gamble_heads else "反面！下注归零", 640, 226, 38, Color("#ffe092") if gamble_heads else Color("#e7a6a4"))
@@ -4218,9 +4216,11 @@ func _draw() -> void:
 	else:
 		draw_rect(Rect2(0, 0, 1280, 800), Color("#241610")) # 背景图没读到时用回纯色底
 		draw_circle(Vector2(1050, 180), 380, Color("#312012"))
-	# 命运金币独立舞台：确认下注后清空桌面，只留暖光、下注筹码、待砸金币和锤子。
-	# 猪/账单/粒子/钱堆/HUD/导航条一概不画，画面聚焦到这一锤上。
+	# 命运金币就在敲猪的这张木桌上砸：桌子照常铺，猪/账单/粒子/钱堆/HUD/导航条不画，
+	# 只留下注金币和待砸金币，画面聚焦到这一锤上。
 	if _gamble_stage_active():
+		draw_watchers() # 桌后黑影，和普通回合同一层
+		draw_desk() # 敲猪的原木桌：赌局就在这张桌上完成
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		draw_gamble_stage()
 		if gamble_state == "ready":
