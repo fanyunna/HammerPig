@@ -2370,12 +2370,10 @@ func strike(point: Vector2, power := 1.0) -> void:
 	swing = 0.48
 	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 本局卡牌与永久腕力训练相乘
 	stamina -= cost
-	# 命运金币判定用「鼠标真实位置」还原锤头偏移：point 是锤头落点（已 +AIM_OFFSET），
-	# 直接拿它比金币中心会让正对金币的一锤偏掉 ~57px，贴着 64 的边界，稍微点偏就砸不中。
-	# 金币视觉还有脉冲放大/镜头拉近，判定半径放宽到 76，点了金币本体或光环都算命中。
-	var aim_point: Vector2 = point - AIM_OFFSET
+	# 命运金币判定：point 就是锤头圆头的落点（接触帧圆头正压在这里），直接拿它比金币中心。
+	# 判定范围与锤头圆头视觉半径一致，圆头压到金币上就命中，不再另算鼠标偏移或用大半径兜底。
 	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
-			and aim_point.distance_to(COIN_SLOT.get_center()) <= 76.0:
+			and point.distance_to(COIN_SLOT.get_center()) <= HAMMER_FACE_RADIUS:
 		start_gamble() # 特殊金币是可砸目标：正常扣体力并播放真实挥锤动作
 		return
 	if shop != null and shop.current_hammer_id == "gravity": # 重力锤：蓄力越久伤害与范围越大，落地硬直
@@ -2683,10 +2681,9 @@ func fire_pending_strike() -> void:
 func strike_release(point: Vector2, power: float) -> void:
 	var idx := charge_pig
 	charge_pig = -1
-	# 与 strike() 内一致：用还原后的鼠标位置判定，金币脉冲放大/拉近时点本体或光环都能砸中。
-	var aim_point: Vector2 = point - AIM_OFFSET
+	# 与 strike() 内一致：point 就是锤头圆头落点，圆头压到金币上（半径=圆头大小）才算命中。
 	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
-			and aim_point.distance_to(COIN_SLOT.get_center()) <= 76.0:
+			and point.distance_to(COIN_SLOT.get_center()) <= HAMMER_FACE_RADIUS:
 		strike(point, power) # 有特殊金币时优先锁定金币，避免叠在附近的小猪抢走这一锤
 		return
 	if idx >= 0 and idx < pigs.size() and int(pigs[idx].hp) > 0 \
@@ -3401,6 +3398,7 @@ func draw_gamble_hint() -> void:
 
 
 const COIN_SLOT := Rect2(580, 370, 120, 120) # 桌面中央的特殊金币，留出周围挥锤空间
+const HAMMER_FACE_RADIUS := 40.0 # 锤头圆头（打击面）的视觉半径：金币判定范围与圆头一样大
 const GAMBLE_PANEL := Rect2(420, 120, 440, 250)
 const GAMBLE_SLIDER_TRACK := Rect2(456, 236, 368, 14)
 const GAMBLE_SLIDER_HIT := Rect2(444, 216, 392, 54)
@@ -4622,6 +4620,8 @@ func _draw_aim_reticle(at := Vector2.INF) -> void:
 		return
 	var aim := at if at != Vector2.INF else hammer_position + AIM_OFFSET
 	var aim_color := Color("#ffe092") if not strike_target(aim).is_empty() else Color(1, 1, 1, 0.65)
+	# 外圈画成锤头圆头的半径，所见即所判：圆头压到哪，判定范围就到哪
+	draw_arc(aim, HAMMER_FACE_RADIUS, 0.0, TAU, 32, Color(aim_color.r, aim_color.g, aim_color.b, 0.45), 1.5, true)
 	draw_arc(aim, 7.0, 0.0, TAU, 24, aim_color, 1.5, true)
 	draw_circle(aim, 2.0, aim_color)
 
