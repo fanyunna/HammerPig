@@ -3541,35 +3541,21 @@ func _gamble_stage_active() -> bool:
 	return phase == "playing" and not intro_open and gamble_state in ["ready", "strike", "flip", "result"]
 
 
-## 赌局专属舞台：完全脱离桌面的一块深色幕布 + 顶灯打下的聚光锥。
-## 不画任何桌沿/木纹/椭圆桌圈，避免"还在桌上砸"的观感。
+## 赌局专属舞台：完全脱离桌面的虚空舞台——纯深色背景 + 一束顶灯，
+## 画面里只有待砸金币和下注金币堆。不画任何桌沿、木纹、椭圆桌圈、落地阴影。
 func draw_gamble_stage() -> void:
 	var c := COIN_SLOT.get_center()
-	draw_rect(Rect2(0, 0, 1280, 800), Color("#070509"))
-	# 幕布竖向暗纹：微弱到只是质感的层次，不像桌板
-	for x in range(0, 1280, 64):
-		draw_rect(Rect2(x, 0, 2, 800), Color(0.16, 0.13, 0.18, 0.10))
+	draw_rect(Rect2(0, 0, 1280, 800), Color("#08070c"))
 	# 顶灯聚光锥：从画面上方收窄到金币处，明确"这是另一个舞台"
 	var apex := Vector2(640, -60.0)
-	var top_half := 300.0
-	var bot_half := 118.0
-	var bottom_y := c.y + 30.0
 	var cone := PackedVector2Array([
 		apex,
-		apex + Vector2(top_half, 0),
-		Vector2(c.x + bot_half, bottom_y),
-		Vector2(c.x - bot_half, bottom_y),
-		apex - Vector2(top_half, 0),
+		apex + Vector2(320.0, 0.0),
+		Vector2(c.x + 130.0, c.y + 60.0),
+		Vector2(c.x - 130.0, c.y + 60.0),
+		apex - Vector2(320.0, 0.0),
 	])
-	draw_colored_polygon(cone, Color(0.42, 0.31, 0.13, 0.22))
-	# 金币脚下的亮池（径向多层），替代桌面光圈的实体感
-	for i in range(8):
-		var r := 300.0 - float(i) * 34.0
-		draw_circle(c, r, Color(0.34, 0.24, 0.11, 0.05))
-	# 悬浮台座：一圈虚线光环，暗示金币悬在台上而非躺在木桌
-	draw_set_transform(c, 0.0, Vector2(1.0, 0.30))
-	draw_arc(Vector2.ZERO, 132, 0.0, TAU, 72, Color("#e0b45f", 0.30), 2.0, true)
-	draw_set_transform(Vector2.ZERO)
+	draw_colored_polygon(cone, Color(0.38, 0.29, 0.14, 0.20))
 	text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 700, 18, Color("#c9a86a"))
 	text_center("命 运 金 币", 640, 78, 15, Color("#8d7a5a"))
 
@@ -3617,11 +3603,9 @@ func _draw_fate_coin_flat(c: Vector2) -> void:
 	if gamble_state == "strike":
 		var hit_phase := clampf(gamble_t / GAMBLE_STRIKE_TIME, 0.0, 1.0)
 		squash = 1.0 - 0.28 * exp(-pow((hit_phase - 0.42) * 18.0, 2.0))
-	# 悬浮投影：压扁的椭圆贴在台座上，币本身离地一段距离
-	draw_set_transform(pos + Vector2(0, 46), 0.0, Vector2(1.0, 0.24))
-	draw_circle(Vector2.ZERO, 34.0 * e * squash, Color(0.0, 0.0, 0.0, 0.38))
-	draw_set_transform(Vector2.ZERO)
+	# 虚空舞台：不画任何贴地/投影椭圆，金币悬在光里；只留一圈柔光光晕
 	var halo_alpha := 0.30 + 0.18 * sin(elapsed * 5.0)
+	draw_circle(pos, 66.0 * pulse * _gamble_zoom(), Color(0.95, 0.70, 0.24, 0.08))
 	draw_arc(pos, 58.0 * pulse * _gamble_zoom(), 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 2.5, true)
 	# 用倾斜帧（flatness=0）：币面立起、缓慢摆动，正面朝玩家，不再是躺在桌上的椭圆
 	var sway := sin(elapsed * 1.9) * 0.9
