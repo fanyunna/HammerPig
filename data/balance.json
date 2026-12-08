@@ -7,7 +7,7 @@
   "random_day_events_enabled": false,
   "piggy_shuffle_enabled": true,
   "round_target": 950,
-  "gamble_threshold": 10,
+  "gamble_threshold": 60,
   "respawn_seconds": 1.05,
   "swing_cooldown": 0.18,
   "strike_buffer": 0.3,

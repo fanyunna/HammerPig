@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dllrsrijv5vb5"
 path.s3tc="res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.s3tc.ctex"
+path.etc2="res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/pig_bank_albedo.webp"
-dest_files=["res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.s3tc.ctex"]
+dest_files=["res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.s3tc.ctex", "res://.godot/imported/pig_bank_albedo.webp-2ed96903af048d25b24241f3ba268d4c.etc2.ctex"]
 
 [params]
 

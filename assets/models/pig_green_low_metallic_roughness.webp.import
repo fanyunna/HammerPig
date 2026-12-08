@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cpt0jkjnwabn1"
 path.s3tc="res://.godot/imported/pig_green_low_metallic_roughness.webp-33a7b9a8ef2f5b8f15f01c6c112b4da3.s3tc.ctex"
+path.etc2="res://.godot/imported/pig_green_low_metallic_roughness.webp-33a7b9a8ef2f5b8f15f01c6c112b4da3.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/pig_green_low_metallic_roughness.webp"
-dest_files=["res://.godot/imported/pig_green_low_metallic_roughness.webp-33a7b9a8ef2f5b8f15f01c6c112b4da3.s3tc.ctex"]
+dest_files=["res://.godot/imported/pig_green_low_metallic_roughness.webp-33a7b9a8ef2f5b8f15f01c6c112b4da3.s3tc.ctex", "res://.godot/imported/pig_green_low_metallic_roughness.webp-33a7b9a8ef2f5b8f15f01c6c112b4da3.etc2.ctex"]
 
 [params]
 
