@@ -2009,7 +2009,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		if phase in ["playing", "day_end"] and shop != null and not bill_open and bill_detail < 0 and not help_open and not build.panel_open:
 			# 道具商店的三个入口：商店/背包/快捷栏技能。只在真正的游玩阶段生效，不抢其他界面的键
 			if event.keycode == KEY_T:
-				shop.try_open_shop()
+				if phase == "day_end":
+					# 收工画面按 T 与「商店」按钮一致：进新商店（ShopLayer）。
+					# 面板开着时 ShopLayer 会先消费 T 关闭面板，不会到这里重复打开。
+					var shop_layer := get_node_or_null("ShopLayer")
+					if shop_layer != null and shop_layer.has_method("toggle_panel"):
+						shop_layer.call("toggle_panel")
+				else:
+					shop.try_open_shop()
 				sync_cursor()
 				queue_redraw()
 				return
@@ -2133,8 +2140,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			queue_redraw()
 			return
 		if phase == "day_end" and DAY_END_SHOP_RECT.has_point(point):
-			if shop != null:
-				shop.try_open_shop()
+			# 收工画面的「商店」和顶栏入口一致：进新商店（ShopLayer），不再是旧的道具商店。
+			var shop_layer := get_node_or_null("ShopLayer")
+			if shop_layer != null and shop_layer.has_method("toggle_panel"):
+				shop_layer.call("toggle_panel")
 			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
@@ -5466,7 +5475,7 @@ func draw_day_end() -> void:
 	text_center("本日入账" if deposit_progress >= 1.0 else "正在清点并入库…",
 		bank_rect.get_center().x, 504, 13, Color("#bba385"))
 	text_fit_center("收入 ¥" + str(today_earned) + "　·　休息后恢复体力", 640, 568, 15, 700, Color("#e5d0ad"))
-	button(DAY_END_SHOP_RECT, "锤子商店 [T]")
+	button(DAY_END_SHOP_RECT, "商店 [T]")
 	button(DAY_END_NEXT_RECT, "休息，进入下一天")
 
 
