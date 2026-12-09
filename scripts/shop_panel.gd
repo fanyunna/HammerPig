@@ -18,9 +18,10 @@ const PIG_SHELF_LAYOUT := [
 ]
 const PIG_SHELF_X := [-1.65, -0.60] # 左货架内部 x ≈ -2.12 ~ -0.12 的两个摆位
 const PIG_SHELF_BOARD_Y := [0.30, -0.315, -0.99] # 三层板面顶部（与 shelf_right.gd 一致）
-const PIG_SHELF_SCALE := 0.30 # 陈列缩放：原型 0.24；货架略大放到 0.30
 const PIG_SHELF_Z := 0.12 # 靠近板面前区
-const PIG_SHELF_BOTTOM_OFFSET := 0.42 # 模型原点距底面的半高（缩放前），用于底部贴板面
+# 各猪模型包围盒高度不同（普通猪 1.93，翅膀猪 1.43），统一 scale 会让普通猪撞上层板面；
+# 改为按包围盒高度归一化到统一视觉高度，底部精确贴板面。
+const PIG_SHELF_TARGET_HEIGHT := 0.42
 
 # ---- 配色（深色外围背景 + 黄色选中高亮） ----
 const COLOR_PANEL_BG := Color(0.07, 0.06, 0.05)
@@ -108,7 +109,7 @@ func _build_prop_pig_shelf() -> void:
 	prop_shop.add_child(shelf)
 	for row in range(PIG_SHELF_LAYOUT.size()):
 		var ids: Array = PIG_SHELF_LAYOUT[row]
-		var rest_y: float = float(PIG_SHELF_BOARD_Y[row]) + PIG_SHELF_BOTTOM_OFFSET * PIG_SHELF_SCALE
+		var board_y: float = float(PIG_SHELF_BOARD_Y[row])
 		for col in range(ids.size()):
 			var id := String(ids[col])
 			var pig_type: Dictionary = types_by_id.get(id, {})
@@ -116,9 +117,47 @@ func _build_prop_pig_shelf() -> void:
 				continue
 			var pig: Node3D = Pig3DScript.make_display_model(pig_type)
 			pig.name = "DisplayPig_" + id
-			pig.position = Vector3(float(PIG_SHELF_X[col]), rest_y, PIG_SHELF_Z)
-			pig.scale = Vector3.ONE * PIG_SHELF_SCALE
 			shelf.add_child(pig)
+			# 按各自可见包围盒归一化：高度固定，scale 和贴板 y 都从实测 AABB 算
+			var aabb := _visible_aabb(pig)
+			var size_y: float = aabb.size.y if aabb.size.y > 0.0 else 1.926
+			var s: float = PIG_SHELF_TARGET_HEIGHT / size_y
+			pig.scale = Vector3.ONE * s
+			pig.position = Vector3(
+				float(PIG_SHELF_X[col]),
+				board_y - aabb.position.y * s, # 让包围盒底面正好落在板面顶部
+				PIG_SHELF_Z)
+
+
+## 合并节点下所有「可见」MeshInstance3D 的包围盒（pig 根节点局部坐标）。
+## 必须先 add_child 到树里再调用——global_transform 在未入树时不可靠。
+func _visible_aabb(node: Node3D) -> AABB:
+	var result := AABB()
+	var first := true
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		var mesh := mi as MeshInstance3D
+		if mesh == null or not mesh.visible:
+			continue
+		var visible_in_chain := true
+		var cur: Node = mesh.get_parent()
+		while cur != null and cur != node:
+			if cur is Node3D and not (cur as Node3D).visible:
+				visible_in_chain = false
+				break
+			cur = cur.get_parent()
+		if not visible_in_chain:
+			continue
+		# 用相对 node 的变换，避免依赖 global_transform
+		var rel := Transform3D.IDENTITY
+		cur = mesh
+		while cur != null and cur != node:
+			if cur is Node3D:
+				rel = (cur as Node3D).transform * rel
+			cur = cur.get_parent()
+		var b: AABB = rel * mesh.get_aabb()
+		result = b if first else result.merge(b)
+		first = false
+	return result
 
 
 func _process(_delta: float) -> void:
