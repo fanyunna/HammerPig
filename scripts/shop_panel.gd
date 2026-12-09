@@ -4,7 +4,8 @@ extends CanvasLayer
 ## 两个完全独立的页面，各自持有独立的 PropShop 实例（SubViewport + 独立 3D 世界）：
 ## 样式相同的货架 + 相同黑色背景；道具仅在道具商店页，存钱罐页货架为空。
 ## 关闭方式：顶栏「商店」再点一次、右下角「继续」按钮、Esc / T 键。
-## 暂不实现购买与货币逻辑。
+## 道具商店页左侧 6 只猪可点击购买解锁：扣 main.score、写 unlocked_pig_ids，
+## 解锁后加入猪群刷新；价格/提示用 balance.json 的 unlock_price，开局只有粉猪。
 
 enum Tab { PIGGY_BANK, PROP_SHOP }
 
@@ -50,7 +51,13 @@ var _tip_title: Label
 var _tip_desc: Label
 # 价格标签数据：猪的解锁价取自 balance.json，道具价取自 shop.json（skill_price）
 var _pig_prices: Dictionary = {}
+var _pig_names: Dictionary = {} # id -> label，用于购买提示
 var _prop_price: int = 180
+# 买猪：main 是根节点（main.gd 无 class_name，动态访问 score / unlocked_pig_ids）
+var _main: Node = null
+var _pig_tag_labels: Dictionary = {} # id -> Label，解锁后把价格牌改成「已解锁」
+var _toast: Label # 购买/失败提示（挂在商店面板顶层）
+var _toast_timer: float = 0.0
 
 var _tab_normal: StyleBoxFlat
 var _tab_hover: StyleBoxFlat
@@ -68,8 +75,11 @@ var _btn_pressed: StyleBoxFlat
 
 
 func _ready() -> void:
+	# main.gd 是根节点（HammerPig），本脚本挂在它的子节点 ShopLayer 上
+	_main = get_parent()
 	_build_styles()
 	_apply_round_button_styles()
+	_build_toast()
 
 	continue_button.pressed.connect(close_panel)
 	tab_piggy_bank.pressed.connect(_select_tab.bind(Tab.PIGGY_BANK))
@@ -175,7 +185,9 @@ func _load_shop_prices() -> void:
 		if parsed is Dictionary:
 			for entry in parsed.get("pig_types", []):
 				if entry is Dictionary:
-					_pig_prices[String(entry.get("id", ""))] = int(entry.get("unlock_price", 0))
+					var pid := String(entry.get("id", ""))
+					_pig_prices[pid] = int(entry.get("unlock_price", 0))
+					_pig_names[pid] = String(entry.get("label", pid))
 	var s := FileAccess.open("res://data/shop.json", FileAccess.READ)
 	if s != null:
 		var parsed2: Variant = JSON.parse_string(s.get_as_text())
@@ -221,14 +233,15 @@ func _build_price_tags() -> void:
 				if pig == null:
 					continue
 				var price: int = int(_pig_prices.get(String(id), 0))
-				var text := "已拥有" if price <= 0 else "¥" + str(price)
+				var text := _pig_tag_text(String(id), price)
 				var by: float = float(TAG_BOARD_Y[row])
 				var sp := cam.unproject_position(Vector3(
 					pig.global_position.x, by - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
-				_add_price_tag(sp, text)
+				_pig_tag_labels[String(id)] = _add_price_tag(sp, text)
+				_add_pig_button(pig, cam, String(id))
 
 
-func _add_price_tag(center: Vector2, text: String) -> void:
+func _add_price_tag(center: Vector2, text: String) -> Label:
 	var tag := PanelContainer.new()
 	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
@@ -252,9 +265,97 @@ func _add_price_tag(center: Vector2, text: String) -> void:
 	tag.reset_size()
 	tag.position = Vector2(center.x - tag.size.x * 0.5,
 		center.y - tag.size.y * 0.5)
+	return label
+
+
+## 价格牌文字：默认拥有 / 已解锁 / 待解锁价格，取决于解锁状态与 unlock_price。
+func _pig_tag_text(id: String, price: int) -> String:
+	if _main != null and _main.unlocked_pig_ids.has(id):
+		return "已解锁"
+	return "已拥有" if price <= 0 else "¥" + str(price)
+
+
+# ---- 买猪：点击猪 → 扣钱 → 写解锁列表 → 刷新价格牌 ----
+
+## 构建购买反馈提示（挂在商店面板顶层，淡入淡出由 _process 驱动）
+func _build_toast() -> void:
+	_toast = Label.new()
+	_toast.name = "BuyToast"
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.add_theme_font_size_override("font_size", 22)
+	_toast.add_theme_color_override("font_color", Color("#ffe9a8"))
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.set_anchor(SIDE_LEFT, 0.5)
+	_toast.set_anchor(SIDE_RIGHT, 0.5)
+	_toast.offset_left = -320
+	_toast.offset_right = 320
+	_toast.offset_top = 168
+	_toast.offset_bottom = 214
+	_toast.visible = false
+	shop_panel.add_child(_toast) # 最后加入 → 绘制在最上层
+
+
+func _show_toast(text: String) -> void:
+	if _toast == null:
+		return
+	_toast.text = text
+	_toast.visible = true
+	_toast_timer = 2.4
+
+
+## 给一只陈列猪盖透明按钮作点击命中区：用模型屏幕投影矩形，和价格牌同一相机。
+func _add_pig_button(pig: Node3D, cam: Camera3D, id: String) -> void:
+	var rect: Rect2 = _screen_rect_of(pig, cam).grow(4.0)
+	if rect.size.x < 8.0 or rect.size.y < 8.0:
+		return
+	var btn := Button.new()
+	btn.name = "BuyPig_" + id
+	btn.flat = true
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	btn.add_theme_stylebox_override("hover", StyleBoxEmpty.new())
+	btn.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
+	btn.position = rect.position
+	btn.size = rect.size
+	btn.pressed.connect(buy_pig.bind(id))
+	prop_shop_page.add_child(btn) # 盖在价格牌之后 → 点击优先命中按钮
+	# 鼠标进入时给出可购买提示
+	var tip := String(_pig_names.get(id, id))
+	var price: int = int(_pig_prices.get(id, 0))
+	btn.tooltip_text = ("解锁「" + tip + "」¥" + str(price)) if price > 0 else ("「" + tip + "」默认拥有")
+
+
+## 点击某只猪：已拥有则提示；钱不够提示差额；否则扣钱并解锁。
+func buy_pig(id: String) -> void:
+	if _main == null:
+		return
+	var price: int = int(_pig_prices.get(id, 0))
+	var name := String(_pig_names.get(id, id))
+	if _main.unlocked_pig_ids.has(id):
+		_show_toast("「" + name + "」已解锁，会在猪群刷新时出现")
+		return
+	if price <= 0:
+		_show_toast("「" + name + "」默认拥有")
+		return
+	if int(_main.score) < price:
+		_show_toast("解锁「" + name + "」需要 ¥" + str(price) + " · 当前 ¥" + str(int(_main.score)))
+		return
+	_main.score -= price
+	_main.unlocked_pig_ids.append(id)
+	Sound.play("cash")
+	_main.queue_redraw() # 顶栏金币数字即时刷新
+	var lbl: Label = _pig_tag_labels.get(id)
+	if lbl != null:
+		lbl.text = "已解锁"
+	_show_toast("已解锁「" + name + "」！之后会加入猪群")
 
 
 func _process(_delta: float) -> void:
+	if _toast_timer > 0.0:
+		_toast_timer -= _delta
+		if _toast_timer <= 0.0 and _toast != null:
+			_toast.visible = false
+
 	if _tooltip == null:
 		return
 	if not shop_panel.visible or not prop_shop_page.visible:
@@ -292,6 +393,16 @@ func toggle_panel() -> void:
 
 func open_panel() -> void:
 	shop_panel.visible = true
+	_refresh_pig_tags() # 可能在旧商店解锁过，打开时同步价格牌
+
+
+func _refresh_pig_tags() -> void:
+	if _main == null:
+		return
+	for id in _pig_tag_labels.keys():
+		var lbl: Label = _pig_tag_labels[id]
+		if lbl != null and is_instance_valid(lbl):
+			lbl.text = _pig_tag_text(String(id), int(_pig_prices.get(String(id), 0)))
 
 
 func close_panel() -> void:
