@@ -347,8 +347,9 @@ func _ready() -> void:
 		coin3d_silver_back.variant = "silver"
 		coin3d_silver_back.back_face = true
 		add_child(coin3d_silver_back)
-		_load_coin_frames()
 		reset_game()
+	# 币帧只是 PNG 加载（Image.load_from_file），headless 也要有：封面散币用的是 3D 平躺帧
+	_load_coin_frames()
 
 
 ## 读一张美术 PNG 成纹理。走 Image.load_from_file 而不是 load()：仓库里没有 .import 文件也能用；
@@ -3780,6 +3781,22 @@ func draw_coin_simple(c: Vector2, r: float, sx: float, alpha := 1.0) -> void:
 	draw_set_transform(Vector2.ZERO)
 
 
+func draw_coin_3d(c: Vector2, r: float, sx: float, heads: bool) -> void:
+	# 封面/桌面散币用真 3D 平躺帧（椭圆币面 + 前缘侧壁厚度，见 _load_coin_frames）；
+	# 缺帧（极端情况）时退回 2D 手绘币，封面不至于空一块。
+	var frames: Array = coin_flat_frames.get("gold", [])
+	var tex: Texture2D = null
+	if frames.size() == 2 and frames[0] != null:
+		tex = frames[0] if heads else frames[1]
+	if tex == null:
+		draw_coin_face(c, r, sx, heads)
+		return
+	var d: float = r * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px
+	draw_set_transform(c, 0.0, Vector2(sx, 1.0))
+	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false)
+	draw_set_transform(Vector2.ZERO)
+
+
 func draw_coin_face(c: Vector2, r: float, sx: float, heads: bool) -> void:
 	if sx < 0.3: # 侧面：只剩一条厚度
 		panel(Rect2(c - Vector2(r * 0.2, r), Vector2(r * 0.4, r * 2.0)), Color("#8a6a1f"), 5)
@@ -4113,9 +4130,9 @@ func draw_intro() -> void:
 		draw_cover_texture(pig_cover, Vector2(921, 445), 308.0)
 	if hammer_tex != null:
 		draw_cover_texture(hammer_tex, Vector2(1022, 338), 302.0)
-	draw_coin_face(Vector2(823, 588), 23.0, 0.8, true)
-	draw_coin_face(Vector2(882, 609), 18.0, 0.55, false)
-	draw_coin_face(Vector2(1039, 588), 21.0, 0.76, true)
+	draw_coin_3d(Vector2(823, 588), 24.0, 0.94, true)
+	draw_coin_3d(Vector2(882, 609), 20.0, 0.88, false)
+	draw_coin_3d(Vector2(1039, 588), 22.0, 0.92, true)
 
 
 func draw_cover_texture(texture: Texture2D, center: Vector2, longest_side: float) -> void:
