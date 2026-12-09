@@ -1101,7 +1101,10 @@ func random_pig_velocity(type := {}) -> Vector2:
 ## 序幕 / 卡片 / 账本 / 结算必须把系统箭头还回来 —— 那些界面不画锤子，
 ## 再把箭头藏了就等于一个指针都没有，玩家连「继续」都点不到。
 ## 配置 hammer_cursor: false 可以彻底用回系统箭头（有人就是更习惯真的指针）。
-func sync_cursor() -> void:
+## 把「该不该藏箭头、让锤子当光标」的判定单独抽出来，参数是鼠标位置，方便无窗口环境验证。
+## 凡是鼠标能点到的 UI（顶栏技能树/商店/存钱罐/GAME FOR MONEY/重新开始、帮助、图鉴、底部按钮），
+## 悬停时都要还回系统箭头 —— 否则锤子压在按钮上，玩家点的时候不知道自己指哪。
+func cursor_hide_at(mp: Vector2) -> bool:
 	var hide: bool = bool(settings.get("hammer_cursor", true))
 	hide = hide and phase == "playing" # 躲债关改成鼠标跟手：系统箭头得留着（人跟着箭头跑，锤子别挡路）
 	hide = hide and not intro_open and not bill_open and (not bill_notice_open or _gamble_stage_active()) and bill_detail < 0 and not quick_bill_hover() and not help_open and not pigdex_open and not (build != null and build.panel_open)
@@ -1114,6 +1117,12 @@ func sync_cursor() -> void:
 	var top_shop := get_node_or_null("ShopLayer")
 	hide = hide and not (top_shop != null and top_shop.has_method("is_panel_open") and bool(top_shop.call("is_panel_open")))
 	hide = hide and gamble_state != "bet" # 下注面板要普通箭头拖滑条：锤子画在面板下方会被盖住
+	hide = hide and not ui_hover_at(mp) # 鼠标悬停在顶栏/帮助/图鉴等按钮上：切回箭头，别让锤子盖住要点的地方
+	return hide
+
+
+func sync_cursor() -> void:
+	var hide := cursor_hide_at(get_global_mouse_position())
 	if hide == cursor_hidden:
 		return
 	cursor_hidden = hide
@@ -4649,6 +4658,8 @@ const SHOW_HAND := false
 ## 它要是正好压住按钮，玩家就看不见自己在点什么。
 func ui_hover_at(p: Vector2) -> bool:
 	if HELP_BUTTON.has_point(p) or help_open:
+		return true
+	if PIGDEX_BUTTON.has_point(p) or pigdex_open: # 底部图鉴按钮同理：悬停要还回箭头
 		return true
 	if RESET_RECT.has_point(p):
 		return true
