@@ -184,7 +184,12 @@ func _load_shop_prices() -> void:
 			_prop_price = int(parsed2.get("skill_price", 180))
 
 
-## 按原作样式：每件商品脚下的隔板前沿贴一块深色小牌，浅色字标购买价。
+# 隔板前沿横板：价格牌中心贴在这条竖直木板上。y=板面顶-板厚一半，z=前沿。
+const TAG_BOARD_Z := 0.5 # 隔板前沿 z（探测：该 z 下三层横板面投影与截图吻合）
+const TAG_BOARD_Y_DROP := 0.06 # 板面顶往下约半块板厚 = 横板竖直面中心
+const TAG_BOARD_Y := [0.25, -0.46, -1.22] # 三层板面顶（与 PIG_SHELF_BOARD_Y 一致）
+
+## 按原作样式：每件商品所在层的隔板前沿横板上贴一块深色小牌，浅色字标购买价。
 ## 价格牌挂在道具页（SubViewportContainer 子节点），切到存钱罐页会自动隐藏。
 func _build_price_tags() -> void:
 	_load_shop_prices()
@@ -192,31 +197,38 @@ func _build_price_tags() -> void:
 		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShopCamera")
 	if cam == null:
 		return
-	# 右侧 3 个技能道具：统一用 shop.json 的 skill_price
+	# 右侧 3 个技能道具：统一用 shop.json 的 skill_price。
+	# 统一放在顶层横板（道具占上两层，标签集中贴顶层更整齐）。
 	var shelf_right: Node3D = get_node_or_null(
 		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfRight")
 	if shelf_right != null:
 		for item: Node3D in shelf_right.get_children():
 			if not item.has_meta("display_name"):
 				continue
-			var rect := _screen_rect_of(item, cam)
-			_add_price_tag(Vector2(rect.get_center().x, rect.end.y + 4.0),
-				"¥" + str(_prop_price))
-	# 左侧 6 只猪：各自 balance.json 的 unlock_price，0 表示默认拥有
+			var by: float = float(TAG_BOARD_Y[0])
+			if item.global_position.y < 0.0: # 第二层的印章
+				by = float(TAG_BOARD_Y[1])
+			var sp := cam.unproject_position(Vector3(
+				item.global_position.x, by - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
+			_add_price_tag(sp, "¥" + str(_prop_price))
+	# 左侧 6 只猪：各自 balance.json 的 unlock_price，0 表示默认拥有；标签贴各自那层横板
 	var pig_shelf: Node3D = get_node_or_null(
 		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/PigDisplayShelf")
 	if pig_shelf != null:
-		for pig: Node3D in pig_shelf.get_children():
-			if not pig.name.begins_with("DisplayPig_"):
-				continue
-			var id := pig.name.substr("DisplayPig_".length())
-			var price: int = int(_pig_prices.get(id, 0))
-			var text := "已拥有" if price <= 0 else "¥" + str(price)
-			var rect := _screen_rect_of(pig, cam)
-			_add_price_tag(Vector2(rect.get_center().x, rect.end.y + 4.0), text)
+		for row in range(PIG_SHELF_LAYOUT.size()):
+			for id in PIG_SHELF_LAYOUT[row]:
+				var pig: Node3D = pig_shelf.get_node_or_null("DisplayPig_" + String(id))
+				if pig == null:
+					continue
+				var price: int = int(_pig_prices.get(String(id), 0))
+				var text := "已拥有" if price <= 0 else "¥" + str(price)
+				var by: float = float(TAG_BOARD_Y[row])
+				var sp := cam.unproject_position(Vector3(
+					pig.global_position.x, by - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
+				_add_price_tag(sp, text)
 
 
-func _add_price_tag(bottom_center: Vector2, text: String) -> void:
+func _add_price_tag(center: Vector2, text: String) -> void:
 	var tag := PanelContainer.new()
 	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
@@ -238,8 +250,8 @@ func _add_price_tag(bottom_center: Vector2, text: String) -> void:
 	tag.add_child(label)
 	prop_shop_page.add_child(tag)
 	tag.reset_size()
-	tag.position = Vector2(bottom_center.x - tag.size.x * 0.5,
-		bottom_center.y - tag.size.y)
+	tag.position = Vector2(center.x - tag.size.x * 0.5,
+		center.y - tag.size.y * 0.5)
 
 
 func _process(_delta: float) -> void:
