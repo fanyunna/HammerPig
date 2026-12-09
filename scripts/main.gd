@@ -4112,7 +4112,7 @@ func draw_intro() -> void:
 	if pig_cover != null:
 		draw_cover_texture(pig_cover, Vector2(921, 445), 308.0)
 	if hammer_tex != null:
-		draw_cover_texture(hammer_tex, Vector2(1050, 308), 286.0)
+		draw_cover_texture(hammer_tex, Vector2(1022, 338), 302.0)
 	draw_coin_face(Vector2(823, 588), 23.0, 0.8, true)
 	draw_coin_face(Vector2(882, 609), 18.0, 0.55, false)
 	draw_coin_face(Vector2(1039, 588), 21.0, 0.76, true)
