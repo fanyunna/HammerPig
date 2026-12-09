@@ -100,6 +100,7 @@ var gamble_dragging := false # 下注滑条是否正在被拖动
 var gamble_used := false # 本局是否已经完成或放弃这次赌局
 var unpaid_bills := 7 # = bills.size()：应付掉一张 -1，逾期 +1（越欠越多）
 var intro_open := false # 开场标题封面是否正在显示（headless 下自动关掉，免得挡住自动化测试）
+var cover_t := 0.0 # 封面动画计时：独立于 elapsed（_process 里一堆模态提前 return，elapsed 未必累加）
 var story_page := 0 # 兼容保留：剧情对话已移除，截图脚本仍会写这个字段（无实际作用）
 var story_t := 0.0 # 兼容保留：剧情打字机已移除，截图脚本仍会写这个字段（无实际作用）
 var tutorial_step := 0 # 新手引导：0 未启动 1 瞄准 2 蓄力砸 3 收尾横幅 4 完成/跳过
@@ -1579,6 +1580,10 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	# 封面动画：必须在所有提前 return 之前计时并重绘，否则停在封面时画面是死的
+	if intro_open:
+		cover_t += delta
+		queue_redraw()
 	# 命运金币舞台不显示商店面板：右上角浮动按钮已撤，面板仍挂在独立 CanvasLayer 上，
 	# 每帧同步显隐，避免赌局过程中残留商店层。
 	var shop_layer := get_node_or_null("ShopLayer")
@@ -3781,9 +3786,9 @@ func draw_coin_simple(c: Vector2, r: float, sx: float, alpha := 1.0) -> void:
 	draw_set_transform(Vector2.ZERO)
 
 
-func draw_coin_3d(c: Vector2, r: float, sx: float, heads: bool) -> void:
+func draw_coin_3d(c: Vector2, r: float, sx: float, heads: bool, tint := Color(1, 1, 1, 1)) -> void:
 	# 封面/桌面散币用真 3D 平躺帧（椭圆币面 + 前缘侧壁厚度，见 _load_coin_frames）；
-	# 缺帧（极端情况）时退回 2D 手绘币，封面不至于空一块。
+	# 缺帧（极端情况）时退回 2D 手绘币，封面不至于空一块。tint 用于金属反光提亮。
 	var frames: Array = coin_flat_frames.get("gold", [])
 	var tex: Texture2D = null
 	if frames.size() == 2 and frames[0] != null:
@@ -3793,7 +3798,7 @@ func draw_coin_3d(c: Vector2, r: float, sx: float, heads: bool) -> void:
 		return
 	var d: float = r * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px
 	draw_set_transform(c, 0.0, Vector2(sx, 1.0))
-	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false)
+	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, tint)
 	draw_set_transform(Vector2.ZERO)
 
 
@@ -4097,6 +4102,16 @@ func draw_watchers() -> void:
 
 ## 开场标题封面：对话剧情已移除，原作是打开即开打，这里只留一个视觉封面
 func draw_intro() -> void:
+	# ── 封面动态（全部由 cover_t 驱动）──────────────────────────────────
+	# 一个 3.6 秒的"举锤 → 蓄力抬高 → 砸落 → 回正"循环：
+	#   0%~55%  待机轻晃      55%~78% 蓄力抬高（wind↑）
+	#   78%~90% 砸落（slam↑）  90%~100% 回正
+	var t := cover_t
+	var cyc := fposmod(t, 3.6) / 3.6
+	var wind := smoothstep(0.55, 0.78, cyc) * (1.0 - smoothstep(0.78, 0.90, cyc))
+	var slam := smoothstep(0.78, 0.90, cyc) * (1.0 - smoothstep(0.90, 1.0, cyc))
+	var idle := sin(t * 2.2)
+
 	draw_polygon(
 		PackedVector2Array([Vector2.ZERO, Vector2(1280, 0), Vector2(1280, 800), Vector2(0, 800)]),
 		PackedColorArray([Color("#24160f"), Color("#38241888"), Color("#2d1b12cf"), Color("#24160f")]))
@@ -4104,16 +4119,20 @@ func draw_intro() -> void:
 	draw_line(Vector2(112, 266), Vector2(179, 266), Color("#e6b673"), 3.0, true)
 
 	var title := String(story.get("title", "敲猪还债"))
-	text_at(title, Vector2(115, 354), 82, Color("#1a100a"))
-	text_at(title, Vector2(112, 350), 82, Color("#ffe2a1"))
+	var title_y := sin(t * 1.4) * 1.6 # 标题轻轻浮动
+	text_at(title, Vector2(115, 354 + title_y), 82, Color("#1a100a"))
+	text_at(title, Vector2(112, 350 + title_y), 82, Color("#ffe2a1"))
 	text_at(String(story.get("subtitle", "最后缴费期限：今天")), Vector2(116, 403), 26, Color("#dfb889"))
 	button(INTRO_RECT, String(story.get("intro_button", "敲开第一只")))
+	# 开始按钮的呼吸光圈：告诉玩家"点这里"
+	var pulse := 0.5 + 0.5 * sin(t * 2.6)
+	draw_rect(INTRO_RECT.grow(3.0 + pulse * 2.5), Color("#ffe2a1", 0.16 + pulse * 0.26), false, 2.0)
 	button(INTRO_SHOP_RECT, "技能树")
 	text_at("碎片 " + str(meta_shards), Vector2(360, 598), 16, Color("#ffe092"))
-	text_at("任意键开始", Vector2(116, 560), 15, Color("#c9a789"))
+	text_at("任意键开始", Vector2(116, 560), 15, Color("#c9a789", 0.55 + 0.45 * sin(t * 3.0)))
 
 	# A bill, a pig and a hammer tell the story without another block of text.
-	draw_set_transform(Vector2(813, 434), -0.18)
+	draw_set_transform(Vector2(813, 434), -0.18 + sin(t * 1.3) * 0.010) # 催缴单被风吹得微微晃
 	panel(Rect2(-106, -138, 212, 276), Color("#cbb08a"), 8)
 	draw_rect(Rect2(-86, -118, 172, 236), Color("#947254"), false, 2.0)
 	text_center("催缴通知", 0, -79, 23, Color("#8c4637"))
@@ -4122,23 +4141,41 @@ func draw_intro() -> void:
 		draw_line(Vector2(-76, y), Vector2(75 - row * 9, y), Color("#a58a68"), 2.0, true)
 	draw_set_transform(Vector2.ZERO)
 
+	# 猪：呼吸起伏；锤子蓄力时吓得缩一下，砸落瞬间抖两下
+	var pig_scale := 1.0 + 0.012 * sin(t * 2.6) - 0.028 * wind
+	var pig_shake := Vector2(sin(t * 61.0) * 1.8 * slam, 0.0)
 	draw_set_transform(Vector2(940, 560), 0.0, Vector2(1.0, 0.23))
-	draw_circle(Vector2.ZERO, 146.0, Color("#170e0a99"))
+	draw_circle(Vector2.ZERO, 146.0 * (0.98 + 0.02 * pig_scale), Color("#170e0a99"))
 	draw_set_transform(Vector2.ZERO)
 	var pig_cover: Texture2D = pig_cover_tex
 	if pig_cover != null:
-		draw_cover_texture(pig_cover, Vector2(921, 445), 308.0)
+		draw_cover_texture_xform(pig_cover, Vector2(921, 445), 308.0, Vector2(921, 578), 0.0, pig_scale, pig_shake)
 	if hammer_tex != null:
-		draw_cover_texture(hammer_tex, Vector2(1022, 338), 302.0)
-	draw_coin_3d(Vector2(823, 588), 24.0, 0.94, true)
-	draw_coin_3d(Vector2(882, 609), 20.0, 0.88, false)
-	draw_coin_3d(Vector2(1039, 588), 22.0, 0.92, true)
+		# 锤子绕握把末端转：顺时针(正)=锤头抬高，逆时针(负)=朝猪头砸下
+		var rot := deg_to_rad(idle * 1.8 + wind * 7.5 - slam * 5.5)
+		draw_cover_texture_xform(hammer_tex, Vector2(1022, 338), 302.0, Vector2(1130, 382), rot, 1.0,
+			Vector2(0.0, -wind * 7.0 + slam * 5.0))
+	# 金币：各自相位错开地上下浮动，砸落瞬间被震得跳一下，再带一点金属反光
+	var hop := slam * 5.0
+	var glint := 1.0 + 0.14 * maxf(0.0, sin(t * 2.8))
+	draw_coin_3d(Vector2(823, 588 - hop + sin(t * 1.7) * 1.4), 24.0, 0.94, true, Color(glint, glint, glint, 1.0))
+	draw_coin_3d(Vector2(882, 609 - hop * 1.3 + sin(t * 1.7 + 1.9) * 1.4), 20.0, 0.88, false, Color(glint, glint, glint, 1.0))
+	draw_coin_3d(Vector2(1039, 588 - hop * 0.8 + sin(t * 1.7 + 3.6) * 1.4), 22.0, 0.92, true, Color(glint, glint, glint, 1.0))
 
 
 func draw_cover_texture(texture: Texture2D, center: Vector2, longest_side: float) -> void:
 	var texture_size := texture.get_size()
 	var cover_size := texture_size * (longest_side / maxf(texture_size.x, texture_size.y))
 	draw_texture_rect(texture, Rect2(center - cover_size * 0.5, cover_size), false)
+
+
+## 封面动画用：绕 pivot 旋转/缩放后再把贴图画回原位（pivot 是屏幕坐标里的支点，如握把末端、猪脚底）
+func draw_cover_texture_xform(texture: Texture2D, center: Vector2, longest_side: float, pivot: Vector2, rot: float, scl: float, offset := Vector2.ZERO) -> void:
+	var texture_size := texture.get_size()
+	var cover_size := texture_size * (longest_side / maxf(texture_size.x, texture_size.y))
+	draw_set_transform(pivot + offset, rot, Vector2(scl, scl))
+	draw_texture_rect(texture, Rect2(center - pivot - cover_size * 0.5, cover_size), false)
+	draw_set_transform(Vector2.ZERO)
 
 
 ## ── 新手引导 ──────────────────────────────────────────────────────────
