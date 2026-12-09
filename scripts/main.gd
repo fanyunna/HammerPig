@@ -4475,12 +4475,10 @@ func draw_pig(pig: Dictionary, index: int) -> void:
 		var rect := Rect2(pos - Vector2(pig_size() / 2.0, pig_size() / 2.0), Vector2(pig_size(), pig_size()))
 		draw_texture_rect(pig3d[index].get_texture(), rect, false)
 		var dmg: int = int(pig.get("max_hp", 2)) - int(pig.hp) # 挨了几锤就画几道裂：金猪能裂两道
-		if dmg >= 1:
-			draw_set_transform(pos)
-			draw_polyline(PackedVector2Array([Vector2(-26, -22) * s, Vector2(-13, -9) * s, Vector2(-23, 5) * s, Vector2(-7, 23) * s]), Color("#985f69"), 3, true)
-			if dmg >= 2:
-				draw_polyline(PackedVector2Array([Vector2(20, -30) * s, Vector2(8, -14) * s, Vector2(22, -2) * s, Vector2(11, 22) * s]), Color("#985f69"), 3, true)
-			draw_set_transform(Vector2.ZERO)
+		var body_col := Color(String(pig.get("type", {}).get("color", "#f2999b")))
+		draw_set_transform(pos)
+		_draw_pig_cracks(dmg, s, body_col)
+		draw_set_transform(Vector2.ZERO)
 		return
 	draw_pig_flat(pig)
 
@@ -4521,12 +4519,43 @@ func draw_pig_sprite(pig: Dictionary, tex: Texture2D) -> void:
 	draw_texture(tex, -ts / 2.0)
 	draw_set_transform(Vector2.ZERO)
 	var dmg: int = int(pig.get("max_hp", 2)) - int(pig.hp) # 挨了几锤就画几道裂：金猪能裂两道
-	if dmg >= 1:
-		draw_set_transform(pos, 0.0, Vector2(flip * k, k))
-		draw_polyline(PackedVector2Array([Vector2(-26, -22), Vector2(-13, -9), Vector2(-23, 5), Vector2(-7, 23)]), Color("#985f69"), 3, true)
-		if dmg >= 2:
-			draw_polyline(PackedVector2Array([Vector2(20, -30), Vector2(8, -14), Vector2(22, -2), Vector2(11, 22)]), Color("#985f69"), 3, true)
-		draw_set_transform(Vector2.ZERO)
+	draw_set_transform(pos, 0.0, Vector2(flip * k, k))
+	_draw_pig_cracks(dmg, 1.0, Color(String(t.get("color", "#f2999b"))))
+	draw_set_transform(Vector2.ZERO)
+
+## 釉面裂痕：暗色裂缝本体 + 上缘高光，颜色跟着猪体色走。
+## 之前是固定灰紫色折线（#985f69、宽 3），像贴纸浮在 3D 猪上面；
+## 现在用体色压暗/提亮做双层细线 + 自然分叉，读起来像瓷釉开裂的凹痕。
+func _draw_pig_cracks(dmg: int, s: float, body: Color) -> void:
+	if dmg < 1:
+		return
+	# 低对比、细线：像瓷釉表面浅浅开了一道缝，不是画在脸上的粗折线。
+	# 位置放在两侧脸颊（避开眼睛/鼻子/投币口），裂纹短而带小分叉。
+	var dark := body.darkened(0.42)
+	dark.a = 0.60
+	var light := body.lightened(0.26)
+	light.a = 0.38
+	var main_crack := PackedVector2Array([
+		Vector2(-44, -18), Vector2(-37, -8), Vector2(-42, 3), Vector2(-31, 14)])
+	var branch_a := PackedVector2Array([Vector2(-37, -8), Vector2(-27, -12)])
+	var branch_b := PackedVector2Array([Vector2(-42, 3), Vector2(-49, 10)])
+	var second := PackedVector2Array([
+		Vector2(31, -20), Vector2(24, -9), Vector2(33, 1), Vector2(25, 15)])
+	var branch_c := PackedVector2Array([Vector2(24, -9), Vector2(16, -14)])
+	var lines: Array = [main_crack, branch_a, branch_b]
+	if dmg >= 2:
+		lines.append(second)
+		lines.append(branch_c)
+	for raw in lines:
+		var pts := PackedVector2Array()
+		for p in raw:
+			pts.append(p * s)
+		draw_polyline(pts, dark, 1.8 * s, true)
+		var hi := PackedVector2Array()
+		for p in pts:
+			hi.append(p + Vector2(-1.2, -1.2) * s)
+		draw_polyline(hi, light, 0.8 * s, true)
+
 
 ## 2D 回退版（headless / pig_3d: false）：形状照旧，但颜色与大小跟着种类走
 func draw_pig_flat(pig: Dictionary) -> void:
@@ -4573,10 +4602,7 @@ func draw_pig_flat(pig: Dictionary) -> void:
 	draw_circle(Vector2(8, 1), 3.5, Color("#8e5b69"))
 	draw_set_transform(pos, 0, Vector2(sc, sc * scale_y))
 	var dmg: int = int(pig.get("max_hp", 2)) - int(pig.hp)
-	if dmg >= 1:
-		draw_polyline(PackedVector2Array([Vector2(-26,-22), Vector2(-13,-9), Vector2(-23,5), Vector2(-7,23)]), Color("#985f69"), 3, true)
-		if dmg >= 2:
-			draw_polyline(PackedVector2Array([Vector2(20,-30), Vector2(8,-14), Vector2(22,-2), Vector2(11,22)]), Color("#985f69"), 3, true)
+	_draw_pig_cracks(dmg, 1.0, body)
 	draw_set_transform(Vector2.ZERO)
 
 ## 第一次遇到某种猪时那句说明：横在桌面顶上，不挡猪也不挡底部说明
