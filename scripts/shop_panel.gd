@@ -394,6 +394,7 @@ func toggle_panel() -> void:
 func open_panel() -> void:
 	shop_panel.visible = true
 	_refresh_pig_tags() # 可能在旧商店解锁过，打开时同步价格牌
+	_sync_main_cursor()
 
 
 func _refresh_pig_tags() -> void:
@@ -407,6 +408,17 @@ func _refresh_pig_tags() -> void:
 
 func close_panel() -> void:
 	shop_panel.visible = false
+	_sync_main_cursor()
+
+
+## 面板开着时主场景要把系统箭头还回来（锤子被这层盖住，藏箭头等于没指针）。
+func is_panel_open() -> bool:
+	return shop_panel != null and shop_panel.visible
+
+
+func _sync_main_cursor() -> void:
+	if _main != null and _main.has_method("sync_cursor"):
+		_main.call("sync_cursor")
 
 
 func _select_tab(tab: Tab) -> void:

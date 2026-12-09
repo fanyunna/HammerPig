@@ -1109,6 +1109,10 @@ func sync_cursor() -> void:
 	hide = hide and not (day_events != null and day_events.is_open()) # 小游戏弹窗同理：全靠点击，藏箭头就没法玩了
 	hide = hide and not (shop != null and shop.is_open()) # 道具商店/背包也一样：拖拽全靠箭头
 	hide = hide and not shop_open # 技能树也能在游玩中打开，别藏箭头（否则面板盖住锤子就没指针了）
+	# 顶栏商店（ShopLayer/ShopPanel）同样是独立 CanvasLayer 盖在锤子上：开着时必须还回系统箭头，
+	# 否则鼠标在商店里彻底消失；关掉后这里会在下一帧把箭头收回、锤子重新当光标。
+	var top_shop := get_node_or_null("ShopLayer")
+	hide = hide and not (top_shop != null and top_shop.has_method("is_panel_open") and bool(top_shop.call("is_panel_open")))
 	hide = hide and gamble_state != "bet" # 下注面板要普通箭头拖滑条：锤子画在面板下方会被盖住
 	if hide == cursor_hidden:
 		return
