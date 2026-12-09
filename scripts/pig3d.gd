@@ -27,6 +27,8 @@ const WINGED_ASSET := "res://assets/models/pig_winged.glb" # 翅膀猪：原 GLB
 const WINGED_ALBEDO := "res://assets/models/pig_winged_albedo.webp" # 翅膀猪自带 albedo（奶油白+白翅膀+粉鼻）
 const BLACKGOLD_ASSET := "res://assets/models/pig_blackgold.glb" # 黑金猪：原 GLB Draco 100万面，焊接+减面到 3万面；自带黑金贴图，保留原色
 const BLACKGOLD_ALBEDO := "res://assets/models/pig_blackgold_albedo.webp" # 黑金猪自带 albedo（黑底+金纹+五官）
+const REDWING_ASSET := "res://assets/models/pig_redwing.glb" # 红翅膀猪：原 GLB Draco 5万面，焊接+减面到 3万面；自带红翼贴图，保留原色
+const REDWING_ALBEDO := "res://assets/models/pig_redwing_albedo.webp" # 红翅膀猪自带 albedo（粉身+红翅膀+五官）
 const PINK_ALBEDO := "res://assets/models/pig_bank_albedo.webp" # 旧雕塑自带 albedo：其他换皮猪仍用它，怒眉/眼珠/鼻孔都是画上去的
 # 用户新导出的两只猪：几何和粉猪完全一样（同一雕塑），只有烘焙贴图不同。
 # piggy_bank_2 = 木纹原木色，piggy_bank_3 = 奶白底红蓝波点。抽贴图换皮，不重复塞 100 万面网格。
@@ -73,6 +75,7 @@ static var _pink2_tex: Texture2D # 新粉猪自带 albedo
 static var _blue_tex: Texture2D # 蓝猪自带 albedo
 static var _winged_tex: Texture2D # 翅膀猪自带 albedo
 static var _blackgold_tex: Texture2D # 黑金猪自带 albedo
+static var _redwing_tex: Texture2D # 红翅膀猪自带 albedo
 var _bank_main: Node3D # 主雕塑（piggy/green/dots 等换皮猪用）
 var _shortlog_bank: Node3D # 短圆木猪雕塑（wood 猪种显示）
 var _shortlog_body: MeshInstance3D
@@ -89,6 +92,9 @@ var _winged_mat: StandardMaterial3D
 var _blackgold_bank: Node3D # 黑金猪雕塑（blackgold 猪种显示）
 var _blackgold_body: MeshInstance3D
 var _blackgold_mat: StandardMaterial3D
+var _redwing_bank: Node3D # 红翅膀猪雕塑（redwing 猪种显示）
+var _redwing_body: MeshInstance3D
+var _redwing_mat: StandardMaterial3D
 static var _grain_tex: ImageTexture # 雕刻颗粒法线贴图（8 只猪共用一份）
 static var _pig_glaze_tex: ImageTexture # 旧陶瓷釉面+磨损掉漆贴图（全部猪共用一份）
 var _base_color := Color("#f2999b") # 陶瓷粉（原 #f7c2bf 太淡发白，用户要求加深）
@@ -495,6 +501,18 @@ func _ensure_blackgold() -> void:
 	_blackgold_mat = out[2]
 
 
+func _ensure_redwing() -> void:
+	if _redwing_bank != null:
+		return
+	if _redwing_tex == null:
+		_redwing_tex = load(REDWING_ALBEDO) as Texture2D
+	var out: Array = [null, null, null]
+	_ensure_standalone(REDWING_ASSET, REDWING_ALBEDO, "RedWingSculpt", _redwing_tex, out)
+	_redwing_bank = out[0]
+	_redwing_body = out[1]
+	_redwing_mat = out[2]
+
+
 ## 找到 GLB 实例里的第一个网格节点（雕塑是单网格）
 func _find_first_mesh(node: Node) -> MeshInstance3D:
 	if node is MeshInstance3D:
@@ -584,13 +602,14 @@ func _build_western(parent: Node3D) -> void:
 ## t 是 balance.json 里 pig_types 的一项（空字典 = 用默认的脏粉釉面陶猪）。
 func apply_type(t: Dictionary) -> void:
 	var id := String(t.get("id", "piggy"))
-	# 独立雕塑：木纹猪→短圆木猪，默认粉猪→新粉猪，蓝猪/翅膀猪/黑金猪→各自自带网格（都自带 UV/五官、保留原色）；
+	# 独立雕塑：木纹猪→短圆木猪，默认粉猪→新粉猪，蓝猪/翅膀猪/黑金猪/红翅膀猪→各自自带网格（都自带 UV/五官、保留原色）；
 	# 绿猪洗牌用 asset_variant 走主雕塑不换。
 	var use_shortlog: bool = id == "wood" and asset_variant != "green"
 	var use_pink2: bool = id == "piggy" and asset_variant != "green"
 	var use_blue: bool = id == "blue" and asset_variant != "green"
 	var use_winged: bool = id == "winged" and asset_variant != "green"
 	var use_blackgold: bool = id == "blackgold" and asset_variant != "green"
+	var use_redwing: bool = id == "redwing" and asset_variant != "green"
 	if use_shortlog:
 		_ensure_shortlog()
 	if use_pink2:
@@ -601,6 +620,8 @@ func apply_type(t: Dictionary) -> void:
 		_ensure_winged()
 	if use_blackgold:
 		_ensure_blackgold()
+	if use_redwing:
+		_ensure_redwing()
 	if _shortlog_bank != null:
 		_shortlog_bank.visible = use_shortlog
 	if _pink2_bank != null:
@@ -611,10 +632,12 @@ func apply_type(t: Dictionary) -> void:
 		_winged_bank.visible = use_winged
 	if _blackgold_bank != null:
 		_blackgold_bank.visible = use_blackgold
+	if _redwing_bank != null:
+		_redwing_bank.visible = use_redwing
 	if _bank_main != null:
-		_bank_main.visible = not use_shortlog and not use_pink2 and not use_blue and not use_winged and not use_blackgold
+		_bank_main.visible = not use_shortlog and not use_pink2 and not use_blue and not use_winged and not use_blackgold and not use_redwing
 	for part in _detail_parts: # 投币币/瞳孔等挂在主雕塑上的细节：用独立雕塑时全部隐藏
-		part.visible = part.visible and not use_shortlog and not use_pink2 and not use_blue and not use_winged and not use_blackgold
+		part.visible = part.visible and not use_shortlog and not use_pink2 and not use_blue and not use_winged and not use_blackgold and not use_redwing
 	_base_color = _color(t, "color", "#f2999b")
 	# 玻璃罐的透明度要写进 _base_color：update_visual 每帧都拿 _base_color 覆盖材质颜色，
 	# 只改材质的话第一帧之后就被刷回不透明了
@@ -632,7 +655,7 @@ func apply_type(t: Dictionary) -> void:
 	# 懒加载对应贴图 —— 用到才读，别一次性把四张 albedo 全塞进显存。
 	var tex_id := String(t.get("albedo", "")) # 配置可显式指定贴图，缺省按 id 认
 	if tex_id == "":
-		tex_id = id if (id == "piggy" or id == "wood" or id == "dots" or id == "green" or id == "blue" or id == "winged" or id == "blackgold") else ""
+		tex_id = id if (id == "piggy" or id == "wood" or id == "dots" or id == "green" or id == "blue" or id == "winged" or id == "blackgold" or id == "redwing") else ""
 	var tex: Texture2D = null
 	match tex_id:
 		"piggy":
@@ -654,8 +677,8 @@ func apply_type(t: Dictionary) -> void:
 			if _green_tex == null:
 				_green_tex = load(GREEN_ALBEDO) as Texture2D
 			tex = _green_tex
-		"blue", "winged", "blackgold":
-			# 自带贴图的新猪走独立雕塑（_blue_mat/_winged_mat/_blackgold_mat），保留模型原色。
+		"blue", "winged", "blackgold", "redwing":
+			# 自带贴图的新猪走独立雕塑（_blue_mat/_winged_mat/_blackgold_mat/_redwing_mat），保留模型原色。
 			# 这里 _body_mat 保持无贴图；_base_color 给白，update_visual 只做受击压暗/闪白。
 			_base_color = Color.WHITE
 			_hurt_color = Color(0.72, 0.72, 0.72)
@@ -756,6 +779,8 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 		_winged_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
 	if _blackgold_body != null and _blackgold_bank != null and _blackgold_bank.visible:
 		_blackgold_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+	if _redwing_body != null and _redwing_bank != null and _redwing_bank.visible:
+		_redwing_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
 
 	var col := _base_color
 	var max_hp: float = float(pig.get("max_hp", 2))
@@ -775,6 +800,8 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 		_winged_mat.albedo_color = col
 	if _blackgold_mat != null: # 黑金猪跟随受击压暗/闪白
 		_blackgold_mat.albedo_color = col
+	if _redwing_mat != null: # 红翅膀猪跟随受击压暗/闪白
+		_redwing_mat.albedo_color = col
 	if _body_mat.emission_enabled: # 金猪自发光持续明暗闪烁
 		_body_mat.emission_energy_multiplier = 0.8 + 0.5 * (0.5 + 0.5 * sin(elapsed * 5.0 + seed_v))
 
