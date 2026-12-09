@@ -1,5 +1,5 @@
 extends Node2D
-## 第二轮：余额=积分。开局破产(0)，敲猪赚钱；卡片分奖励/双倍/账单(限时凑钱/躲催债)，失败扣钱，余额≤0破产，攒够目标摆脱破产。
+## 余额=积分。开局负债(0)，敲猪赚钱还账；账单按天无限送达且金额逐日上涨，只有余额≤0破产一个终点（无通关结算）。
 
 signal pig_broken(points: int)
 signal card_opened
@@ -254,7 +254,7 @@ var shop # 局内道具商店（锤子/技能/背包/快捷栏）：独立子节
 var base_stamina_max := 100.0
 var stamina := 100.0
 var stamina_flash := 0.0
-var end_reason := "" # "debt_free" / "exhausted"
+var end_reason := "" # "exhausted"（体力耗尽收工）；通关态已移除
 var font: Font = SystemFont.new() # Font 基类：可换成 FontFile 加载得意黑
 
 var pig_tex: Dictionary = {} # 猪贴图：id → Texture2D（缺的键 = 素材还没生成，静默回退原路径）
@@ -388,7 +388,8 @@ func _load_art_textures() -> void:
 			paper_atlas[key] = variants
 
 
-## 开局/重开：从目录里随机抽 start_count 张不重复的账单，按金额升序（小额在上，先还得起）
+## 开局/重开：账单按天无限生成（无固定总数），开局只铺第一张待还账单。
+## 之后每推进一个游戏日，advance_calendar() 调 make_bill_for_day() 现场送达一张。
 func roll_bills() -> void:
 	bills.clear()
 	unissued_bills.clear()
@@ -400,36 +401,37 @@ func roll_bills() -> void:
 	bill_detail = -1
 	bill_notice_open = false
 	bill_notice_tag = ""
-	var picks: Array = bill_data.get("catalog", []).duplicate()
-	if picks.is_empty():
-		return
-	var seen_by_name: Dictionary = {}
-	var n := int(bill_data.get("campaign_bill_count", bill_data.get("start_count", 24)))
-	for i in range(n):
-		var t: Dictionary = picks[randi() % picks.size()]
-		var name := String(t.get("name", "账单"))
-		var seen := int(seen_by_name.get(name, 0))
-		seen_by_name[name] = seen + 1
-		var issue_day := 1 + i # 开局已有第一张；之后从第2天起每日送达一张
-		var grace := randi_range(int(bill_data.get("first_due_min_days", 4)), int(bill_data.get("first_due_max_days", 16)))
-		var due_day := issue_day + grace
-		unissued_bills.append({
-			"name": name if seen == 0 else name + " 第" + str(seen + 1) + "期",
-			"amount": maxi(1, roundi(float(t.get("amount", 30)) * float(bill_data.get("campaign_amount_multiplier", 0.5)) * randf_range(0.75, 1.3))),
-			"no": str(1000 + randi() % 8999),
-			"due": format_game_date(due_day),
-			"due_day": due_day,
-			"issue_day": issue_day,
-			"overdue": false,
-			"id": String(t.get("id", "")),
-			"effect_id": String(t.get("effect_id", "")),
-		})
-	# 保留一张已送达账单作为桌面可见的起始账单；其余账单仍逐日送达。
-	if not unissued_bills.is_empty():
-		bills.append(unissued_bills.pop_front())
+	var first := make_bill_for_day(1)
+	if not first.is_empty():
+		bills.append(first)
 	sort_bills()
 	bills_fx.reset()
 	bills_fx.sync(bills)
+
+
+## 按天现造一张账单：金额随天数线性上涨（growth 每天叠加），越往后越还不起。
+## 替代原来"开局抽固定 24 张"的有限序列 —— 债务没有尽头，只有破产一个终点。
+func make_bill_for_day(day: int) -> Dictionary:
+	var picks: Array = bill_data.get("catalog", [])
+	if picks.is_empty():
+		return {}
+	var t: Dictionary = picks[randi() % picks.size()]
+	var day_index := maxi(0, day - 1)
+	var growth := float(bill_data.get("daily_amount_growth", 0.12))
+	var scale := 1.0 + growth * float(day_index) # 第 1 天 ×1，第 10 天 ×2.08，第 30 天 ×4.48
+	var base := float(t.get("amount", 30)) * float(bill_data.get("campaign_amount_multiplier", 0.5))
+	var grace := randi_range(int(bill_data.get("first_due_min_days", 4)), int(bill_data.get("first_due_max_days", 16)))
+	return {
+		"name": String(t.get("name", "账单")) + " · 第" + str(day) + "期",
+		"amount": maxi(1, roundi(base * scale * randf_range(0.75, 1.3))),
+		"no": str(1000 + randi() % 8999),
+		"due": format_game_date(day + grace),
+		"due_day": day + grace,
+		"issue_day": day,
+		"overdue": false,
+		"id": String(t.get("id", "")),
+		"effect_id": String(t.get("effect_id", "")),
+	}
 
 
 ## 排序 + 同步 unpaid_bills（列表长度就是未付张数，不再单独计数）
@@ -487,8 +489,9 @@ func advance_calendar(force_new_day := false) -> void:
 		if bill_notice_open:
 			break # 当前账单提示先由玩家处理，避免连续送达把前一张提示覆盖
 		game_day += 1
-		if not unissued_bills.is_empty() and int(unissued_bills[0].get("issue_day", 9999)) <= game_day:
-			var arrived: Dictionary = unissued_bills.pop_front()
+		# 每天现场送达一张新账单：金额随天数上涨，债务没有尽头（原作机制）。
+		var arrived := make_bill_for_day(game_day)
+		if not arrived.is_empty():
 			bills.append(arrived)
 			sort_bills()
 			bills_fx.sync(bills)
@@ -654,14 +657,10 @@ func legacy_buy(id: String) -> bool:
 	return true
 
 
+## 通关出口已取消：账单按天无限生成，还清只是暂时的，游戏只有破产一个终点。
+## 保留空函数以兼容转盘/卡牌/考核等外部调用点，不再切换 phase。
 func finish_campaign_if_clear() -> void:
-	if bills.is_empty() and unissued_bills.is_empty() and phase not in ["finished", "bankrupt"]:
-		end_reason = "debt_free"
-		phase = "finished"
-		settlement_elapsed = 0.0
-		award_meta_progress()
-		Sound.play("win")
-		popups.append({"position": Vector2(640, 300), "life": 2.0, "text": "全部账单已结清！自由了！", "color": Color("#ffe092")})
+	pass
 
 
 func meta_unlock_summary() -> String:
@@ -932,7 +931,7 @@ func draw_bill_interaction() -> void:
 	draw_rect(rect.grow(-1), edge, false, 1.5)
 	draw_bill_stack(rect.position + Vector2(49, 3), bills.size())
 	text_center("账单", rect.get_center().x, rect.position.y + 42, 17, Color("#f2dfb7"))
-	text_center("%d 张待还 · 点击查看" % (bills.size() + unissued_bills.size()), rect.get_center().x,
+	text_center("%d 张待还 · 点击查看" % bills.size(), rect.get_center().x,
 		rect.position.y + 62, 12, Color("#d6bd91"))
 
 
@@ -1025,7 +1024,7 @@ func draw_ledger() -> void:
 	panel(LEDGER_RECT, Color("#2b1c11"), 18)
 	panel(Rect2(LEDGER_RECT.position + Vector2(0, 0), Vector2(LEDGER_RECT.size.x, 62)), Color("#1f130c"), 18) # 账本封面条
 	text_at("摊开的账单", LEDGER_RECT.position + Vector2(28, 40), 24, Color("#efbc72"))
-	text_at(str(bills.size()) + " 张已送达待还 · 后续 " + str(unissued_bills.size()) + " 张 · 已送达 ¥" + str(bills_total()), LEDGER_RECT.position + Vector2(200, 40), 18, Color("#e7a6a4"))
+	text_at(str(bills.size()) + " 张待还 · 每天送来新账单 · 合计 ¥" + str(bills_total()), LEDGER_RECT.position + Vector2(200, 40), 18, Color("#e7a6a4"))
 	text_at(format_game_date(game_day), LEDGER_RECT.position + Vector2(LEDGER_RECT.size.x - 440, 40), 18, Color("#efbc72"))
 	text_at("第 " + str(bill_page + 1) + " / " + str(ledger_page_count()) + " 页", LEDGER_RECT.position + Vector2(LEDGER_RECT.size.x - 190, 40), 18, Color("#c9b08a"))
 	for i in range(LEDGER_PER_PAGE):
@@ -3405,8 +3404,8 @@ func gamble_hint() -> String:
 		return story_line("gamble_tired", "手快抬不起来了……再挥一次？")
 	if combo_count >= int(settings.get("combo_threshold_fever", 5)):
 		return story_line("gamble_fever", "手感正热，趁现在多敲几只")
-	if bills.is_empty() and unissued_bills.is_empty():
-		return "账单已经清空，债务结束"
+	if bills.is_empty():
+		return "账单暂时还清了 —— 明天还会再来"
 	if not bills.is_empty() and score >= int(bills[0].amount):
 		return story_line("gamble_canpay", "够还「{bill_name}」了 —— 还掉，还是再敲一只？")
 	if score < bill_amount:
@@ -4275,8 +4274,8 @@ func _draw() -> void:
 		if phase == "finished" or phase == "bankrupt":
 			button(LEGACY_SHOP_RECT, "技能树")
 	# 猪的价目表移到底部整行：中部这块只有 220px 宽，四种猪的名字加金额会被账单纸压住
-	# 右上角原来写着「目标 ¥120 摆脱破产」+ 一条进度条，去掉了：把目标写在脸上，玩家就是在为数字打工，
-	# 胜利目标是清偿整条有限账单序列，不以余额数值提前结束。
+	# 右上角原来写着「目标 ¥120 摆脱破产」+ 一条进度条，去掉了：账单按天无限来、金额逐日涨，
+	# 没有清偿完毕的终点，只有余额归零破产。
 	# 靠右摆：原来在 x=700，纸叠有 46px 宽、还往上叠 6 层，正好盖住中部那句提示的"中途"两个字。
 	# 右侧 996..1078 是空的，放这儿既压不到字，也离右边的账单面板近、语义连贯。
 	if combo_count >= 2:

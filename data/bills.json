@@ -2,6 +2,7 @@
   "start_count": 24,
   "campaign_bill_count": 24,
   "campaign_amount_multiplier": 0.5,
+  "daily_amount_growth": 0.12,
   "income_per_game_day": 135,
   "first_due_min_days": 4,
   "first_due_max_days": 16,
