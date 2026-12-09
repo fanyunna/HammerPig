@@ -1,9 +1,9 @@
 extends CanvasLayer
-## 右上角悬浮 Shop 按钮 + 全屏商店总面板（ShopPanel）。
+## 全屏商店总面板（ShopPanel）；入口已并入主场景顶栏「商店」（见 main.gd 的 SHOP_NAV_RECT）。
 ## 顶部标签固定顺序：存钱罐、道具商店，默认选中「道具商店」，选中标签黄色高亮。
 ## 两个完全独立的页面，各自持有独立的 PropShop 实例（SubViewport + 独立 3D 世界）：
 ## 样式相同的货架 + 相同黑色背景；道具仅在道具商店页，存钱罐页货架为空。
-## 关闭方式：悬浮按钮切换、右下角「继续」按钮、Esc / T 键。
+## 关闭方式：顶栏「商店」再点一次、右下角「继续」按钮、Esc / T 键。
 ## 暂不实现购买与货币逻辑。
 
 enum Tab { PIGGY_BANK, PROP_SHOP }
@@ -38,7 +38,6 @@ var _btn_normal: StyleBoxFlat
 var _btn_hover: StyleBoxFlat
 var _btn_pressed: StyleBoxFlat
 
-@onready var shop_button: Button = $ShopButton
 @onready var shop_panel: Control = $ShopPanel
 @onready var tab_piggy_bank: Button = $ShopPanel/TabBar/TabPiggyBank
 @onready var tab_prop_shop: Button = $ShopPanel/TabBar/TabPropShop
@@ -51,7 +50,6 @@ func _ready() -> void:
 	_build_styles()
 	_apply_round_button_styles()
 
-	shop_button.pressed.connect(toggle_panel)
 	continue_button.pressed.connect(close_panel)
 	tab_piggy_bank.pressed.connect(_select_tab.bind(Tab.PIGGY_BANK))
 	tab_prop_shop.pressed.connect(_select_tab.bind(Tab.PROP_SHOP))
@@ -147,8 +145,7 @@ func _make_style(bg: Color, corner: int, border_color: Color, border_width: int)
 
 
 func _apply_round_button_styles() -> void:
-	# Shop 按钮：圆角正方形图标按钮，小内边距让图标尽量占满；继续按钮保留文字边距
-	_apply_button_styles(shop_button, 4.0, 4.0, 16)
+	# 悬浮图标已撤，只剩面板右下角「继续」按钮保留文字边距
 	_apply_button_styles(continue_button, 20.0, 8.0, 12)
 
 

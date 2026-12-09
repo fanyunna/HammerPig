@@ -3,7 +3,6 @@
 [ext_resource type="Script" uid="uid://ndtwhloc4o6p" path="res://scripts/main.gd" id="1"]
 [ext_resource type="Script" path="res://scripts/shop_panel.gd" id="2_shop"]
 [ext_resource type="PackedScene" uid="uid://ct3cgtul6xw3g" path="res://scenes/PropShop.tscn" id="3_shop"]
-[ext_resource type="Texture2D" path="res://assets/art/shop_icon.png" id="4_icon"]
 
 [node name="HammerPig" type="Node2D" unique_id=1323280961]
 script = ExtResource("1")
@@ -11,19 +10,6 @@ script = ExtResource("1")
 [node name="ShopLayer" type="CanvasLayer" parent="."]
 layer = 10
 script = ExtResource("2_shop")
-
-[node name="ShopButton" type="Button" parent="ShopLayer"]
-anchors_preset = 1
-anchor_left = 1.0
-anchor_right = 1.0
-offset_left = -84.0
-offset_top = 16.0
-offset_right = -16.0
-offset_bottom = 84.0
-grow_horizontal = 0
-theme_override_font_sizes/font_size = 22
-icon = ExtResource("4_icon")
-expand_icon = true
 
 [node name="ShopPanel" type="Control" parent="ShopLayer"]
 visible = false

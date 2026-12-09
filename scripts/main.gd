@@ -25,11 +25,12 @@ const STORY_SKIP_RECT := Rect2(1088, 44, 108, 40) # 剧情对话页右上「跳�
 const LEGACY_PANEL := Rect2(64, 80, 1152, 584) # 技能树全屏面板
 const LEGACY_CLOSE_RECT := Rect2(1050, 600, 110, 40) # 商店关闭按钮（鼠标玩家的出口；键盘 B/Esc 也行）
 const INTRO_RECT := Rect2(112, 476, 234, 52) # 开场序幕的「敲开第一只」按钮
-const NAV_BAR_RECT := Rect2(736, 18, 528, 56) # 顶栏黑底：四个入口（商店图标已移到右上角 ShopLayer，这里不再重复）
-const SKILL_TREE_BUTTON_RECT := Rect2(740, 23, 118, 46)
-const PIGDEX_NAV_RECT := Rect2(858, 23, 106, 46) # 存钱罐：查看猪的等级/图鉴
-const GAME_MONEY_RECT := Rect2(964, 23, 194, 46) # GAME FOR MONEY：赌徒心理小游戏入口（玩法未做，占位）
-const RESET_RECT := Rect2(1158, 23, 106, 46)
+const NAV_BAR_RECT := Rect2(736, 18, 528, 56) # 顶栏黑底：五个入口（右上角浮动图标已移除，商店并入顶栏）
+const SKILL_TREE_BUTTON_RECT := Rect2(740, 23, 100, 46)
+const SHOP_NAV_RECT := Rect2(840, 23, 76, 46) # 商店：打开 ShopLayer 的存钱罐/道具商店合页面板
+const PIGDEX_NAV_RECT := Rect2(916, 23, 100, 46) # 存钱罐：查看猪的等级/图鉴
+const GAME_MONEY_RECT := Rect2(1016, 23, 166, 46) # GAME FOR MONEY：赌徒心理小游戏入口（玩法未做，占位）
+const RESET_RECT := Rect2(1182, 23, 78, 46)
 const BILL_HOTSPOT_SIZE := Vector2(144, 72)
 const DAY_END_SHOP_RECT := Rect2(450, 634, 170, 48)
 const DAY_END_NEXT_RECT := Rect2(634, 634, 196, 48)
@@ -1567,8 +1568,8 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
-	# 命运金币是独立舞台：右上角商店按钮（独立 CanvasLayer）也要跟着藏起来，
-	# 否则干净画面上会孤零零挂一个商店图标。每帧同步，状态切换点不用逐一改。
+	# 命运金币舞台不显示商店面板：右上角浮动按钮已撤，面板仍挂在独立 CanvasLayer 上，
+	# 每帧同步显隐，避免赌局过程中残留商店层。
 	var shop_layer := get_node_or_null("ShopLayer")
 	if shop_layer != null:
 		shop_layer.visible = not _gamble_stage_active()
@@ -2070,6 +2071,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		var point := get_global_mouse_position()
 		if phase in ["playing", "day_end"] and SKILL_TREE_BUTTON_RECT.has_point(point):
 			shop_open = true
+			Sound.play("click")
+			sync_cursor()
+			queue_redraw()
+			return
+		if phase in ["playing", "day_end"] and SHOP_NAV_RECT.has_point(point):
+			# 商店：右上角浮动图标已撤，统一从顶栏进入 ShopLayer 面板
+			var shop_layer := get_node_or_null("ShopLayer")
+			if shop_layer != null and shop_layer.has_method("toggle_panel"):
+				shop_layer.call("toggle_panel")
 			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
@@ -3336,12 +3346,14 @@ func button(rect: Rect2, label: String, active := true, color := Color("#d49f59"
 ## 顶部导航条：五个入口统一成黑底文字标签，当前入口用金色下划线强调。
 func draw_shop_button() -> void:
 	panel(NAV_BAR_RECT, Color("#050609", 0.96), 0)
-	# 四项之间画细分隔线，和原来商店/重开之间那条一致
-	var xs := [PIGDEX_NAV_RECT.position.x, GAME_MONEY_RECT.position.x, RESET_RECT.position.x]
+	# 五项之间画细分隔线，和原来商店/重开之间那条一致
+	var xs := [SHOP_NAV_RECT.position.x, PIGDEX_NAV_RECT.position.x,
+		GAME_MONEY_RECT.position.x, RESET_RECT.position.x]
 	for x in xs:
 		draw_line(Vector2(float(x), NAV_BAR_RECT.position.y + 10),
 			Vector2(float(x), NAV_BAR_RECT.end.y - 10), Color("#24252b"), 1.0)
 	_draw_nav_item(SKILL_TREE_BUTTON_RECT, "技能树 [K]", false)
+	_draw_nav_item(SHOP_NAV_RECT, "商店", false)
 	_draw_nav_item(PIGDEX_NAV_RECT, "存钱罐", false)
 	_draw_nav_item(GAME_MONEY_RECT, "GAME FOR MONEY", false)
 	_draw_nav_item(RESET_RECT, "重新开始", false)
@@ -4612,7 +4624,8 @@ func ui_hover_at(p: Vector2) -> bool:
 		return true
 	if (phase == "card" or phase == "finished" or phase == "bankrupt") and CONTINUE_RECT.has_point(p):
 		return true
-	return SKILL_TREE_BUTTON_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
+	return SKILL_TREE_BUTTON_RECT.has_point(p) or SHOP_NAV_RECT.has_point(p) or PIGDEX_NAV_RECT.has_point(p) \
+		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
 
 
 func _draw_aim_reticle(at := Vector2.INF) -> void:
