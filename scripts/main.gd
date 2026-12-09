@@ -20,8 +20,7 @@ const CARD_RECT := Rect2(510, 290, 260, 250)
 const UPGRADE_CARD_RECTS := [Rect2(150, 252, 290, 390), Rect2(495, 252, 290, 390), Rect2(840, 252, 290, 390)]
 const CONTINUE_RECT := Rect2(535, 563, 210, 52)
 const LEGACY_SHOP_RECT := Rect2(400, 563, 120, 52) # 结算面板上的「技能树」按钮（在再来一轮左边）
-const INTRO_SHOP_RECT := Rect2(116, 586, 234, 44) # 序幕上的入口（在「任意键开始」下方）
-const STORY_SKIP_RECT := Rect2(1088, 44, 108, 40) # 剧情对话页右上「跳过剧情」
+const INTRO_SHOP_RECT := Rect2(116, 586, 234, 44) # 封面上的技能树入口（在「任意键开始」下方）
 const LEGACY_PANEL := Rect2(64, 80, 1152, 584) # 技能树全屏面板
 const LEGACY_CLOSE_RECT := Rect2(1050, 600, 110, 40) # 商店关闭按钮（鼠标玩家的出口；键盘 B/Esc 也行）
 const INTRO_RECT := Rect2(112, 476, 234, 52) # 开场序幕的「敲开第一只」按钮
@@ -100,9 +99,9 @@ var gamble_bet := 0
 var gamble_dragging := false # 下注滑条是否正在被拖动
 var gamble_used := false # 本局是否已经完成或放弃这次赌局
 var unpaid_bills := 7 # = bills.size()：应付掉一张 -1，逾期 +1（越欠越多）
-var intro_open := false # 开场序幕是否正在显示（headless 下自动关掉，免得挡住自动化测试）
-var story_page := 0 # 剧情对话页码：< 页数在放对话，>= 页数就是标题页
-var story_t := 0.0 # 剧情打字机计时（翻页归零）
+var intro_open := false # 开场标题封面是否正在显示（headless 下自动关掉，免得挡住自动化测试）
+var story_page := 0 # 兼容保留：剧情对话已移除，截图脚本仍会写这个字段（无实际作用）
+var story_t := 0.0 # 兼容保留：剧情打字机已移除，截图脚本仍会写这个字段（无实际作用）
 var tutorial_step := 0 # 新手引导：0 未启动 1 瞄准 2 蓄力砸 3 收尾横幅 4 完成/跳过
 var tutorial_t := 0.0 # 收尾横幅计时
 var tutorial_gain := 0 # 第一只猪的收入：收尾横幅展示用
@@ -304,11 +303,10 @@ func _ready() -> void:
 	spotlight_tex = _make_spotlight() # 场景聚光灯遮罩：中央光池透明、四周压暗
 	glow_tex = _make_glow_texture() # 灯泡光晕/光锥共用：比叠圆片平滑得多，没有硬边色带
 	_load_art_textures() # 美术贴图：读不到的键不进字典，绘制处自动回退 3D 图元 / 2D 自绘
-	# 开场序幕：headless 下关掉，否则自动化测试第一下点击会被序幕吃掉
+	# 开场标题封面：headless 下关掉，否则自动化测试第一下点击会被封面吃掉。
+	# 对话式剧情已移除（原作直接开打），封面点一下就进游戏。
 	intro_open = bool(story.get("intro_enabled", true)) and not DisplayServer.get_name().contains("headless")
-	var intro_pages: Array = story.get("pages", [])
-	story_page = 0 if (intro_open and not intro_pages.is_empty()) else intro_pages.size() # 有剧情先放对话，没剧情直接标题页
-	sync_cursor() # 开场是序幕，这里应该是系统箭头：点「敲开第一只」要看得见自己在点什么
+	sync_cursor() # 开场是封面，这里应该是系统箭头：点「敲开第一只」要看得见自己在点什么
 	# 3D 猪：headless（dummy 渲染驱动）下没有真实像素，自动回退 2D 自绘
 	use_3d = bool(settings.get("pig_3d", true)) and not DisplayServer.get_name().contains("headless")
 	use_desk_3d = use_3d and bool(settings.get("desk_3d", true))
@@ -1638,7 +1636,6 @@ func _process(delta: float) -> void:
 	if shop != null:
 		shop.tick(delta) # 技能冷却/buff 计时只在游戏运行时走，面板打开时上面已 return
 	elapsed += delta
-	story_t += delta # 剧情打字机：翻页时归零，出全文后停走也无所谓（截断在绘制层做）
 	if tutorial_step == 1: # 瞄准步骤：光标进圈就教下一步（蓄力）
 		var tgt: Dictionary = _tutorial_target()
 		if tgt.is_empty():
@@ -1864,35 +1861,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			legacy_shop_click(get_global_mouse_position())
 		return
-	if intro_open: # 序幕期间吞掉一切输入：剧情页点击翻页，标题页才开始（商店按钮除外）
-		var intro_pages: Array = story.get("pages", [])
-		if event is InputEventMouseButton:
-			if event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-				var mp := get_global_mouse_position()
-				if story_page < intro_pages.size(): # 剧情对话：跳过 / 快进 / 翻页
-					if STORY_SKIP_RECT.has_point(mp):
-						story_page = intro_pages.size()
-					elif int(story_t * 24.0) < _story_page_len(intro_pages[story_page]):
-						story_t = 999.0 # 打字机没放完：第一下先出全文
-					else:
-						story_page += 1
-						story_t = 0.0
-					Sound.play("click")
-				elif INTRO_SHOP_RECT.has_point(mp):
-					shop_open = true
-					Sound.play("click")
-				else:
-					intro_open = false
-					_start_tutorial()
-				queue_redraw()
-		elif event is InputEventKey and event.pressed and not event.echo:
-			if story_page < intro_pages.size():
-				if int(story_t * 24.0) < _story_page_len(intro_pages[story_page]):
-					story_t = 999.0
-				else:
-					story_page += 1
-					story_t = 0.0
+	if intro_open: # 封面期间吞掉一切输入：点任意处 / 按任意键开始（技能树入口除外）
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var mp := get_global_mouse_position()
+			if INTRO_SHOP_RECT.has_point(mp):
+				shop_open = true
+				Sound.play("click")
 			else:
+				intro_open = false
+				_start_tutorial()
+			queue_redraw()
+		elif event is InputEventKey and event.pressed and not event.echo:
+			# 技能树从封面打开时不要顺手关掉封面（B/K 交给上面的技能树分支处理）
+			if event.keycode not in [KEY_B, KEY_K]:
 				intro_open = false
 				_start_tutorial()
 			queue_redraw()
@@ -4097,12 +4078,8 @@ func draw_watchers() -> void:
 			draw_circle(Vector2(x + head_r * 0.36, shoulder_y - head_r - 22), 2.0, eye)
 
 
-## 开场序幕：交代「欠了一屁股债 + 只能敲存钱罐 + 停不下来」
+## 开场标题封面：对话剧情已移除，原作是打开即开打，这里只留一个视觉封面
 func draw_intro() -> void:
-	var intro_pages: Array = story.get("pages", [])
-	if story_page < intro_pages.size(): # 剧情对话页：讲完才见标题
-		_draw_story_page(intro_pages[story_page])
-		return
 	draw_polygon(
 		PackedVector2Array([Vector2.ZERO, Vector2(1280, 0), Vector2(1280, 800), Vector2(0, 800)]),
 		PackedColorArray([Color("#24160f"), Color("#38241888"), Color("#2d1b12cf"), Color("#24160f")]))
@@ -4147,14 +4124,10 @@ func draw_cover_texture(texture: Texture2D, center: Vector2, longest_side: float
 	draw_texture_rect(texture, Rect2(center - cover_size * 0.5, cover_size), false)
 
 
-## ── 开场小剧情 + 新手引导 ────────────────────────────────────────────
-## 老师反馈「别人直接玩不知道怎么玩」：序幕升级成对话式剧情（打字机 + 翻页 + 跳过），
-## 进游戏后再用一条不打断操作的引导把「瞄准 → 蓄力 → 砸碎 → 入账」演一遍。
-## 剧情文案在 data/story.json 的 pages；引导文案在 tutorial。存档记 tutorial_done 只教第一次。
-
-func _story_page_len(page: Dictionary) -> int:
-	return String(page.get("text", "")).length()
-
+## ── 新手引导 ──────────────────────────────────────────────────────────
+## 对话剧情已移除（原作直接开打）：进游戏后用一条不打断操作的引导把
+## 「瞄准 → 蓄力 → 砸碎 → 入账」演一遍。引导文案在 data/story.json 的 tutorial，
+## 存档记 tutorial_done 只教第一次。
 
 func _start_tutorial() -> void:
 	# 从标题页进入游戏时启动。存档记 tutorial_done：只带第一次，之后直接开打
@@ -4178,29 +4151,6 @@ func _tutorial_target() -> Dictionary:
 			best_d = d
 			best = pig
 	return best
-
-
-func _draw_story_page(page: Dictionary) -> void:
-	# 剧情对话页：暗底 + 说话人名牌 + 打字机正文 + 页点 + 跳过按钮
-	draw_polygon(
-		PackedVector2Array([Vector2.ZERO, Vector2(1280, 0), Vector2(1280, 800), Vector2(0, 800)]),
-		PackedColorArray([Color("#24160f"), Color("#38241888"), Color("#2d1b12cf"), Color("#24160f")]))
-	draw_rect(Rect2(48, 46, 1184, 708), Color("#be874d"), false, 2.0)
-	var body := String(page.get("text", ""))
-	var shown: String = body.substr(0, int(story_t * 24.0))
-	panel(Rect2(140, 470, 1000, 220), Color("#2a1a10"), 18)
-	draw_rect(Rect2(140, 470, 1000, 220), Color("#be874d"), false, 2.0)
-	var who := String(page.get("who", ""))
-	panel(Rect2(172, 444, 46.0 + who.length() * 21.0, 46), Color("#8c4637"), 10)
-	text_at(who, Vector2(196, 472), 20, Color("#ffe2a1"))
-	text_wrap_center(shown, 640, 585, 25, 880, Color("#f4e0b8"))
-	var intro_pages: Array = story.get("pages", [])
-	for i in range(intro_pages.size()):
-		draw_circle(Vector2(618 + i * 28, 662), 5.0, Color("#ffe2a1") if i == story_page else Color("#6b4a2e"))
-	if int(story_t * 24.0) >= body.length():
-		var blink := 0.55 + 0.45 * sin(elapsed * 5.0)
-		text_at("点击继续 ▸", Vector2(1000, 664), 17, Color(0.95, 0.86, 0.66, blink))
-	button(STORY_SKIP_RECT, "跳过剧情")
 
 
 func _draw_tutorial() -> void:
