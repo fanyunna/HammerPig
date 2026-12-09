@@ -17,7 +17,9 @@ const PIG_SHELF_LAYOUT := [
 	["blackgold", "redwing"],# 底层
 ]
 const PIG_SHELF_X := [-1.65, -0.60] # 左货架内部 x ≈ -2.12 ~ -0.12 的两个摆位
-const PIG_SHELF_BOARD_Y := [0.30, -0.315, -0.99] # 三层板面顶部（与 shelf_right.gd 一致）
+# 三层板面顶部：顶层/中层与 shelf_right.gd 一致；底层实测隔板顶面比标定的 -0.99 低，
+# 用 -1.05 才让猪脚贴板且不陷入（shelf_right.gd 的 level3 目测值偏上，道具层未占用故不受影响）。
+const PIG_SHELF_BOARD_Y := [0.30, -0.315, -1.05]
 const PIG_SHELF_Z := 0.12 # 靠近板面前区
 # 各猪模型包围盒高度不同（普通猪 1.93，翅膀猪 1.43），统一 scale 会让普通猪撞上层板面；
 # 改为按包围盒高度归一化到统一视觉高度，底部精确贴板面。
