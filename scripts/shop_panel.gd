@@ -48,6 +48,9 @@ var _item_rects: Array = [] # [{rect: Rect2, item_name: String, desc: String}]
 var _tooltip: PanelContainer
 var _tip_title: Label
 var _tip_desc: Label
+# 价格标签数据：猪的解锁价取自 balance.json，道具价取自 shop.json（skill_price）
+var _pig_prices: Dictionary = {}
+var _prop_price: int = 180
 
 var _tab_normal: StyleBoxFlat
 var _tab_hover: StyleBoxFlat
@@ -86,6 +89,7 @@ func _ready() -> void:
 
 	_select_tab(Tab.PROP_SHOP) # 默认选中「道具商店」
 	_build_tooltip()
+	call_deferred("_build_price_tags") # 等子场景都就绪后再按投影定位价格牌
 
 
 ## 道具商店页左半货架：把 6 种新猪按三层×两只摆上去，复用游戏内的完整猪模型（自带原色贴图）。
@@ -161,6 +165,81 @@ func _visible_aabb(node: Node3D) -> AABB:
 		result = b if first else result.merge(b)
 		first = false
 	return result
+
+
+func _load_shop_prices() -> void:
+	var f := FileAccess.open("res://data/balance.json", FileAccess.READ)
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if parsed is Dictionary:
+			for entry in parsed.get("pig_types", []):
+				if entry is Dictionary:
+					_pig_prices[String(entry.get("id", ""))] = int(entry.get("unlock_price", 0))
+	var s := FileAccess.open("res://data/shop.json", FileAccess.READ)
+	if s != null:
+		var parsed2: Variant = JSON.parse_string(s.get_as_text())
+		s.close()
+		if parsed2 is Dictionary:
+			_prop_price = int(parsed2.get("skill_price", 180))
+
+
+## 按原作样式：每件商品脚下的隔板前沿贴一块深色小牌，浅色字标购买价。
+## 价格牌挂在道具页（SubViewportContainer 子节点），切到存钱罐页会自动隐藏。
+func _build_price_tags() -> void:
+	_load_shop_prices()
+	var cam: Camera3D = get_node_or_null(
+		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShopCamera")
+	if cam == null:
+		return
+	# 右侧 3 个技能道具：统一用 shop.json 的 skill_price
+	var shelf_right: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfRight")
+	if shelf_right != null:
+		for item: Node3D in shelf_right.get_children():
+			if not item.has_meta("display_name"):
+				continue
+			var rect := _screen_rect_of(item, cam)
+			_add_price_tag(Vector2(rect.get_center().x, rect.end.y + 4.0),
+				"¥" + str(_prop_price))
+	# 左侧 6 只猪：各自 balance.json 的 unlock_price，0 表示默认拥有
+	var pig_shelf: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/PigDisplayShelf")
+	if pig_shelf != null:
+		for pig: Node3D in pig_shelf.get_children():
+			if not pig.name.begins_with("DisplayPig_"):
+				continue
+			var id := pig.name.substr("DisplayPig_".length())
+			var price: int = int(_pig_prices.get(id, 0))
+			var text := "已拥有" if price <= 0 else "¥" + str(price)
+			var rect := _screen_rect_of(pig, cam)
+			_add_price_tag(Vector2(rect.get_center().x, rect.end.y + 4.0), text)
+
+
+func _add_price_tag(bottom_center: Vector2, text: String) -> void:
+	var tag := PanelContainer.new()
+	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.05, 0.04, 0.95)
+	sb.set_corner_radius_all(3)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.44, 0.34, 0.17)
+	sb.content_margin_left = 7.0
+	sb.content_margin_right = 7.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	tag.add_theme_stylebox_override("panel", sb)
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_color_override("font_color", Color(0.88, 0.84, 0.74))
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tag.add_child(label)
+	prop_shop_page.add_child(tag)
+	tag.reset_size()
+	tag.position = Vector2(bottom_center.x - tag.size.x * 0.5,
+		bottom_center.y - tag.size.y)
 
 
 func _process(_delta: float) -> void:
