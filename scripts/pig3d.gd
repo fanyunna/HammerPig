@@ -37,6 +37,7 @@ const DOTS_ALBEDO := "res://assets/models/pig_dots_albedo.webp"
 # 猪猪洗牌绿猪的 albedo（从原 GLB 提取）；配合 GREEN_ASSET 的自带 UV 才不会把墨镜贴歪。
 const GREEN_ALBEDO := "res://assets/models/pig_green_low_albedo.webp"
 const BANK_SCALE := 1.45 # 雕塑在视口里的整体缩放（1.32 用户仍嫌小；1.45+眼珠细节无裁边）
+const BODY_LENGTH := 1.18 # 体长系数：所有猪沿头尾方向（模型 +Z）统一拉长一点，保留宽度/高度不变
 static var cam_pitch_override := 0.0
 
 
@@ -351,13 +352,13 @@ func _build_bank(parent: Node3D) -> void:
 	var bank: Node3D = scene.instantiate()
 	bank.name = "BankSculpt"
 	# 绿猪模型和粉猪不是同一个雕塑：轮廓更宽、耳朵更高，整体缩一点才和桌面上的猪同档。
-	bank.scale = Vector3.ONE * (BANK_SCALE * (0.78 if is_green else 1.0))
+	bank.scale = Vector3(1.0, 1.0, BODY_LENGTH) * (BANK_SCALE * (0.78 if is_green else 1.0))
 	parent.add_child(bank)
 	_bank_main = bank
 	_body = _find_first_mesh(bank)
 	if _body != null:
 		_body.material_override = _body_mat # 覆盖雕塑自带材质，猪种换色走这里
-	_body_base_scale = Vector3.ONE # 呼吸缩放的基准（update_visual 会乘上去）
+	_body_base_scale = Vector3.ONE # 呼吸缩放的基准（update_visual 会乘上去）；体长拉长已做在 bank 整体 scale 上，五官会跟着一起
 
 	# 雕塑自带凸眼珠（最凸点 z≈1.0）和鼻孔，但同色釉面下几乎读不出来：
 	# 深色球要嵌进眼珠/鼻头里（球心收进表面内），靠相交面积形成"大眼睛/大鼻孔"，
@@ -452,7 +453,7 @@ func _ensure_standalone(asset_path: String, albedo_path: String, node_name: Stri
 		return
 	var inst: Node3D = scene.instantiate()
 	inst.name = node_name
-	inst.scale = Vector3.ONE * (BANK_SCALE * 0.78) # 自带雕塑比粉猪宽，缩一档才和桌面同尺寸
+	inst.scale = Vector3(1.0, 1.0, BODY_LENGTH) * (BANK_SCALE * 0.78) # 自带雕塑比粉猪宽，缩一档才和桌面同尺寸；Z 拉长体长
 	_root3d.add_child(inst)
 	var body := _find_first_mesh(inst)
 	var mat := _glazed(Color.WHITE, 0.78, false) # albedo 用纯白，贴图原色原样显示
@@ -769,18 +770,18 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 	_body.scale = _body_base_scale * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
 	if _shortlog_body != null and _shortlog_bank != null and _shortlog_bank.visible:
 		# 新木猪的呼吸/弹跳由 bank 整体做（body 是自带网格，别再叠一次 scale）
-		_shortlog_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+		_shortlog_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
 	if _pink2_body != null and _pink2_bank != null and _pink2_bank.visible:
 		# 新粉猪同理：呼吸/弹跳由 bank 整体缩放
-		_pink2_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+		_pink2_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
 	if _blue_body != null and _blue_bank != null and _blue_bank.visible:
-		_blue_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+		_blue_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
 	if _winged_body != null and _winged_bank != null and _winged_bank.visible:
-		_winged_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+		_winged_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
 	if _blackgold_body != null and _blackgold_bank != null and _blackgold_bank.visible:
-		_blackgold_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+		_blackgold_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
 	if _redwing_body != null and _redwing_bank != null and _redwing_bank.visible:
-		_redwing_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, 2.0 - stretch)
+		_redwing_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
 
 	var col := _base_color
 	var max_hp: float = float(pig.get("max_hp", 2))
