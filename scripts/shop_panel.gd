@@ -9,23 +9,30 @@ extends CanvasLayer
 
 enum Tab { PIGGY_BANK, PROP_SHOP }
 
-# ---- 存钱罐页左货架：6 种新猪陈列（复用游戏里完整猪模型，自带原色贴图） ----
+# ---- 存钱罐页货架：6 种新猪陈列，一只猪独占一个隔间（复用游戏里完整猪模型，自带原色贴图） ----
 const Pig3DScript := preload("res://scripts/pig3d.gd")
-# 三层 × 每层两只；id 取自 data/balance.json 的 pig_types
+# 货架左右各三层 = 共 6 个隔间，每层左右各放一只；id 取自 data/balance.json 的 pig_types
 const PIG_SHELF_LAYOUT := [
-	["piggy", "blue"],       # 顶层
-	["winged", "wood"],      # 中层
-	["blackgold", "redwing"],# 底层
+	["piggy", "blue"],       # 顶层：左 / 右
+	["winged", "wood"],      # 中层：左 / 右
+	["blackgold", "redwing"],# 底层：左 / 右
 ]
-const PIG_SHELF_X := [-1.65, -0.60] # 左货架内部 x ≈ -2.12 ~ -0.12 的两个摆位
-# 三层隔板的真实板面 y：用射线-三角形求交在猪所在 (x,z) 实测 market_stall_clean 得出。
+# 左、右隔间的中心 x：射线实测竖板在 x=-2.26/-2.18（左侧外墙）和 -0.11/0.11（中柱），
+# 左隔间内部 ≈ -2.18 ~ -0.11、右隔间内部 ≈ 0.11 ~ 2.18，中心各取 ±1.145。
+const PIG_SHELF_X := [-1.145, 1.145]
+# 三层隔板的真实板面 y：用射线-三角形求交在猪所在 (x,z) 实测 market_stall_clean 得出，
+# 左右两侧货架完全对称（实测结果一致）。
 # 注意不能用 shelf_right.gd 的道具标定值（0.30/-0.315）：道具模型原点在中心、底面偏移不同，
 # 视觉上刚好贴合，但猪的 AABB 底面对不上，会整体悬空。道具层仍用原值，互不影响。
 const PIG_SHELF_BOARD_Y := [0.25, -0.46, -1.22]
+# 各隔间的上界（上方那块板的下表面）：射线实测同一条竖直线上 y=0.86 / 0.13 / -0.55。
+# 买猪按钮命中区按这个范围裁剪，避免包围盒偏大的模型压到相邻隔间。
+const PIG_CELL_TOP_Y := [0.86, 0.13, -0.55]
 const PIG_SHELF_Z := 0.12 # 靠近板面前区
 # 各猪模型包围盒高度不同（普通猪 1.93，翅膀猪 1.43），统一 scale 会让普通猪撞上层板面；
 # 改为按包围盒高度归一化到统一视觉高度，底部精确贴板面。
-const PIG_SHELF_TARGET_HEIGHT := 0.42
+# 一只猪独占一个隔间后可以放大些（隔间净高约 0.59）。
+const PIG_SHELF_TARGET_HEIGHT := 0.50
 
 # ---- 配色（深色外围背景 + 黄色选中高亮） ----
 const COLOR_PANEL_BG := Color(0.07, 0.06, 0.05)
@@ -243,7 +250,7 @@ func _build_price_tags() -> void:
 				var sp := pig_cam.unproject_position(Vector3(
 					pig.global_position.x, by - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
 				_pig_tag_labels[String(id)] = _add_price_tag(sp, text, piggy_bank_page)
-				_add_pig_button(pig, pig_cam, String(id))
+				_add_pig_button(pig, pig_cam, String(id), row)
 
 
 func _add_price_tag(center: Vector2, text: String, page: Control) -> Label:
@@ -309,8 +316,15 @@ func _show_toast(text: String) -> void:
 
 
 ## 给一只陈列猪盖透明按钮作点击命中区：用模型屏幕投影矩形，和价格牌同一相机。
-func _add_pig_button(pig: Node3D, cam: Camera3D, id: String) -> void:
+## 命中区再按所属隔间的上下范围裁剪——翅膀猪这类包围盒偏大的模型，AABB 投影会压到
+## 相邻隔间，不裁剪的话点下层猪可能命中上层按钮。
+func _add_pig_button(pig: Node3D, cam: Camera3D, id: String, row: int) -> void:
 	var rect: Rect2 = _screen_rect_of(pig, cam).grow(4.0)
+	var px: float = pig.global_position.x
+	var cell_top := cam.unproject_position(Vector3(px, float(PIG_CELL_TOP_Y[row]), PIG_SHELF_Z)).y
+	var cell_bottom := cam.unproject_position(Vector3(px, float(PIG_SHELF_BOARD_Y[row]), PIG_SHELF_Z)).y
+	rect.position.y = maxf(rect.position.y, cell_top)
+	rect.size.y = minf(rect.end.y, cell_bottom) - rect.position.y
 	if rect.size.x < 8.0 or rect.size.y < 8.0:
 		return
 	var btn := Button.new()
