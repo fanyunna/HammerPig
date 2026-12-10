@@ -33,7 +33,15 @@ const RESET_RECT := Rect2(1182, 23, 78, 46)
 const BILL_HOTSPOT_SIZE := Vector2(144, 72)
 const DAY_END_SHOP_RECT := Rect2(450, 634, 170, 48)
 const DAY_END_NEXT_RECT := Rect2(634, 634, 196, 48)
-const MONEY_STACK_POS := Vector2(1018.0, 190.0)
+## —— 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满往右开新摞 ——
+const PILE_ORIGIN := Vector2(232.0, 248.0) # 第一摞硬币的落位（桌面远端左起）
+const PILE_STACK_GAP := 33.0 # 摞与摞的横向间距（略大于币径，摞之间留一条缝）
+const PILE_COIN_RADIUS := 15.0
+const PILE_LAYER_STEP := 3.0 # 同一摞里相邻两枚的抬升（只露出一条侧壁）
+const PILE_COINS_PER_STACK := 20
+const PILE_MAX_STACKS := 26 # 一排最多摆几摞：右端停在收银机左边（超出后钱堆摆满，¥ 数字照常显示真实余额）
+const PILE_MAX_COINS := PILE_MAX_STACKS * PILE_COINS_PER_STACK
+const PILE_FILL_RATE := 26.0 # 钱堆逐枚追平余额的速度（枚/秒）：再快就看不清"一枚一枚摞上去"
 const COLLECT_BOARD_RECT := Rect2(446, 152, 130, 70) # 催收预警牌：挂在体力牌和日历牌之间。只报信不可点 —— 躲债只由条件触发
 const PIG_BOUNDS := Rect2(270, 320, 740, 310) # 小猪在赌桌上的活动范围；同时决定 3D 桌板大小。
 # ↑ 纵向从 230 撑到 310：小猪要铺满整张桌子，挤在中间一条带子里看不出"满桌都是猪"
@@ -117,6 +125,7 @@ var tip_text := ""
 var tip_timer := 0.0
 var score := 0
 var hud_coin_balance := 0.0 # 余额金币堆的视觉进度；猪的收入通过飞币逐枚入账
+var pile_coins_shown := 0.0 # 钱堆当前已经摞上去的枚数：逐枚追平 hud_coin_balance，砸猪时看得见一枚一枚落定
 var coin_flights: Array[Dictionary] = []
 var coin_land_pulse := 0.0
 var hits := 0
@@ -1483,6 +1492,7 @@ func reset_game() -> void:
 	roll_bills() # 里面会 bills_fx.reset() 并按新账单重建效果来源
 	score = meta_starting_cash() + legacy_level("watch") * 20 + legacy_level("capital") * 35 # 旧怀表：开局资金
 	hud_coin_balance = float(score)
+	pile_coins_shown = float(balance_coin_total(float(score))) # 开局直接摆满，不播放逐枚动画
 	coin_flights.clear()
 	coin_land_pulse = 0.0
 	last_observed_score = score
@@ -4934,38 +4944,66 @@ func draw_hud_plate(rect: Rect2) -> void:
 		Color(0.85, 0.70, 0.45, 0.22), 1.5) # 左上一线受光
 
 
-func draw_table_money_stack() -> void:
-	# 桌边只画一摞较大的金币，避开小猪活动区；余额数字贴着钱堆显示。
-	var total_coins := balance_coin_total(hud_coin_balance)
-	var base := MONEY_STACK_POS
-	draw_set_transform(base + Vector2(0.0, 5.0), 0.0, Vector2(1.0, 0.34))
-	draw_circle(Vector2.ZERO, 24.0, Color(0.05, 0.035, 0.02, 0.48))
-	draw_set_transform(Vector2.ZERO)
-	for layer in range(total_coins):
-		var center := base - Vector2(0.0, float(layer) * 5.2)
-		# 钱堆也金银相间：每三层夹一枚银币，最顶上也是银币，一眼能看出两种钱
-		var coin_variant := "silver" if layer % 3 == 1 or layer == total_coins - 1 else "gold"
-		draw_balance_coin(center, 16.0 + coin_land_pulse * 1.2, layer == total_coins - 1, coin_variant)
-	var label_y := base.y - float(maxi(total_coins, 1)) * 5.2 - 10.0
-	text_fit_center("¥" + str(score), base.x, label_y, 18, 100.0, Color("#ffe092"))
-
-
 func balance_coin_total(balance: float) -> int:
+	# 1 枚硬币 = ¥1：余额多少就摞多少枚，不再用对数压缩成 1~12 枚的"假币"。
+	# 砸猪赚到的钱因此看得见一枚一枚落到钱堆上；超出桌面容量后封顶，¥ 数字照常显示真实余额。
 	if balance <= 0.0:
 		return 0
-	return clampi(ceili(log(balance + 1.0) * 1.5), 1, 12)
+	return clampi(int(floor(balance)), 0, PILE_MAX_COINS)
+
+
+func coin_slot_pos(index: int) -> Vector2:
+	# 第 index 枚硬币的落位：PILE_COINS_PER_STACK 枚一摞，摞满后从左往右开新摞。
+	var stack := index / PILE_COINS_PER_STACK
+	var layer := index % PILE_COINS_PER_STACK
+	return PILE_ORIGIN + Vector2(float(stack) * PILE_STACK_GAP, -float(layer) * PILE_LAYER_STEP)
+
+
+func draw_table_money_stack() -> void:
+	# 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满从左往右开新摞。
+	# 逐枚绘制 pile_coins_shown（它以 PILE_FILL_RATE 追平余额），所以砸猪时能看见硬币一枚一枚摞上去。
+	var shown := int(pile_coins_shown)
+	if shown > 0:
+		var stacks := (shown + PILE_COINS_PER_STACK - 1) / PILE_COINS_PER_STACK
+		for stack in range(stacks):
+			var count := mini(PILE_COINS_PER_STACK, shown - stack * PILE_COINS_PER_STACK)
+			var base := coin_slot_pos(stack * PILE_COINS_PER_STACK)
+			# 贴桌阴影：整摞压在桌面上的一圈暗影，硬币才像落在桌上而不是浮着
+			draw_set_transform(base + Vector2(0.0, 3.0), 0.0, Vector2(1.0, 0.44))
+			draw_circle(Vector2.ZERO, PILE_COIN_RADIUS * 1.2, Color(0.05, 0.035, 0.02, 0.42))
+			draw_set_transform(Vector2.ZERO)
+			for layer in range(count):
+				var index := stack * PILE_COINS_PER_STACK + layer
+				var is_top := index == shown - 1
+				# 钱堆金银相间：每三枚夹一枚银币，一眼能看出两种钱
+				var coin_variant := "silver" if index % 3 == 1 else "gold"
+				var radius := PILE_COIN_RADIUS + (coin_land_pulse * 1.6 if is_top else 0.0)
+				draw_balance_coin(coin_slot_pos(index), radius, is_top, coin_variant)
+	# ¥ 数字跟着最右那摞走，高度固定在"满摞顶端"上方：只在开新摞时跳一次，不随每枚硬币抖
+	var last_stack := maxi(0, (shown - 1) / PILE_COINS_PER_STACK)
+	var label_x := PILE_ORIGIN.x + float(last_stack) * PILE_STACK_GAP
+	var label_y := PILE_ORIGIN.y - float(PILE_COINS_PER_STACK - 1) * PILE_LAYER_STEP - PILE_COIN_RADIUS - 14.0
+	text_fit_center("¥" + str(score), label_x, label_y, 18, 100.0, Color("#ffe092"))
 
 
 func draw_balance_coin(center: Vector2, radius: float, is_top: bool, variant := "gold") -> void:
-	# 钱堆也用用户的 3D 硬币模型纹理：纵向压扁堆出摞起来的透视感
+	# 钱堆用真 3D 俯角渲染的平躺帧：椭圆币面 + 前缘侧壁厚度。
+	# 上一枚盖住下一枚的币面，只露出下面那条侧壁 —— 摞起来才是真的硬币叠硬币。
+	var flat_frames: Array = coin_flat_frames.get(variant, [])
+	if flat_frames.size() == 2 and flat_frames[0] != null:
+		var d: float = radius * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px
+		draw_set_transform(center, 0.0, Vector2.ONE)
+		draw_texture_rect(flat_frames[0], Rect2(-d * 0.5, -d * 0.5, d, d), false)
+		draw_set_transform(Vector2.ZERO)
+		return
 	var viewport: SubViewport = coin3d_silver if variant == "silver" else coin3d_gold
 	if viewport == null:
 		_draw_balance_coin_2d(center, radius, is_top)
 		return
-	var d: float = radius * 2.0 * (256.0 / 230.0)
+	var d2: float = radius * 2.0 * (256.0 / 230.0)
 	var tex := viewport.get_texture()
 	draw_set_transform(center, 0.0, Vector2(1.0, 0.48))
-	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false)
+	draw_texture_rect(tex, Rect2(-d2 * 0.5, -d2 * 0.5, d2, d2), false)
 	draw_set_transform(Vector2.ZERO)
 
 
@@ -4997,7 +5035,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3
 		var portion := int(value / count) if i < count - 1 else value - assigned
 		assigned += portion
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
-		var target := MONEY_STACK_POS - Vector2(0.0, float(slot) * 5.2)
+		var target := coin_slot_pos(maxi(0, slot))
 		# 桌面落点：横向错开避免叠成一坨；枚数多时收窄间距、分两排，避免飞出画面
 		var cols := mini(count, 6)
 		var col := i % cols
@@ -5041,6 +5079,15 @@ func update_coin_flights(delta: float) -> void:
 	if coin_flights.is_empty():
 		var difference := float(score) - hud_coin_balance
 		hud_coin_balance = move_toward(hud_coin_balance, float(score), maxf(1.0, absf(difference) * delta * 2.2))
+	# 钱堆逐枚追平余额：赚的钱一枚一枚摞上去（花钱时一枚一枚撤下来），而不是整堆瞬间变样。
+	# 基础速度 PILE_FILL_RATE 保证"看得清一枚一枚落定"；余额差很大时按比例提速，免得大额入账拖好几秒。
+	var pile_target := float(balance_coin_total(hud_coin_balance))
+	if pile_coins_shown < pile_target:
+		var gain_rate := maxf(PILE_FILL_RATE, (pile_target - pile_coins_shown) * 1.6)
+		pile_coins_shown = minf(pile_target, pile_coins_shown + gain_rate * delta)
+	elif pile_coins_shown > pile_target:
+		var drop_rate := maxf(PILE_FILL_RATE * 4.0, (pile_coins_shown - pile_target) * 6.0)
+		pile_coins_shown = maxf(pile_target, pile_coins_shown - drop_rate * delta)
 
 
 func draw_coin_flights() -> void:

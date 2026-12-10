@@ -33,7 +33,7 @@ func run() -> void:
 		game.coin_flights.append({
 			"from": Vector2(420 + i * 40, 480 + i * 20),
 			"table_spot": Vector2(460 + i * 70, 560 + i * 10),
-			"to": Vector2(1018, 190 - i * 5),
+			"to": game.coin_slot_pos(150 + i),
 			"value": 10, "elapsed": duration * phases[i] + i * 0.09,
 			"duration": duration, "delay": i * 0.09,
 			"arc": 100.0, "spin": float(i) * 2.1,

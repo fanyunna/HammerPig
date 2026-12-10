@@ -337,7 +337,8 @@ func draw_effects(game) -> void:
 
 
 func draw_status(game) -> void:
-	game.text_at("C 查看构筑 / 成长", Vector2(1000, 225), 14, Color("#ffd166"))
+	# 提示挪到底部「帮助 / 图鉴」按钮右边：原来在 (1000, 225)，会被桌边那一排硬币摞压住
+	game.text_at("C 查看构筑 / 成长", Vector2(312, 766), 14, Color("#ffd166"))
 	if not panel_open:
 		return
 	game.draw_rect(Rect2(0, 0, 1280, 800), Color(0.02, 0.02, 0.02, 0.90))
