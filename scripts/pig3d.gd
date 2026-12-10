@@ -23,7 +23,7 @@ const PINK2_ASSET := "res://assets/models/pig_pink2.glb" # 新粉猪：原 GLB D
 const PINK2_ALBEDO := "res://assets/models/pig_pink2_albedo.webp" # 新粉猪自带 albedo（粉色+怒眉+眼鼻）
 ## 新粉猪贴图的染色系数（乘在贴图上）。贴图原色偏白（约 #e9cddb），什么都不乘会淡得发白；
 ## 乘这一层淡粉就是"一眼看得出是粉色、但不发红"。想整体调粉猪的粉度只改这一行。
-const PINK2_TINT := Color(1.0, 0.82, 0.85)
+const PINK2_TINT := Color(0.90, 0.74, 0.77)
 const BLUE_ASSET := "res://assets/models/pig_blue.glb" # 蓝猪：原 GLB Draco 100万面，减面到 3万面；自带灰蓝贴图+怒眉五官，保留原色
 const BLUE_ALBEDO := "res://assets/models/pig_blue_albedo.webp" # 蓝猪自带 albedo（灰蓝+粉鼻粉耳）
 const WINGED_ASSET := "res://assets/models/pig_winged.glb" # 翅膀猪：原 GLB Draco 5万面，减面到 3万面；自带奶油白贴图+白翅膀，保留原色
