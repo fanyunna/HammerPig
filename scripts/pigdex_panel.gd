@@ -35,6 +35,8 @@ var _pigs: Array = []
 var _tooltip: PanelContainer
 var _tip_title: Label
 var _tip_desc: Label
+const XP_BAR_WIDTH := 62.0
+const XP_BAR_HEIGHT := 5.0
 
 @onready var panel: Control = $PigdexPanel
 @onready var close_button: Button = $PigdexPanel/CloseButton
@@ -74,7 +76,7 @@ func _build_header() -> void:
 		title.add_theme_font_override("font", _font)
 	panel.add_child(title)
 	var hint := Label.new()
-	hint.text = "鼠标移到小猪上查看 HP 与金币掉落 · 未解锁的是黑色剪影，去商店购买后点亮"
+	hint.text = "鼠标移到小猪上查看 HP、等级与金币掉落 · 砸得越多等级越高、掉得越多 · 未解锁的是黑色剪影，去商店购买后点亮"
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.add_theme_color_override("font_color", Color(0.79, 0.66, 0.47))
@@ -143,6 +145,7 @@ func _build_shelf() -> void:
 				"rect": Rect2(),
 				"name_label": null,
 				"tag_label": null,
+				"xp_bar": null,
 			})
 	if cam != null:
 		call_deferred("_build_labels", cam)
@@ -195,6 +198,7 @@ func _visible_aabb(node: Node3D) -> AABB:
 
 
 ## 名字牌（猪头顶）+ 状态牌（隔板前沿横板）+ 悬停命中区，都按相机投影定位。
+## 两遍：先建完所有状态牌/经验条，再建名字牌 —— 名字牌要避开上一层横板挂下来的状态牌与经验条。
 func _build_labels(cam: Camera3D) -> void:
 	for entry: Dictionary in _pigs:
 		var pig: Node3D = entry["node"]
@@ -205,15 +209,25 @@ func _build_labels(cam: Camera3D) -> void:
 		# 状态牌：贴在所属那层横板前沿
 		var tag_sp := cam.unproject_position(Vector3(
 			px, float(SHELF_BOARD_Y[row]) - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
-		entry["tag_label"] = _add_tag(tag_sp)
-		# 名字牌：贴在猪头顶上方，但不许顶出本隔间（否则会压到上一层横板的状态牌）
+		var tag_label := _add_tag(tag_sp)
+		entry["tag_label"] = tag_label
+		entry["tag_center"] = tag_sp
+		# 经验条：贴在状态牌正下方（横板前沿下沿，深色木头上绿色读得清）
+		entry["xp_bar"] = _add_xp_bar(tag_sp)
+
+	for entry: Dictionary in _pigs:
+		var pig: Node3D = entry["node"]
+		if not is_instance_valid(pig):
+			continue
+		var row: int = entry["row"]
+		var px: float = pig.global_position.x
+		# 名字牌：贴在猪头顶上方，但不许顶出本隔间（否则会压到上一层横板的状态牌/经验条）
 		var aabb := _visible_aabb(pig)
 		var top_sp := cam.unproject_position(Vector3(
 			px, pig.global_position.y + (aabb.position.y + aabb.size.y) * pig.scale.y + 0.05, SHELF_Z))
 		var cell_top_y := cam.unproject_position(Vector3(px, float(CELL_TOP_Y[row]), SHELF_Z)).y
 		var name_label := _add_name(top_sp)
-		# 隔间顶部那条横板上还挂着上一层的状态牌，名字牌至少要让开一段
-		name_label.position.y = maxf(name_label.position.y, cell_top_y + 8.0)
+		name_label.position.y = maxf(name_label.position.y, _name_min_y(entry, cell_top_y))
 		entry["name_label"] = name_label
 		# 悬停命中区：模型屏幕投影，再按隔间上下界裁剪（翅膀猪这类包围盒偏大的不压邻格）
 		var rect: Rect2 = _screen_rect_of(pig, cam).grow(4.0)
@@ -223,6 +237,23 @@ func _build_labels(cam: Camera3D) -> void:
 		rect.size.y = minf(rect.end.y, cell_bottom) - rect.position.y
 		entry["rect"] = rect
 	_refresh_states()
+
+
+## 名字牌允许的最高位置：隔间上界下方一点；上一层同隔间挂着的状态牌 + 经验条还要再让开
+func _name_min_y(entry: Dictionary, cell_top_y: float) -> float:
+	var min_y := cell_top_y + 8.0
+	var row: int = entry["row"]
+	var col: int = entry["col"]
+	if row <= 0:
+		return min_y
+	for other: Dictionary in _pigs:
+		if int(other["row"]) != row - 1 or int(other["col"]) != col:
+			continue
+		if not other.has("tag_center"):
+			continue
+		var tc: Vector2 = other["tag_center"]
+		min_y = maxf(min_y, tc.y + 11.0 + 3.0 + XP_BAR_HEIGHT + 4.0)
+	return min_y
 
 
 func _add_tag(center: Vector2) -> Label:
@@ -265,7 +296,68 @@ func _add_name(center: Vector2) -> Label:
 	return label
 
 
-## 按当前解锁状态刷新：已解锁正常显示，未解锁整只压成黑色剪影。
+## 经验条：一层带描边的深色底 + 一层绿色前景，返回 {bg, fill}（前景宽度按进度缩放）
+func _add_xp_bar(tag_center: Vector2) -> Dictionary:
+	var bg := Panel.new()
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.04, 0.03, 0.92)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.44, 0.34, 0.17) # 与状态牌同色描边：空条在深色木头上也读得出
+	bg.add_theme_stylebox_override("panel", sb)
+	bg.size = Vector2(XP_BAR_WIDTH, XP_BAR_HEIGHT)
+	bg.position = Vector2(tag_center.x - XP_BAR_WIDTH * 0.5, tag_center.y + 14.0)
+	panel.add_child(bg)
+	var fill := ColorRect.new()
+	fill.color = Color("#6fd16a")
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fill.size = Vector2(0.0, XP_BAR_HEIGHT - 2.0)
+	fill.position = Vector2(1.0, 1.0)
+	bg.add_child(fill)
+	bg.visible = false
+	return {"bg": bg, "fill": fill}
+
+
+## 从 main.gd 读某个猪种的等级/进度（main 是根节点，动态调用）
+func _pig_level(id: String) -> int:
+	if _main != null and _main.has_method("pig_level"):
+		return int(_main.call("pig_level", id))
+	return 1
+
+
+func _pig_xp_ratio(id: String) -> float:
+	if _main != null and _main.has_method("pig_xp_ratio"):
+		return float(_main.call("pig_xp_ratio", id))
+	return 0.0
+
+
+func _pig_xp_need(id: String) -> int:
+	if _main != null and _main.has_method("pig_xp_need"):
+		return int(_main.call("pig_xp_need", _pig_level(id)))
+	return 0
+
+
+func _pig_level_max() -> int:
+	if _main != null and _main.has_method("pig_level_max"):
+		return int(_main.call("pig_level_max"))
+	return 1
+
+
+func _pig_level_mul(id: String) -> float:
+	if _main != null and _main.has_method("pig_level_mul"):
+		return float(_main.call("pig_level_mul", id))
+	return 1.0
+
+
+func _pig_xp_now(id: String) -> int:
+	if _main != null:
+		var xp: Variant = _main.get("pig_xp")
+		if xp is Dictionary:
+			return int((xp as Dictionary).get(id, 0))
+	return 0
+
+
+## 按当前解锁状态刷新：已解锁正常显示（带等级与经验条），未解锁整只压成黑色剪影。
 func _refresh_states() -> void:
 	var unlocked: Array = []
 	if _main != null:
@@ -279,12 +371,39 @@ func _refresh_states() -> void:
 		var tag: Label = entry["tag_label"]
 		if tag != null and is_instance_valid(tag):
 			tag.text = "已拥有" if is_unlocked else "已锁定"
+			# 牌子上文字后宽度会变：重新居中到横板前沿，经验条跟着挪
+			var tag_box := tag.get_parent() as Control
+			var tc: Vector2 = entry.get("tag_center", Vector2.ZERO)
+			if tag_box != null:
+				tag_box.reset_size()
+				tag_box.position = Vector2(tc.x - tag_box.size.x * 0.5, tc.y - tag_box.size.y * 0.5)
+		var bar: Variant = entry.get("xp_bar")
+		if bar is Dictionary:
+			var bg: Control = bar["bg"]
+			var fill: ColorRect = bar["fill"]
+			if is_instance_valid(bg) and is_instance_valid(fill):
+				bg.visible = is_unlocked
+				if is_unlocked:
+					var tag_box2 := (entry["tag_label"] as Label).get_parent() as Control
+					if tag_box2 != null:
+						bg.position = Vector2(
+							(entry["tag_center"] as Vector2).x - XP_BAR_WIDTH * 0.5,
+							tag_box2.position.y + tag_box2.size.y + 3.0)
+				fill.size.x = (XP_BAR_WIDTH - 2.0) * (_pig_xp_ratio(id) if is_unlocked else 0.0)
+				fill.color = Color("#e2b84a") if _pig_level(id) >= _pig_level_max() else Color("#6fd16a")
 		var name_label: Label = entry["name_label"]
 		if name_label != null and is_instance_valid(name_label):
 			var t: Dictionary = entry["type"]
-			name_label.text = String(t.get("label", id)) if is_unlocked else "？？？"
+			if is_unlocked:
+				name_label.text = String(t.get("label", id)) + " Lv." + str(_pig_level(id))
+			else:
+				name_label.text = "？？？"
 			name_label.add_theme_color_override(
 				"font_color", COLOR_TEXT_GOLD if is_unlocked else Color(0.45, 0.4, 0.35))
+			# 名字变长后重新居中到猪头顶
+			name_label.reset_size()
+			var center_x: float = (entry["rect"] as Rect2).get_center().x
+			name_label.position.x = center_x - name_label.size.x * 0.5
 
 
 func _set_silhouette(pig: Node3D, on: bool) -> void:
@@ -372,6 +491,15 @@ func _tip_text(entry: Dictionary) -> Array:
 		return ["？？？", desc]
 	var hp := int(t.get("hp", 2))
 	var lines: PackedStringArray = ["HP " + str(hp)]
+	var level := _pig_level(id)
+	var mul := _pig_level_mul(id)
+	if level >= _pig_level_max():
+		lines.append("等级 Lv.%d（已满级）· 掉落 ×%.2f" % [level, mul])
+	else:
+		var need := _pig_xp_need(id)
+		var now := mini(_pig_xp_now(id), need)
+		lines.append("等级 Lv.%d · 掉落 ×%.2f" % [level, mul])
+		lines.append("升级进度 %d/%d（再砸 %d 只）" % [now, need, maxi(0, need - now)])
 	var drops: Array = []
 	if _main != null and _main.has_method("pig_coin_drops"):
 		drops = _main.call("pig_coin_drops", t)

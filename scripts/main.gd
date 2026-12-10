@@ -190,6 +190,10 @@ var stamina_regen_bonus := 0.0
 var stamina_max_multiplier := 1.0 # 孤注一掷：体力上限倍率（0.6）
 var type_value_bonus: Dictionary = {} # 玻璃猎人：猪种 id → 收益倍率（{"glass": 3.0}）
 var unlocked_pig_ids: Array[String] = ["piggy"] # 每局开局只有粉猪；木纹猪/波点猪要在商店花钱解锁
+# —— 猪种等级（对齐原作 Bills Must Be Paid 的 Piggies 页）：砸得越多，这种猪越值钱 ——
+# 等级挂在"猪种"上而不是单只猪、也不是单局：跨局保留（写进 meta 存档）。
+var pig_levels: Dictionary = {} # 猪种 id → 等级（1 起）
+var pig_xp: Dictionary = {} # 猪种 id → 当前等级内已攒的经验（= 已砸碎只数）
 var type_value_penalty := 1.0 # 玻璃猎人：没被点名的猪种收益倍率（0.7）
 var light_hammer_off := false # 断臂求生：轻锤不再出伤害
 var heavy_hammer_multiplier := 1.0 # 断臂求生：重锤伤害倍率（2.0）
@@ -584,6 +588,14 @@ func load_meta() -> void:
 	if shop is Dictionary:
 		meta_shop = shop
 	tutorial_done = bool(cfg.get_value("meta", "tutorial_done", false))
+	var lv: Variant = cfg.get_value("meta", "pig_levels", {})
+	if lv is Dictionary:
+		for k in lv:
+			pig_levels[String(k)] = int(lv[k])
+	var xp: Variant = cfg.get_value("meta", "pig_xp", {})
+	if xp is Dictionary:
+		for k in xp:
+			pig_xp[String(k)] = int(xp[k])
 
 
 func save_meta() -> void:
@@ -596,6 +608,8 @@ func save_meta() -> void:
 	cfg.set_value("meta", "unlocked", meta_unlocked)
 	cfg.set_value("meta", "shop", meta_shop)
 	cfg.set_value("meta", "tutorial_done", tutorial_done)
+	cfg.set_value("meta", "pig_levels", pig_levels)
+	cfg.set_value("meta", "pig_xp", pig_xp)
 	cfg.save(META_PATH)
 
 
@@ -1191,6 +1205,77 @@ func pig_coin_count(t: Dictionary, gain: int) -> int:
 
 func pig_scale(t: Dictionary) -> float:
 	return float(t.get("scale", 1.0))
+
+
+# —— 猪种等级：经验 = 砸碎这种猪的只数；等级 → 掉落倍率 ——
+
+func pig_level_cfg() -> Dictionary:
+	var cfg: Variant = settings.get("pig_level", {})
+	return cfg if cfg is Dictionary else {}
+
+
+func pig_level_max() -> int:
+	return maxi(1, int(pig_level_cfg().get("max", 10)))
+
+
+func pig_level(id: String) -> int:
+	return clampi(int(pig_levels.get(id, 1)), 1, pig_level_max())
+
+
+## 从 level 升到 level+1 需要砸碎几只
+func pig_xp_need(level: int) -> int:
+	var cfg := pig_level_cfg()
+	return maxi(1, int(cfg.get("xp_base", 8)) + int(cfg.get("xp_step", 6)) * maxi(0, level - 1))
+
+
+## 当前等级内的进度 0~1（满级恒为 1）
+func pig_xp_ratio(id: String) -> float:
+	var level := pig_level(id)
+	if level >= pig_level_max():
+		return 1.0
+	return clampf(float(int(pig_xp.get(id, 0))) / float(pig_xp_need(level)), 0.0, 1.0)
+
+
+## 等级带来的掉落倍率：每级 +bonus_per_level
+func pig_level_mul(id: String) -> float:
+	var bonus := float(pig_level_cfg().get("bonus_per_level", 0.12))
+	return 1.0 + bonus * float(pig_level(id) - 1)
+
+
+func pig_label(id: String) -> String:
+	for t in settings.get("pig_types", []):
+		if String(t.get("id", "")) == id:
+			return String(t.get("label", id))
+	return id
+
+
+## 砸碎一只猪给这个猪种涨经验；升了级返回 true（调用方负责弹提示）
+func add_pig_xp(id: String, amount: int = 1) -> bool:
+	if amount <= 0 or id == "":
+		return false
+	var level := pig_level(id)
+	if level >= pig_level_max():
+		return false
+	var xp := int(pig_xp.get(id, 0)) + amount
+	var leveled := false
+	while level < pig_level_max() and xp >= pig_xp_need(level):
+		xp -= pig_xp_need(level)
+		level += 1
+		leveled = true
+	pig_levels[id] = level
+	pig_xp[id] = 0 if level >= pig_level_max() else xp
+	if leveled:
+		save_meta()
+	return leveled
+
+
+## 升级提示：砸猪时飘在猪头顶上方的一行绿字
+func pig_level_up_popup(id: String, at: Vector2) -> void:
+	var bonus_pct := roundi((pig_level_mul(id) - 1.0) * 100.0)
+	popups.append({"position": at + Vector2(0, -96), "life": 1.7,
+		"text": pig_label(id) + " 升到 Lv." + str(pig_level(id)) + " · 掉落 +" + str(bonus_pct) + "%",
+		"color": Color("#8fe08a"), "size": 24})
+	Sound.play("crit", 1.25, 0.8)
 
 
 ## 挥锤冷却倍率：还掉电费之后的一小段时间里锤得更快（支付奖励）。
@@ -2394,7 +2479,8 @@ func strike(point: Vector2, power := 1.0) -> void:
 				if gain > 0:
 					# 玻璃猎人：点名的猪种翻倍、其余打折 —— 这一局你要盯着某一类猪砸。
 					var type_mul := float(type_value_bonus.get(kind, type_value_penalty))
-					gain = roundi(float(gain) * earnings_multiplier * power * type_mul * build.income_multiplier())
+					# 猪种等级：这种猪砸得越多越值钱（跨局保留）
+					gain = roundi(float(gain) * earnings_multiplier * power * type_mul * build.income_multiplier() * pig_level_mul(kind))
 					if combo_count > 1:
 						gain += (combo_count - 1) * combo_bonus_per_hit
 						if earnings_multiplier > 1.0:
@@ -2429,6 +2515,8 @@ func strike(point: Vector2, power := 1.0) -> void:
 						spawn_balance_coin_flight(pig.position, gain, drop_coins)
 				broken += 1
 				build.progress("hunter", self) # 猎猪执照：击碎计数成长
+				if add_pig_xp(kind):
+					pig_level_up_popup(kind, pig.position)
 				spawn_particles(pig.position, kind, gain)
 				var pcolor := Color("#ffe092")
 				if gain < 0:
@@ -2526,7 +2614,7 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 	var gain := roll_pig_gain(pig.type) # 连锁击碎同样按档位随机掉落
 	var drop_coins := pig_coin_count(pig.type, gain)
 	if gain > 0:
-		gain = roundi(float(gain) * earnings_multiplier * build.income_multiplier())
+		gain = roundi(float(gain) * earnings_multiplier * build.income_multiplier() * pig_level_mul(kind))
 		if secondary:
 			gain += build.secondary_reward(self)
 		if combo_count > 1:
@@ -2552,6 +2640,8 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 			pig_income_total += gain
 			spawn_balance_coin_flight(pig.position, gain, drop_coins)
 	broken += 1
+	if add_pig_xp(kind):
+		pig_level_up_popup(kind, pig.position)
 	if tutorial_step == 2: # 新手引导：第一只猪碎了，收尾横幅展示入账金额
 		tutorial_step = 3
 		tutorial_t = 0.0

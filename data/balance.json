@@ -76,6 +76,8 @@
   "hammer_cursor": true,
   "watchers": 8,
 
+  "pig_level": { "xp_base": 8, "xp_step": 6, "max": 10, "bonus_per_level": 0.12 },
+
   "pig_coin_drops": {
     "piggy": [{"min": 2, "max": 4, "chance": 0.65, "coins": 3}, {"min": 5, "max": 8, "chance": 0.30, "coins": 5}, {"min": 15, "max": 28, "chance": 0.05, "coins": 8}],
     "wood": [{"min": 4, "max": 7, "chance": 0.58, "coins": 4}, {"min": 10, "max": 15, "chance": 0.34, "coins": 6}, {"min": 30, "max": 55, "chance": 0.08, "coins": 10}],
