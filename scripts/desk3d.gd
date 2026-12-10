@@ -25,6 +25,9 @@ var _desk_rect := Rect2()
 var _pen_rect := Rect2()
 var _cam: Camera3D
 var _bill_anchor := Vector3.ZERO
+var _sc := 1.0 # 桌沿/道具随桌深放大的系数，_build_scene 里算出来后存下来给杂物用
+var _pitch := PITCH # 实际使用的相机俯角（调试覆盖时会被改掉）
+var _clutter_anchors := {} # 杂物上的锚点（世界坐标）：目前只有烟灰缸里那支烟的烟头
 
 ## 酒馆木桌由深色木纹台面、胡桃木扶手、黄铜饰线、筹码与扑克牌组成。
 ## 猪活动区域保持开阔；装饰贴在台面上，不会挡住点击判定。
@@ -286,6 +289,7 @@ func _build_scene() -> void:
 	_cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	_cam.fov = FOV
 	var pitch := pitch_override if pitch_override > 0.0 else PITCH
+	_pitch = pitch
 	var dist := dist_override if dist_override > 0.0 else CAM_DIST
 	var fov := fov_override if fov_override > 0.0 else FOV
 	_cam.fov = fov
@@ -366,6 +370,7 @@ func _build_scene() -> void:
 	# 俯角越浅，同一屏幕矩形反投影出的世界尺度越大——桌沿/装饰尺寸必须跟着放大，
 	# 否则宽视野下 0.34m 的桌沿会显得过薄。
 	var sc := clampf(desk_d / 5.5, 1.0, 3.0)
+	_sc = sc
 	var thick: float = DESK_THICK * sc
 	# 墙贴着桌子后方 1.4m，踢脚线压在墙根
 	wall.position = Vector3(0.0, 0.6, desk_cz - desk_d / 2.0 - 1.7)
@@ -412,6 +417,7 @@ func _build_scene() -> void:
 
 	# 装饰沿桌沿内侧摆放；桌面物件保持缩小，给中央猪群留足活动空间。
 	_decorate(frame, sc) # 道具按实际桌沿摆放，桌面收进画幅后不会漂到桌外。
+	_build_clutter() # 颓废杂物：烟灰缸/空酒瓶/泡面桶/纸团/易拉罐，按屏幕坐标摆在猪活动区之外
 
 	# 四根结实的锥形木腿配深色脚套；降低桌高后腿部能进入当前画面。
 	var leg_h := -FLOOR_Y - thick + 0.1
@@ -633,3 +639,251 @@ func _build_pen(base: Vector3, parent: Node3D) -> void:
 	var clip := _plain_mat(Color("#c7a451"), 0.25, 0.75)
 	_add_cylinder(base, 0.025, 0.025, 0.72, barrel, parent, Vector3(0.20, 0.0, 1.02))
 	_add_cylinder(base + Vector3(0.31, 0.005, 0.16), 0.012, 0.026, 0.10, clip, parent, Vector3(0.20, 0.0, 1.02))
+
+
+# —— 桌面杂物：让这张桌子像主人公的窝 ——
+# 全部按**屏幕坐标**反投影摆位（_screen_to_desk），所以改相机/桌深也不会漂到猪身上。
+# 摆放原则：避开小猪活动区（x 270..1010）和 2D 钱堆那一排（y 168..258），
+# 只占桌面左右两条空档；尺寸按该处「1 像素 = 多少世界单位」换算，屏幕上的大小始终一致。
+
+func _surface_y() -> float:
+	# 深色台面（felt）的上表面高度：杂物节点整体抬到这个高度，物件才不会陷进桌里
+	return 0.0295 * _sc
+
+
+func _world_per_px(screen: Vector2) -> float:
+	return _screen_to_desk(screen).distance_to(_screen_to_desk(screen + Vector2(1.0, 0.0)))
+
+
+func _at(screen: Vector2) -> Vector3:
+	var p := _screen_to_desk(screen)
+	p.y = 0.0 # 杂物节点已经抬到台面高度，这里只给桌面内的水平位置
+	return p
+
+
+func _build_clutter() -> void:
+	var clutter := Node3D.new()
+	clutter.name = "Clutter"
+	# 相机俯角 62°，竖直方向在画面上会被压到 cos(俯角) ≈ 0.47 倍：
+	# 杂物节点整体在 y 上拉伸 1/cos 补回来，酒瓶/泡面桶才不会被压成矮罐子和扁饼。
+	# 节点内所有物件都按"底部贴着 y=0"来建，拉伸后仍然稳稳立在台面上。
+	clutter.scale = Vector3(1.0, 1.0 / cos(_pitch), 1.0)
+	clutter.position = Vector3(0.0, _surface_y(), 0.0)
+	add_child(clutter)
+	# 右侧：烟灰缸（主角道具）+ 散落的烟头 + 两个空酒瓶 + 泡面桶
+	var ember := _build_ashtray(Vector2(1105.0, 445.0), clutter)
+	_clutter_anchors["ember"] = clutter.position + Vector3(
+		ember.x * clutter.scale.x, ember.y * clutter.scale.y, ember.z * clutter.scale.z)
+	_add_butt_px(Vector2(1048.0, 398.0), 1.25, 32.0, clutter)
+	_add_butt_px(Vector2(1140.0, 530.0), -0.55, 30.0, clutter)
+	_add_butt_px(Vector2(1062.0, 500.0), 2.35, 28.0, clutter)
+	_build_bottle(Vector2(1160.0, 344.0), clutter, Color("#2e5a3b"), -0.45, true)
+	_build_bottle(Vector2(1068.0, 332.0), clutter, Color("#6a4a22"), 0.32, true)
+	_build_noodle_cup(Vector2(1118.0, 578.0), clutter, -0.55, true)
+	# 左侧：揉成团的废纸 + 捏扁的易拉罐 + 两张刮刮乐 + 一个烟头
+	_add_paper_ball(Vector2(126.0, 352.0), 17.0, 1.0, clutter)
+	_add_paper_ball(Vector2(182.0, 432.0), 14.0, 2.6, clutter)
+	_add_paper_ball(Vector2(116.0, 502.0), 15.0, 4.1, clutter)
+	_build_can(Vector2(186.0, 572.0), clutter, 0.5, Color("#9c3a2e"))
+	_build_ticket(Vector2(152.0, 300.0), clutter, -0.22)
+	_build_ticket(Vector2(196.0, 326.0), clutter, 0.34)
+	_add_butt_px(Vector2(214.0, 476.0), 0.9, 30.0, clutter)
+
+
+## 烟灰缸：深色缸体 + 金属缸沿 + 一层烟灰，缸里横七竖八压着四个烟头，
+## 缸沿上还架着一支没掐灭的（烟头朝外），返回它的烟头世界坐标给主场景画烟。
+func _build_ashtray(screen: Vector2, parent: Node3D) -> Vector3:
+	var base := _at(screen)
+	var s := _world_per_px(screen)
+	var r := 40.0 * s
+	var h := r * 0.26
+	var body := _plain_mat(Color("#2b3035"), 0.2, 0.25)
+	var rim := _plain_mat(Color("#8b929a"), 0.24, 0.65)
+	var ash := _plain_mat(Color("#57534d"), 0.95)
+	_add_cylinder(base + Vector3(0.0, h * 0.5, 0.0), r, r * 0.90, h, body, parent)
+	# 缸沿用一圈平顶金属盘做（比圆环更像真的缸沿：圆环被竖直拉伸后会变成一圈细铁丝）
+	_add_cylinder(base + Vector3(0.0, h + 0.002, 0.0), r, r, 0.004, rim, parent)
+	_add_cylinder(base + Vector3(0.0, h + 0.006, 0.0), r * 0.78, r * 0.78, 0.004, ash, parent)
+	var butt_y := h + 0.008 + 2.8 * s
+	_add_butt(base + Vector3(-r * 0.30, butt_y, -r * 0.22), 0.70, 32.0 * s, 2.8 * s, parent)
+	_add_butt(base + Vector3(r * 0.24, butt_y, r * 0.30), -1.10, 29.0 * s, 2.8 * s, parent)
+	_add_butt(base + Vector3(r * 0.06, butt_y, -r * 0.42), 2.20, 27.0 * s, 2.8 * s, parent)
+	_add_butt(base + Vector3(-r * 0.44, butt_y, r * 0.32), -0.30, 30.0 * s, 2.8 * s, parent)
+	# 架在缸沿上、还燃着的那支：过滤嘴压在缸里，烟头伸到缸外
+	var rest := base + Vector3(r * 0.56, h + 0.008 + 3.0 * s, -r * 0.10)
+	_add_butt(rest, 0.0, 58.0 * s, 3.0 * s, parent, true)
+	return rest + Vector3(58.0 * s * 0.45, 0.0, 0.0)
+
+
+## 一截烟头：橙色过滤嘴 + 白纸卷，lit=true 时带一截发红的烟灰
+func _add_butt(pos: Vector3, yaw: float, length: float, radius: float, parent: Node3D, lit := false) -> void:
+	var paper := _plain_mat(Color("#e6dfcf"), 0.85)
+	var filter := _plain_mat(Color("#c58a45"), 0.8)
+	var root := Node3D.new()
+	root.position = pos
+	root.rotation.y = yaw
+	parent.add_child(root)
+	_add_cylinder(Vector3(-length * 0.31, 0.0, 0.0), radius, radius, length * 0.38, filter, root, Vector3(0.0, 0.0, PI / 2.0))
+	_add_cylinder(Vector3(length * 0.11, 0.0, 0.0), radius, radius, length * 0.62, paper, root, Vector3(0.0, 0.0, PI / 2.0))
+	if lit:
+		var ember := _plain_mat(Color("#ff7a2e"), 0.7)
+		ember.emission_enabled = true
+		ember.emission = Color("#ff5a1a")
+		ember.emission_energy_multiplier = 2.4
+		_add_cylinder(Vector3(length * 0.45, 0.0, 0.0), radius * 1.06, radius * 1.06, length * 0.10, ember, root, Vector3(0.0, 0.0, PI / 2.0))
+
+
+func _add_butt_px(screen: Vector2, yaw: float, length_px: float, parent: Node3D) -> void:
+	var s := _world_per_px(screen)
+	_add_butt(_at(screen) + Vector3(0.0, 2.8 * s, 0.0), yaw, length_px * s, 2.8 * s, parent)
+
+
+## 空酒瓶：瓶身 + 瓶肩 + 瓶颈 + 瓶盖 + 一圈酒标；lying=true 时倒伏在桌上
+func _build_bottle(screen: Vector2, parent: Node3D, tint: Color, yaw: float, lying: bool) -> void:
+	var base := _at(screen)
+	var s := _world_per_px(screen)
+	var body_r := 12.0 * s
+	var body_h := 46.0 * s
+	var neck_r := 4.6 * s
+	var neck_h := 24.0 * s
+	var total := body_h + neck_h
+	var glass := _plain_mat(tint, 0.16, 0.2)
+	var label := _plain_mat(Color("#d6c9a4"), 0.8)
+	var cap := _plain_mat(Color("#b7a06a"), 0.35, 0.6)
+	var root := Node3D.new()
+	parent.add_child(root)
+	var holder := Node3D.new() # 瓶子几何从底到顶建在 0..total，再整体下移半个瓶高，绕中心转
+	holder.position = Vector3(0.0, -total * 0.5, 0.0)
+	root.add_child(holder)
+	_add_cylinder(Vector3(0.0, body_h * 0.5, 0.0), body_r, body_r, body_h, glass, holder)
+	_add_cylinder(Vector3(0.0, body_h + neck_h * 0.20, 0.0), neck_r, body_r, neck_h * 0.40, glass, holder)
+	_add_cylinder(Vector3(0.0, body_h + neck_h * 0.65, 0.0), neck_r, neck_r, neck_h * 0.50, glass, holder)
+	_add_cylinder(Vector3(0.0, body_h + neck_h * 0.95, 0.0), neck_r * 1.15, neck_r * 1.15, neck_h * 0.10, cap, holder)
+	_add_cylinder(Vector3(0.0, body_h * 0.42, 0.0), body_r * 1.03, body_r * 1.03, body_h * 0.36, label, holder)
+	if lying:
+		root.rotation = Vector3(0.0, yaw, PI / 2.0)
+		root.position = base + Vector3(0.0, body_r, 0.0)
+	else:
+		root.rotation.y = yaw
+		root.position = base + Vector3(0.0, total * 0.5, 0.0)
+
+
+## 泡面桶：纸桶 + 红色腰封 + 桶里残留的面汤；lying=true 时侧翻在桌上，叉子掉在一边。
+## （不立着放：相机俯角大、物件又靠画面边缘，竖直的东西在画面上会外倾四十多度，像要倒下。）
+func _build_noodle_cup(screen: Vector2, parent: Node3D, yaw: float, lying: bool) -> void:
+	var base := _at(screen)
+	var s := _world_per_px(screen)
+	var top_r := 21.0 * s
+	var bot_r := 15.0 * s
+	var h := 38.0 * s
+	var cup := _plain_mat(Color("#e4ded0"), 0.62)
+	var band := _plain_mat(Color("#b3382c"), 0.6)
+	var soup := _plain_mat(Color("#8a6a35"), 0.4)
+	var fork := _plain_mat(Color("#e8e6e0"), 0.3, 0.2)
+	var root := Node3D.new()
+	parent.add_child(root)
+	var holder := Node3D.new()
+	holder.position = Vector3(0.0, -h * 0.5, 0.0)
+	root.add_child(holder)
+	_add_cylinder(Vector3(0.0, h * 0.5, 0.0), top_r, bot_r, h, cup, holder)
+	# 腰封贴着桶身锥度走，不然会像套了个大环
+	var band_top := bot_r + (top_r - bot_r) * 0.70
+	var band_bot := bot_r + (top_r - bot_r) * 0.40
+	_add_cylinder(Vector3(0.0, h * 0.55, 0.0), band_top * 1.02, band_bot * 1.02, h * 0.30, band, holder)
+	_add_cylinder(Vector3(0.0, h * 0.99, 0.0), top_r * 0.90, top_r * 0.90, 0.006, soup, holder)
+	if lying:
+		root.rotation = Vector3(0.0, yaw, PI / 2.0)
+		root.position = base + Vector3(0.0, (top_r + bot_r) * 0.46, 0.0)
+		# 叉子平躺在旁边
+		_add_cylinder(base + Vector3(top_r * 1.5, 2.2 * s, top_r * 0.9), 2.0 * s, 2.0 * s, 46.0 * s, fork, parent, Vector3(0.0, yaw + 0.9, PI / 2.0))
+	else:
+		root.rotation.y = yaw
+		root.position = base + Vector3(0.0, h * 0.5, 0.0)
+
+
+## 揉成团的废纸：低面数球 + 每个顶点随机抖动 + 每面独立法线（平直着色），
+## 才有纸被揉皱后那种"一块亮一块暗"的棱角；用光滑球看起来像一颗鸡蛋。
+func _add_paper_ball(screen: Vector2, radius_px: float, seed: float, parent: Node3D) -> void:
+	var base := _at(screen)
+	var s := _world_per_px(screen)
+	var r := radius_px * s
+	var mat := _plain_mat(Color("#d9d2c2"), 0.92)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED # 手搓网格的绕序不一定对，双面渲染兜底
+	const RINGS := 4
+	const SEGS := 6
+	var pts: Array[Vector3] = []
+	for ring in range(RINGS + 1):
+		var phi := PI * float(ring) / float(RINGS)
+		for seg in range(SEGS):
+			var theta := TAU * float(seg) / float(SEGS) + (PI / float(SEGS) if ring % 2 == 1 else 0.0)
+			var jitter := 0.74 + 0.52 * absf(sin(seed * 12.9898 + float(ring * SEGS + seg) * 78.233))
+			pts.append(Vector3(sin(phi) * cos(theta), cos(phi), sin(phi) * sin(theta)) * r * jitter)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ring in range(RINGS):
+		for seg in range(SEGS):
+			var a := pts[ring * SEGS + seg]
+			var b := pts[ring * SEGS + (seg + 1) % SEGS]
+			var c := pts[(ring + 1) * SEGS + seg]
+			var d := pts[(ring + 1) * SEGS + (seg + 1) % SEGS]
+			_add_flat_tri(st, a, c, b)
+			_add_flat_tri(st, b, c, d)
+	var node := MeshInstance3D.new()
+	node.mesh = st.commit()
+	node.material_override = mat
+	node.position = base + Vector3(0.0, r * 0.72, 0.0)
+	node.rotation = Vector3(seed * 0.4, seed * 1.9, seed * 0.3)
+	parent.add_child(node)
+
+
+## 往 SurfaceTool 里加一个平直着色的三角形：三个顶点各写一遍同一个面法线
+func _add_flat_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
+	var n := (b - a).cross(c - a)
+	if n.length_squared() < 0.0000001:
+		return
+	n = n.normalized()
+	if n.dot(a + b + c) < 0.0: # 法线朝里就翻过来，保证每面都朝外受光
+		n = -n
+	for v in [a, b, c]:
+		st.set_normal(n)
+		st.add_vertex(v)
+
+
+## 捏扁后倒伏的易拉罐
+func _build_can(screen: Vector2, parent: Node3D, yaw: float, tint: Color) -> void:
+	var base := _at(screen)
+	var s := _world_per_px(screen)
+	var r := 11.0 * s
+	var h := 38.0 * s
+	var body := _plain_mat(tint, 0.3, 0.45)
+	var metal := _plain_mat(Color("#b9bcc0"), 0.28, 0.7)
+	var root := Node3D.new()
+	root.position = base + Vector3(0.0, r * 0.76, 0.0)
+	root.rotation = Vector3(0.0, yaw, PI / 2.0)
+	root.scale = Vector3(0.74, 1.0, 1.0) # 沿世界竖直方向压扁：罐身被捏过
+	parent.add_child(root)
+	_add_cylinder(Vector3.ZERO, r, r, h, body, root)
+	_add_cylinder(Vector3(0.0, h * 0.5, 0.0), r * 1.02, r * 1.02, h * 0.08, metal, root)
+	_add_cylinder(Vector3(0.0, -h * 0.5, 0.0), r * 1.02, r * 1.02, h * 0.08, metal, root)
+
+
+## 一张刮刮乐：米色票面 + 票头一道红条 + 一块刮开的银灰涂层
+func _build_ticket(screen: Vector2, parent: Node3D, yaw: float) -> void:
+	var base := _at(screen)
+	var s := _world_per_px(screen)
+	var w := 48.0 * s
+	var d := 28.0 * s
+	_add_box(base + Vector3(0.0, 0.004, 0.0), Vector3(w, 0.006, d), _plain_mat(Color("#d9cfae"), 0.85), yaw, parent)
+	var off := w * 0.12
+	_add_box(base + Vector3(off * cos(yaw), 0.008, -off * sin(yaw)), Vector3(w * 0.62, 0.004, d * 0.5),
+		_plain_mat(Color("#8d9299"), 0.35, 0.55), yaw, parent)
+	var head := -d * 0.32
+	_add_box(base + Vector3(head * sin(yaw), 0.008, head * cos(yaw)), Vector3(w * 0.92, 0.004, d * 0.16),
+		_plain_mat(Color("#b3382c"), 0.7), yaw, parent)
+
+
+## 杂物锚点在游戏画面里的位置（主场景拿它画烟）
+func clutter_anchor_screen(anchor: String) -> Vector2:
+	if _cam == null or not _clutter_anchors.has(anchor):
+		return Vector2.INF
+	return _cam.unproject_position(_clutter_anchors[anchor])

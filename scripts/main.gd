@@ -4060,6 +4060,22 @@ func draw_desk() -> void:
 	draw_set_transform(Vector2.ZERO)
 
 
+## 烟灰缸里那支没掐灭的烟：往上飘一缕淡烟。画在 3D 桌面上方、和桌子同一层视差，
+## 所以桌子跟着手部微移时烟也一起动，不会从烟头上飘走。
+func draw_desk_smoke() -> void:
+	if desk3d == null:
+		return
+	var origin := desk3d.clutter_anchor_screen("ember")
+	if origin == Vector2.INF:
+		return
+	for i in range(16):
+		var t := fmod(elapsed * 0.18 + float(i) / 16.0, 1.0) # 0 = 刚从烟头冒出来，1 = 飘散
+		var rise := t * 130.0
+		var sway := sin(elapsed * 0.8 + t * 5.5) * (3.0 + t * 18.0)
+		var alpha := (1.0 - t) * (1.0 - t) * 0.26
+		draw_circle(Vector2(origin.x + sway, origin.y - rise), 2.5 + t * 10.0, Color(0.82, 0.83, 0.86, alpha))
+
+
 func draw_table_chip_stack(center: Vector2, face: Color, count: int) -> void:
 	for i in range(count):
 		var c := center + Vector2(0, -float(i) * 6.0)
@@ -4259,6 +4275,7 @@ func _draw() -> void:
 	if _gamble_stage_active():
 		draw_watchers() # 桌后黑影，和普通回合同一层
 		draw_desk() # 敲猪的原木桌：赌局就在这张桌上完成
+		draw_desk_smoke() # 烟灰缸那缕烟
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		draw_gamble_stage()
 		if gamble_state == "ready":
@@ -4270,6 +4287,7 @@ func _draw() -> void:
 		return
 	draw_watchers() # 桌后那排黑影：画在桌子之前，才像"站在你身后看着"
 	draw_desk() # 桌面先铺，后面的 HUD / 猪 / 卡片都在它上面
+	draw_desk_smoke() # 烟灰缸那缕烟：跟桌子同一层视差
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE) # 背景层结束，恢复默认变换
 	if intro_open:
 		draw_intro()
