@@ -35,6 +35,7 @@ var _pigs: Array = []
 var _tooltip: PanelContainer
 var _tip_title: Label
 var _tip_desc: Label
+var _header_nodes: Array = [] # 顶部标题与说明：介绍卡打开时先藏起来，别从弹窗标题后面透出来
 const XP_BAR_WIDTH := 62.0
 const XP_BAR_HEIGHT := 5.0
 
@@ -56,9 +57,36 @@ func _ready() -> void:
 	_silhouette_mat.metallic_specular = 0.25
 
 	close_button.pressed.connect(close_panel)
+	panel.gui_input.connect(_on_panel_input)
+	# 全屏底板和 3D 视口容器默认会吞鼠标：让它们透传，点击才能落到 panel 上点开猪的介绍
+	for node_name in ["Background", "ShelfViewport"]:
+		var pass_through := panel.get_node_or_null(node_name) as Control
+		if pass_through != null:
+			pass_through.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_header()
 	_build_tooltip()
 	_build_shelf()
+
+
+## 点某只猪 → 弹介绍卡（复用解锁那套弹窗的 open_detail）
+func _on_panel_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed \
+			and event.button_index == MOUSE_BUTTON_LEFT:
+		var mp: Vector2 = event.position
+		for entry: Dictionary in _pigs:
+			if (entry["rect"] as Rect2).has_point(mp):
+				_open_detail(String(entry["id"]))
+				return
+
+
+func _open_detail(id: String) -> void:
+	if _main == null:
+		return
+	var layer := _main.get_node_or_null("PigUnlockLayer")
+	if layer != null and layer.has_method("open_detail"):
+		if _tooltip != null:
+			_tooltip.visible = false
+		layer.call("open_detail", id)
 
 
 ## 标题 + 说明文字（代码建，省得在 tscn 里逐个配字体）
@@ -75,8 +103,9 @@ func _build_header() -> void:
 	if _font != null:
 		title.add_theme_font_override("font", _font)
 	panel.add_child(title)
+	_header_nodes.append(title)
 	var hint := Label.new()
-	hint.text = "鼠标移到小猪上查看 HP、等级与金币掉落 · 砸得越多等级越高、掉得越多 · 未解锁的是黑色剪影，去商店购买后点亮"
+	hint.text = "点击小猪查看介绍 · 鼠标移上去看 HP、等级与金币掉落 · 砸得越多等级越高、掉得越多 · 未解锁的是黑色剪影，去商店购买后点亮"
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint.add_theme_font_size_override("font_size", 15)
 	hint.add_theme_color_override("font_color", Color(0.79, 0.66, 0.47))
@@ -87,6 +116,7 @@ func _build_header() -> void:
 	if _font != null:
 		hint.add_theme_font_override("font", _font)
 	panel.add_child(hint)
+	_header_nodes.append(hint)
 
 
 ## 把所有猪种摆上货架：6 个隔间（三层 × 左右）按顺序填，多的塞进前面的隔间。
@@ -518,6 +548,17 @@ func _tip_text(entry: Dictionary) -> Array:
 
 func _process(_delta: float) -> void:
 	if _tooltip == null or not panel.visible:
+		return
+	# 介绍卡开着时别在它下面再画悬停提示；图鉴自己的标题也先藏起来
+	var detail_open := false
+	if _main != null:
+		var detail := _main.get_node_or_null("PigUnlockLayer")
+		if detail != null and detail.has_method("is_panel_open"):
+			detail_open = bool(detail.call("is_panel_open"))
+	for node in _header_nodes:
+		(node as Control).visible = not detail_open
+	if detail_open:
+		_tooltip.visible = false
 		return
 	var mouse := panel.get_local_mouse_position()
 	var hit: Dictionary = {}

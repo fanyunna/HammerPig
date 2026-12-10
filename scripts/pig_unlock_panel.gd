@@ -1,9 +1,12 @@
 extends CanvasLayer
-## 猪解锁庆祝弹窗：买下某只猪后弹出，对齐原作《Bills Must Be Paid》的「XX 已解锁！」画面。
+## 猪介绍卡 / 解锁庆祝弹窗，对齐原作《Bills Must Be Paid》的「XX 已解锁！」画面。
+## 两种进法，共用同一套版式：
+##   open_for(id)   —— 商店买下某只猪后的庆祝画面（标题「XX 已解锁！」，按钮「继续」）；
+##   open_detail(id) —— 图鉴里点开某只猪的介绍卡（标题「XX Lv.N」，未解锁的是黑影 + ？？？，按钮「关闭」）。
 ## 布局（1280×800 逻辑分辨率）：
-##   顶部金色大标题 → 左侧 3D 猪（缓慢摆动）+ 放射光 → 右侧「HP / 等级 / 金币」卡 + 描述卡 → 底部「继续」。
+##   顶部金色大标题 → 左侧 3D 猪（缓慢摆动）+ 放射光 → 右侧「HP / 等级 / 金币」卡 + 描述卡 → 底部按钮。
 ## UI 全部由代码创建，scenes/main.tscn 里只有 CanvasLayer + 一个全屏 Control（UnlockPanel）。
-## 打开：shop_panel.gd 的 buy_pig() 成功后调用 open_for(id)。关闭：「继续」按钮 / Esc / 回车 / 空格。
+## 关闭：按钮 / Esc / 回车 / 空格。
 
 const Pig3DScript := preload("res://scripts/pig3d.gd")
 
@@ -56,6 +59,7 @@ var _pivot: Node3D
 var _env: Environment
 var _key: DirectionalLight3D
 var _rim: DirectionalLight3D
+var _silhouette_mat: StandardMaterial3D
 var _pig: Node3D = null
 var _title: Label
 var _stat_box: VBoxContainer
@@ -294,9 +298,16 @@ func _coin_drops(t: Dictionary) -> Array:
 	return []
 
 
+func _is_unlocked(id: String) -> bool:
+	if _main == null:
+		return true
+	var unlocked: Variant = _main.get("unlocked_pig_ids")
+	return unlocked is Array and (unlocked as Array).has(id)
+
+
 # ---- 内容 ----
 
-func _build_pig(t: Dictionary) -> void:
+func _build_pig(t: Dictionary, silhouette := false) -> void:
 	if _pig != null and is_instance_valid(_pig):
 		_pig.queue_free()
 	_pig = Pig3DScript.make_display_model(t)
@@ -307,6 +318,23 @@ func _build_pig(t: Dictionary) -> void:
 	var s: float = PIG_TARGET_HEIGHT / h
 	_pig.scale = Vector3.ONE * s
 	_pig.position = -(aabb.position + aabb.size * 0.5) * s
+	if silhouette:
+		# 未解锁的猪压成黑色剪影（与图鉴里一致），细节全靠轮廓光勾出来
+		if _silhouette_mat == null:
+			_silhouette_mat = StandardMaterial3D.new()
+			_silhouette_mat.albedo_color = Color(0.015, 0.012, 0.012)
+			_silhouette_mat.roughness = 0.62
+			_silhouette_mat.metallic = 0.0
+			_silhouette_mat.metallic_specular = 0.25
+		for mi in _pig.find_children("*", "MeshInstance3D", true, false):
+			var mesh := mi as MeshInstance3D
+			if mesh != null:
+				mesh.material_override = _silhouette_mat
+		_env.ambient_light_energy = 0.80
+		_key.light_energy = 1.30
+		_rim.light_energy = 2.20
+		_t = 0.0
+		return
 	# 深色釉面（黑金猪）在暗背景上要额外补环境光与轮廓光，否则只剩一团黑
 	var dark: bool = Color(String(t.get("color", "#f2999b"))).get_luminance() < 0.12
 	_env.ambient_light_energy = 1.30 if dark else 0.80
@@ -344,7 +372,7 @@ func _visible_aabb(node: Node3D) -> AABB:
 	return result
 
 
-func _fill_stats(t: Dictionary, id: String) -> void:
+func _fill_stats(t: Dictionary, id: String, unlocked := true) -> void:
 	# 先摘出布局再释放：queue_free 要等帧末才生效，旧行会继续把卡片撑高一截
 	for child in _stat_box.get_children():
 		_stat_box.remove_child(child)
@@ -353,17 +381,22 @@ func _fill_stats(t: Dictionary, id: String) -> void:
 	var hp_row := HBoxContainer.new()
 	hp_row.add_theme_constant_override("separation", 14)
 	hp_row.add_child(_make_label("HP", 24, COLOR_TEXT_GOLD))
-	hp_row.add_child(_make_label(str(int(t.get("hp", 2))), 34, COLOR_TEXT_LIGHT))
+	hp_row.add_child(_make_label(
+		str(int(t.get("hp", 2))) if unlocked else "？", 34, COLOR_TEXT_LIGHT))
 	_stat_box.add_child(hp_row)
 
 	var lv_row := HBoxContainer.new()
 	lv_row.add_theme_constant_override("separation", 14)
 	lv_row.add_child(_make_label("等级", 24, COLOR_TEXT_GOLD))
 	lv_row.add_child(_make_label(
-		"Lv.%d · 掉落 ×%.2f" % [_pig_level(id), _pig_level_mul(id)], 22, COLOR_TEXT_LIGHT))
+		("Lv.%d · 掉落 ×%.2f" % [_pig_level(id), _pig_level_mul(id)]) if unlocked else "未解锁",
+		22, COLOR_TEXT_LIGHT))
 	_stat_box.add_child(lv_row)
 
 	_stat_box.add_child(_make_label("金币", 24, COLOR_TEXT_GOLD))
+	if not unlocked:
+		_stat_box.add_child(_make_label("？", 22, COLOR_TEXT_LIGHT))
+		return
 	var drops := _coin_drops(t)
 	if drops.is_empty():
 		_stat_box.add_child(_make_label("固定 ¥" + str(int(t.get("value", 10))), 22, COLOR_TEXT_LIGHT))
@@ -385,19 +418,44 @@ func _fill_stats(t: Dictionary, id: String) -> void:
 
 # ---- 开 / 关 ----
 
+## 买下某只猪后的庆祝画面：「XX 已解锁！」
 func open_for(id: String) -> void:
+	_show(id, true)
+
+
+## 图鉴里点开某只猪的介绍卡：已解锁的给完整信息，未解锁的是黑影 + ？？？ + 解锁价
+func open_detail(id: String) -> void:
+	_show(id, false)
+
+
+func _show(id: String, is_unlock: bool) -> void:
 	var t := _pig_type(id)
 	if t.is_empty():
 		return
-	_build_pig(t)
-	_title.text = String(t.get("label", id)) + "已解锁！"
-	_fill_stats(t, id)
-	_desc_label.text = String(t.get("desc", "这只猪还没写介绍。"))
+	var unlocked := _is_unlocked(id)
+	_build_pig(t, not unlocked)
+	var label := String(t.get("label", id))
+	if is_unlock:
+		_title.text = label + "已解锁！"
+	elif unlocked:
+		_title.text = "%s Lv.%d" % [label, _pig_level(id)]
+	else:
+		_title.text = "？？？"
+	_fill_stats(t, id, unlocked)
+	if unlocked:
+		_desc_label.text = String(t.get("desc", "这只猪还没写介绍。"))
+	else:
+		var price := int(t.get("unlock_price", 0))
+		_desc_label.text = ("这只猪还没解锁。\n去商店花 ¥%d 买下它，它就会出现在猪群里。" % price) \
+			if price > 0 else "这只猪默认拥有，不需要购买。"
+	_continue.text = "继续" if is_unlock else "关闭"
+	_title.add_theme_color_override(
+		"font_color", COLOR_TEXT_GOLD if unlocked else Color(0.62, 0.57, 0.50))
 	_closing = false
 	_panel.visible = true
 	_panel.modulate.a = 1.0
 	_play_intro()
-	Sound.play("win")
+	Sound.play("win" if is_unlock else "card")
 
 
 func _play_intro() -> void:
@@ -414,7 +472,7 @@ func _play_intro() -> void:
 	_continue.modulate.a = 0.0
 
 	_tween = create_tween().set_parallel(true)
-	_tween.tween_property(_dim, "color:a", 0.86, 0.22)
+	_tween.tween_property(_dim, "color:a", 0.93, 0.22)
 	_tween.tween_property(_title, "modulate:a", 1.0, 0.26).set_delay(0.04)
 	_tween.tween_property(_title, "position:y", _title_y, 0.30) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.04)
