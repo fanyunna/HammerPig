@@ -21,6 +21,9 @@ const SHORTLOG_ASSET := "res://assets/models/pig_short_log.glb" # 短圆木猪�
 const SHORTLOG_ALBEDO := "res://assets/models/pig_short_log_albedo.webp" # 短圆木猪自带 albedo（木纹+怒眉+眼鼻）
 const PINK2_ASSET := "res://assets/models/pig_pink2.glb" # 新粉猪：原 GLB Draco 100万面，减面到 3万面；自带粉色贴图+怒眉五官，替代旧粉猪雕塑
 const PINK2_ALBEDO := "res://assets/models/pig_pink2_albedo.webp" # 新粉猪自带 albedo（粉色+怒眉+眼鼻）
+## 新粉猪贴图的染色系数（乘在贴图上）。贴图原色偏白（约 #e9cddb），什么都不乘会淡得发白；
+## 乘这一层淡粉就是"一眼看得出是粉色、但不发红"。想整体调粉猪的粉度只改这一行。
+const PINK2_TINT := Color(1.0, 0.88, 0.90)
 const BLUE_ASSET := "res://assets/models/pig_blue.glb" # 蓝猪：原 GLB Draco 100万面，减面到 3万面；自带灰蓝贴图+怒眉五官，保留原色
 const BLUE_ALBEDO := "res://assets/models/pig_blue_albedo.webp" # 蓝猪自带 albedo（灰蓝+粉鼻粉耳）
 const WINGED_ASSET := "res://assets/models/pig_winged.glb" # 翅膀猪：原 GLB Draco 5万面，减面到 3万面；自带奶油白贴图+白翅膀，保留原色
@@ -662,7 +665,15 @@ func apply_type(t: Dictionary) -> void:
 		"piggy":
 			# 新粉猪走独立雕塑 _pink2_mat（自带贴图），这里保持 _body_mat 无贴图即可；
 			# 普通粉猪若因 asset_variant=green 等特殊路径回到主雕塑，则仍用旧粉色贴图。
-			if not use_pink2:
+			if use_pink2:
+				# 关键：_pink2_mat 用的是贴图原色，albedo_color 只能乘一层淡粉染色（PINK2_TINT）。
+				# update_visual 每帧都会拿 _base_color 覆盖各独立雕塑的 albedo_color，
+				# 这里若留着配置里的 #f2999b，粉色贴图就会再乘一层三文鱼粉 —— 整只猪红得发艳。
+				_base_color = PINK2_TINT
+				_hurt_color = Color(PINK2_TINT.r * 0.72, PINK2_TINT.g * 0.72, PINK2_TINT.b * 0.72)
+				if _pink2_mat != null: # 展示模型（解锁弹窗/图鉴）不走 update_visual，这里直接写一次
+					_pink2_mat.albedo_color = _base_color
+			else:
 				if _pink_tex == null:
 					_pink_tex = load(PINK_ALBEDO) as Texture2D
 				tex = _pink_tex
