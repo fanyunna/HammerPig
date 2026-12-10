@@ -3,6 +3,7 @@
 [ext_resource type="Script" uid="uid://ndtwhloc4o6p" path="res://scripts/main.gd" id="1"]
 [ext_resource type="Script" path="res://scripts/shop_panel.gd" id="2_shop"]
 [ext_resource type="PackedScene" uid="uid://ct3cgtul6xw3g" path="res://scenes/PropShop.tscn" id="3_shop"]
+[ext_resource type="Script" path="res://scripts/pigdex_panel.gd" id="4_dex"]
 
 [node name="HammerPig" type="Node2D" unique_id=1323280961]
 script = ExtResource("1")
@@ -105,3 +106,53 @@ grow_horizontal = 0
 grow_vertical = 0
 theme_override_font_sizes/font_size = 22
 text = "继续"
+
+[node name="PigdexLayer" type="CanvasLayer" parent="."]
+layer = 11
+script = ExtResource("4_dex")
+
+[node name="PigdexPanel" type="Control" parent="PigdexLayer"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Background" type="ColorRect" parent="PigdexLayer/PigdexPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.07, 0.06, 0.05, 1)
+
+[node name="ShelfViewport" type="SubViewportContainer" parent="PigdexLayer/PigdexPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+stretch = true
+
+[node name="Viewport" type="SubViewport" parent="PigdexLayer/PigdexPanel/ShelfViewport"]
+own_world_3d = true
+size = Vector2i(1280, 800)
+
+[node name="PropShop" parent="PigdexLayer/PigdexPanel/ShelfViewport/Viewport" instance=ExtResource("3_shop")]
+
+[node name="CloseButton" type="Button" parent="PigdexLayer/PigdexPanel"]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -136.0
+offset_top = 40.0
+offset_right = -36.0
+offset_bottom = 84.0
+grow_horizontal = 0
+theme_override_font_sizes/font_size = 20
+text = "关闭"
