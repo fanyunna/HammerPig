@@ -189,7 +189,7 @@ var stamina_regen_bonus := 0.0
 # --- 代价型构筑卡：改变打法，而不是只把数字调大 ---
 var stamina_max_multiplier := 1.0 # 孤注一掷：体力上限倍率（0.6）
 var type_value_bonus: Dictionary = {} # 玻璃猎人：猪种 id → 收益倍率（{"glass": 3.0}）
-var unlocked_pig_ids: Array[String] = ["piggy"] # 每局开局只有粉猪；木纹猪/波点猪要在商店花钱解锁
+var unlocked_pig_ids: Array[String] = ["piggy"] # 每局开局只有粉猪；其余猪种要在商店花钱解锁
 # —— 猪种等级（对齐原作 Bills Must Be Paid 的 Piggies 页）：砸得越多，这种猪越值钱 ——
 # 等级挂在"猪种"上而不是单只猪、也不是单局：跨局保留（写进 meta 存档）。
 var pig_levels: Dictionary = {} # 猪种 id → 等级（1 起）
