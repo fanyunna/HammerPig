@@ -366,7 +366,15 @@ func buy_pig(id: String) -> void:
 	var lbl: Label = _pig_tag_labels.get(id)
 	if lbl != null:
 		lbl.text = "已解锁"
-	_show_toast("已解锁「" + name + "」！之后会加入猪群")
+	# 买完弹「XX 已解锁！」庆祝画面（原作那套）；拿不到面板就退回文字提示
+	if _toast != null:
+		_toast.visible = false
+		_toast_timer = 0.0
+	var unlock_layer := _main.get_node_or_null("PigUnlockLayer")
+	if unlock_layer != null and unlock_layer.has_method("open_for"):
+		unlock_layer.call("open_for", id)
+	else:
+		_show_toast("已解锁「" + name + "」！之后会加入猪群")
 
 
 func _process(_delta: float) -> void:

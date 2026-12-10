@@ -4,6 +4,7 @@
 [ext_resource type="Script" path="res://scripts/shop_panel.gd" id="2_shop"]
 [ext_resource type="PackedScene" uid="uid://ct3cgtul6xw3g" path="res://scenes/PropShop.tscn" id="3_shop"]
 [ext_resource type="Script" path="res://scripts/pigdex_panel.gd" id="4_dex"]
+[ext_resource type="Script" path="res://scripts/pig_unlock_panel.gd" id="5_unlock"]
 
 [node name="HammerPig" type="Node2D" unique_id=1323280961]
 script = ExtResource("1")
@@ -156,3 +157,17 @@ offset_bottom = 84.0
 grow_horizontal = 0
 theme_override_font_sizes/font_size = 20
 text = "关闭"
+
+[node name="PigUnlockLayer" type="CanvasLayer" parent="."]
+layer = 12
+script = ExtResource("5_unlock")
+
+[node name="UnlockPanel" type="Control" parent="PigUnlockLayer"]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 0
