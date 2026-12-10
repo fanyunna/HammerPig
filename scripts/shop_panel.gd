@@ -1,15 +1,15 @@
 extends CanvasLayer
 ## 全屏商店总面板（ShopPanel）；入口已并入主场景顶栏「商店」（见 main.gd 的 SHOP_NAV_RECT）。
-## 顶部标签固定顺序：存钱罐、道具商店，默认选中「道具商店」，选中标签黄色高亮。
+## 顶部标签固定顺序：存钱罐、道具商店，默认选中「存钱罐」，选中标签黄色高亮。
 ## 两个完全独立的页面，各自持有独立的 PropShop 实例（SubViewport + 独立 3D 世界）：
-## 样式相同的货架 + 相同黑色背景；道具仅在道具商店页，存钱罐页货架为空。
+## 样式相同的货架 + 相同黑色背景；买猪单独一个界面——6 只猪只在存钱罐页，道具只在道具商店页。
 ## 关闭方式：顶栏「商店」再点一次、右下角「继续」按钮、Esc / T 键。
-## 道具商店页左侧 6 只猪可点击购买解锁：扣 main.score、写 unlocked_pig_ids，
+## 存钱罐页左侧 6 只猪可点击购买解锁：扣 main.score、写 unlocked_pig_ids，
 ## 解锁后加入猪群刷新；价格/提示用 balance.json 的 unlock_price，开局只有粉猪。
 
 enum Tab { PIGGY_BANK, PROP_SHOP }
 
-# ---- 道具商店页左货架：6 种新猪陈列（复用游戏里完整猪模型，自带原色贴图） ----
+# ---- 存钱罐页左货架：6 种新猪陈列（复用游戏里完整猪模型，自带原色贴图） ----
 const Pig3DScript := preload("res://scripts/pig3d.gd")
 # 三层 × 每层两只；id 取自 data/balance.json 的 pig_types
 const PIG_SHELF_LAYOUT := [
@@ -85,8 +85,13 @@ func _ready() -> void:
 	tab_piggy_bank.pressed.connect(_select_tab.bind(Tab.PIGGY_BANK))
 	tab_prop_shop.pressed.connect(_select_tab.bind(Tab.PROP_SHOP))
 
-	# 页面道具分工：道具商店页右侧留技能道具（ShelfRight），左侧原存钱罐货架撤掉换成 6 种新猪陈列；
-	# 存钱罐页只留左侧存钱罐（ShelfLeft）。
+	# 页面分工（买猪单独一个界面）：
+	# - 存钱罐页：只放 6 种新猪陈列（可点击购买），原来的三个旧存钱罐模型和右货架都撤掉；
+	# - 道具商店页：只留右侧技能道具（ShelfRight），左货架空着。
+	var piggy_shelf_left: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/ShelfLeft")
+	if piggy_shelf_left:
+		piggy_shelf_left.queue_free()
 	var piggy_shelf_right: Node3D = get_node_or_null(
 		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/ShelfRight")
 	if piggy_shelf_right:
@@ -95,17 +100,17 @@ func _ready() -> void:
 		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfLeft")
 	if props_shelf_left:
 		props_shelf_left.queue_free()
-	_build_prop_pig_shelf()
+	_build_pig_shelf()
 
-	_select_tab(Tab.PROP_SHOP) # 默认选中「道具商店」
+	_select_tab(Tab.PIGGY_BANK) # 默认选中「存钱罐」：打开商店就能看到可买的猪
 	_build_tooltip()
 	call_deferred("_build_price_tags") # 等子场景都就绪后再按投影定位价格牌
 
 
-## 道具商店页左半货架：把 6 种新猪按三层×两只摆上去，复用游戏内的完整猪模型（自带原色贴图）。
-func _build_prop_pig_shelf() -> void:
+## 存钱罐页左半货架：把 6 种新猪按三层×两只摆上去，复用游戏内的完整猪模型（自带原色贴图）。
+func _build_pig_shelf() -> void:
 	var prop_shop: Node3D = get_node_or_null(
-		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop")
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy")
 	if prop_shop == null:
 		return
 	# 读 balance.json 的 pig_types，按 id 取每种猪的配置
@@ -202,31 +207,31 @@ const TAG_BOARD_Y_DROP := 0.06 # 板面顶往下约半块板厚 = 横板竖直�
 const TAG_BOARD_Y := [0.25, -0.46, -1.22] # 三层板面顶（与 PIG_SHELF_BOARD_Y 一致）
 
 ## 按原作样式：每件商品所在层的隔板前沿横板上贴一块深色小牌，浅色字标购买价。
-## 价格牌挂在道具页（SubViewportContainer 子节点），切到存钱罐页会自动隐藏。
+## 道具价牌挂道具页、猪价牌挂存钱罐页（各自随页面显示/隐藏）。
 func _build_price_tags() -> void:
 	_load_shop_prices()
-	var cam: Camera3D = get_node_or_null(
-		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShopCamera")
-	if cam == null:
-		return
-	# 右侧 3 个技能道具：统一用 shop.json 的 skill_price。
+	# ---- 道具商店页：右侧 3 个技能道具，统一用 shop.json 的 skill_price ----
 	# 统一放在顶层横板（道具占上两层，标签集中贴顶层更整齐）。
+	var prop_cam: Camera3D = get_node_or_null(
+		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShopCamera")
 	var shelf_right: Node3D = get_node_or_null(
 		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfRight")
-	if shelf_right != null:
+	if prop_cam != null and shelf_right != null:
 		for item: Node3D in shelf_right.get_children():
 			if not item.has_meta("display_name"):
 				continue
 			var by: float = float(TAG_BOARD_Y[0])
 			if item.global_position.y < 0.0: # 第二层的印章
 				by = float(TAG_BOARD_Y[1])
-			var sp := cam.unproject_position(Vector3(
+			var sp := prop_cam.unproject_position(Vector3(
 				item.global_position.x, by - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
-			_add_price_tag(sp, "¥" + str(_prop_price))
-	# 左侧 6 只猪：各自 balance.json 的 unlock_price，0 表示默认拥有；标签贴各自那层横板
+			_add_price_tag(sp, "¥" + str(_prop_price), prop_shop_page)
+	# ---- 存钱罐页：左侧 6 只猪，各自 balance.json 的 unlock_price，0 表示默认拥有 ----
+	var pig_cam: Camera3D = get_node_or_null(
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/ShopCamera")
 	var pig_shelf: Node3D = get_node_or_null(
-		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/PigDisplayShelf")
-	if pig_shelf != null:
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/PigDisplayShelf")
+	if pig_cam != null and pig_shelf != null:
 		for row in range(PIG_SHELF_LAYOUT.size()):
 			for id in PIG_SHELF_LAYOUT[row]:
 				var pig: Node3D = pig_shelf.get_node_or_null("DisplayPig_" + String(id))
@@ -235,13 +240,13 @@ func _build_price_tags() -> void:
 				var price: int = int(_pig_prices.get(String(id), 0))
 				var text := _pig_tag_text(String(id), price)
 				var by: float = float(TAG_BOARD_Y[row])
-				var sp := cam.unproject_position(Vector3(
+				var sp := pig_cam.unproject_position(Vector3(
 					pig.global_position.x, by - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
-				_pig_tag_labels[String(id)] = _add_price_tag(sp, text)
-				_add_pig_button(pig, cam, String(id))
+				_pig_tag_labels[String(id)] = _add_price_tag(sp, text, piggy_bank_page)
+				_add_pig_button(pig, pig_cam, String(id))
 
 
-func _add_price_tag(center: Vector2, text: String) -> Label:
+func _add_price_tag(center: Vector2, text: String, page: Control) -> Label:
 	var tag := PanelContainer.new()
 	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
@@ -261,7 +266,7 @@ func _add_price_tag(center: Vector2, text: String) -> Label:
 	label.add_theme_color_override("font_color", Color(0.88, 0.84, 0.74))
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tag.add_child(label)
-	prop_shop_page.add_child(tag)
+	page.add_child(tag)
 	tag.reset_size()
 	tag.position = Vector2(center.x - tag.size.x * 0.5,
 		center.y - tag.size.y * 0.5)
@@ -318,7 +323,7 @@ func _add_pig_button(pig: Node3D, cam: Camera3D, id: String) -> void:
 	btn.position = rect.position
 	btn.size = rect.size
 	btn.pressed.connect(buy_pig.bind(id))
-	prop_shop_page.add_child(btn) # 盖在价格牌之后 → 点击优先命中按钮
+	piggy_bank_page.add_child(btn) # 盖在价格牌之后 → 点击优先命中按钮
 	# 鼠标进入时给出可购买提示
 	var tip := String(_pig_names.get(id, id))
 	var price: int = int(_pig_prices.get(id, 0))
