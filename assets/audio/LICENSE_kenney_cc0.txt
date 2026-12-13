@@ -1,0 +1,26 @@
+	
+
+	Casino Audio (1.1)
+
+	by  Kenney Vleugels (Kenney.nl)
+
+			------------------------------
+
+	License (Creative Commons Zero, CC0)
+	http://creativecommons.org/publicdomain/zero/1.0/
+
+	You may use these assets in personal and commercial projects.
+	Credit (Kenney or www.kenney.nl) would be nice but is not mandatory.
+
+			------------------------------
+
+	Donate:   http://support.kenney.nl
+	Request:  http://request.kenney.nl
+
+	Follow on Twitter for updates:
+	@KenneyNL
+------------------------------------------------------------------
+本目录 wav 由以下两个 CC0 包（Kenney.nl）采样离线混音生成：
+  * Casino Audio 1.1   — chip-lay / chips-collide / chips-stack / card-slide / card-place
+  * Impact Sounds      — impactPlate(瓷) / impactWood(木) / impactMetal(金属)
+生成脚本：tools/blend_audio.py（可用 --impact/--casino 重跑）

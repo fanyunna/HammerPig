@@ -361,6 +361,10 @@ func _load_png_texture(path: String) -> Texture2D:
 	var img := Image.load_from_file(path)
 	if img == null or img.is_empty():
 		return null
+	# 这些贴图在游戏里几乎都是缩小绘制的（金币 256→22px、账单纸 420→182px）。
+	# 不带 mipmap 时缩小采样只取单个纹素，边缘会跳、细节会糊成噪点；
+	# 生成 mipmap 后缩小时才能按层级正确平均，小尺寸下轮廓才干净。
+	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 
@@ -1666,6 +1670,8 @@ func _process(delta: float) -> void:
 	# 停电暗化渐入渐出（0.6 秒），不要闪
 	var want_fade := 1.0 if bills_fx.is_active("blackout") else 0.0
 	blackout_fade = move_toward(blackout_fade, want_fade, delta / 0.6)
+	# 停电时把房间底噪一起掐掉：声音没了比画面变暗更能让人意识到"房子断电了"
+	Sound.set_ambience(blackout_fade < 0.5)
 	double_timer = maxf(0.0, double_timer - delta)
 	if wheel != null:
 		wheel.tick(delta) # 转盘层：余额跨线送机会、buff 独立倒计时、金猪压扁/到期
@@ -1737,6 +1743,21 @@ func _process(delta: float) -> void:
 		p.position += p.velocity * delta
 		p.velocity.y += 480.0 * delta # 金币轻，掉得比陶片"慢"一点才飘得起来
 		p.spin += float(p.get("spin_speed", 0.0)) * delta # 金币在空中翻跟头
+		if p.get("coin", false):
+			# 撒出的金币要真的落在桌面上：碰到桌面高度就弹两下，然后倒向平躺躺着淡出。
+			# 原来金币一路飞出去、在半空中淡没，视觉上就是"钱浮在桌子上方"。
+			var gy: float = float(p.get("ground_y", p.position.y))
+			if p.position.y >= gy:
+				p.position.y = gy
+				var hits: int = int(p.get("bounces", 0))
+				if hits < 2 and p.velocity.y > 70.0:
+					p.velocity.y = -absf(p.velocity.y) * 0.34
+					p.velocity.x *= 0.6
+					p.bounces = hits + 1
+					p.spin_speed = float(p.get("spin_speed", 0.0)) * 0.5
+				else:
+					p.velocity = Vector2.ZERO
+					p.flat = minf(1.0, float(p.get("flat", 0.0)) + delta * 14.0)
 		if p.life <= 0.0:
 			particles.remove_at(i)
 	for i in range(popups.size() - 1, -1, -1):
@@ -2024,6 +2045,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.keycode == KEY_M: # 静音
 			Sound.toggle()
+		if event.keycode == KEY_J: # BGM 单独开关：不爱听音乐的人不用把音效一起关掉
+			Sound.set_music(not Sound.music_on)
 		if event.keycode == KEY_C and phase == "playing" and not bill_open: # 构筑面板：查看本局成长
 			build.panel_open = not build.panel_open
 			sync_cursor()
@@ -2514,13 +2537,13 @@ func strike(point: Vector2, power := 1.0) -> void:
 				else:
 					if kind == "gold":
 						pcolor = Color("#ffd76a")
-						Sound.play("pop", 0.82) # 大，闷
+						Sound.play_break(kind, 0.82) # 大，闷：金猪走金属余振
 						Sound.play("coin_land", 1.0, 0.55) # 金属余韵：一听就知道是大钱
 					elif kind == "mini":
-						Sound.play("pop", 1.35) # 小，脆
+						Sound.play_break(kind, 1.35) # 小，脆
 						Sound.play("cash", 1.2, 0.4)
 					else:
-						Sound.play("pop")
+						Sound.play_break(kind) # 粉猪陶片 / 木纹猪木屑 / 波点瓷片，各是各的声音
 						Sound.play("cash", 1.0, 0.5) # 碎裂的闷响之后再给一声"叮"：钱到账了
 				var pop_text: String = ("+¥" + str(gain) if gain > 0 else "-¥" + str(-gain))
 				if crit:
@@ -2635,13 +2658,13 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 	else:
 		if kind == "gold":
 			pcolor = Color("#ffd76a")
-			Sound.play("pop", 0.82) # 大，闷
+			Sound.play_break(kind, 0.82) # 大，闷
 			Sound.play("coin_land", 1.0, 0.55) # 金属余韵：一听就知道是大钱
 		elif kind == "mini":
-			Sound.play("pop", 1.35) # 小，脆
+			Sound.play_break(kind, 1.35) # 小，脆
 			Sound.play("cash", 1.2, 0.4)
 		else:
-			Sound.play("pop")
+			Sound.play_break(kind) # 连锁碎也按材质分音，不然一波连锁听着像同一只猪
 			Sound.play("cash", 1.0, 0.5) # 碎裂的闷响之后再给一声"叮"：钱到账了
 	popups.append({"position": pig.position + Vector2(0, -55), "life": 0.9,
 		"text": ("+¥" + str(gain) if gain > 0 else "-¥" + str(-gain)), "color": pcolor})
@@ -3240,6 +3263,8 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			"coin_variant": "gold" if i % 5 < 3 else "silver", # 撒出的钱三金两银，每批两种都看得见
 			"size": shard_size,
 			"coin_back": i % 5 == 4, # 每批一枚背面朝上，掉落的币不能全是同一面
+			"ground_y": center.y + 16.0, # 这枚币落回桌面的高度：不设的话币永远停在半空，看着像贴在桌面上方
+			"flat": 0.0, "bounces": 0,
 			"spin": randf_range(-1.2, 1.2) if is_coin else randf_range(0.0, TAU), # 撒币初相覆盖左右两侧倾角的帧
 			"spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
 		particles[particles.size() - 1].merge(shard_data)
@@ -3443,6 +3468,7 @@ func _confirm_gamble_bet() -> void:
 	pending_strike = {}
 	pending_t = 0.0
 	stun_t = 0.0
+	Sound.play("bet") # 筹码落在桌布上：下注这个动作要有实感
 	Sound.play("coin_roll")
 	popups.append({"position": Vector2(COIN_SLOT.get_center().x, 530), "life": 2.2, "text": "下注 ¥" + str(gamble_bet) + " · 命运金币上桌"})
 	queue_redraw()
@@ -3478,7 +3504,7 @@ func update_gamble(delta: float) -> bool:
 			impact_broken = false
 			shake = maxf(shake, 0.16)
 			Sound.play("coin_land", 1.35, 0.9)
-			Sound.play("pop", 1.25, 0.7)
+			Sound.play("coin_hit", 1.25, 0.7) # 锤子砸在币面上：筹码相撞的"咔"，比闷响更像金属
 		if gamble_t >= GAMBLE_STRIKE_TIME:
 			gamble_state = "flip"
 			gamble_t = 0.0
@@ -3619,16 +3645,22 @@ func draw_special_coin_face(c: Vector2, r: float, sx: float, heads: bool) -> voi
 # Airborne coins: solid rim, embossed face and highlights that change on rotation.
 ## 加载 3D 倾角帧：模型真实旋转渲染，倾斜帧带侧壁厚度，避免平面贴图压扁的 2D 感
 func _load_coin_frames() -> void:
+	var dir := "res://assets/art/coin_frames_hi/" # 金/银都已重烘 512px，旧 256px 目录不再引用
 	for variant in ["gold", "silver"]:
 		var frames: Array[Texture2D] = []
 		for i in range(COIN_TILTS.size()):
-			var path := "res://assets/art/coin_frames/coin_%s_%02d.png" % [variant, i]
+			var path := "%scoin_%s_%02d.png" % [dir, variant, i]
 			frames.append(_load_png_texture(path)) # 走 Image.load_from_file，不依赖 .import
 		coin_frames[variant] = frames
+		# 每种币另有一套"背面朝镜头"的帧：赌正反时必须真的换面，不能只把倾角取反
+		var back_frames: Array[Texture2D] = []
+		for i in range(COIN_TILTS.size()):
+			back_frames.append(_load_png_texture("%scoin_%s_back_%02d.png" % [dir, variant, i]))
+		coin_frames[variant + "_back"] = back_frames
 		# 平躺帧：真 3D 俯角渲染，自带椭圆币面 + 前缘侧壁厚度，落桌停留时替代 2D 压扁
 		var flat: Array[Texture2D] = [
-			_load_png_texture("res://assets/art/coin_frames/coin_%s_flat.png" % variant),
-			_load_png_texture("res://assets/art/coin_frames/coin_%s_flat_back.png" % variant)
+			_load_png_texture("%scoin_%s_flat.png" % [dir, variant]),
+			_load_png_texture("%scoin_%s_flat_back.png" % [dir, variant])
 		]
 		coin_flat_frames[variant] = flat
 
@@ -3637,7 +3669,10 @@ func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0,
 	# 落桌用真 3D 俯角渲染的平躺帧（椭圆币面 + 侧壁厚度），不再把正圆帧压扁成薄片；
 	# 飞行段仍用倾角帧，倒下过程交叉淡入平躺帧，避免突变。
 	var flat_t := clampf(flatness, 0.0, 1.0)
-	var frames: Array = coin_frames.get(variant, [])
+	# 背面朝上时换成背面那一套帧（gold_back）：只把倾角取反的话，翻一百圈玩家看到的仍是同一面
+	var frames: Array = coin_frames.get(variant + "_back" if back_face else variant, [])
+	if frames.is_empty():
+		frames = coin_frames.get(variant, [])
 	var flat_frames: Array = coin_flat_frames.get(variant, [])
 	var d: float = coin_radius * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px，按目标屏幕直径换算
 	if frames.size() == COIN_TILTS.size() and frames[0] != null:
@@ -4211,6 +4246,15 @@ func _draw() -> void:
 	for i in range(pigs.size()):
 		draw_pig_shaken(pigs[i], i)
 	draw_table_money_stack()
+	# 先给空中/落桌的撒币铺一层桌面投影：币在飞的时候影子留在下面并且变淡，落定时收紧，
+	# 看起来才是钱砸在桌布上，而不是一排金币贴在屏幕上飘。
+	for p in particles:
+		if not p.get("coin", false):
+			continue
+		var gp := Vector2(p.position.x, float(p.get("ground_y", p.position.y)))
+		if shake > 0.0:
+			gp += Vector2(shake_x, shake_y)
+		draw_coin_shadow(gp, 13.0, maxf(0.0, gp.y - p.position.y), minf(1.0, p.life * 2.0))
 	for p in particles:
 		var pp: Vector2 = p.position
 		if shake > 0.0:
@@ -4219,7 +4263,8 @@ func _draw() -> void:
 		if p.coin:
 			# 砸猪爆出的撒币金/银、正/反混搭：每枚初相不同，落桌过程持续翻滚
 			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 11.0,
-				String(p.get("coin_variant", "silver")), bool(p.get("coin_back", false)))
+				String(p.get("coin_variant", "silver")), bool(p.get("coin_back", false)),
+				float(p.get("flat", 0.0)))
 			continue
 		# 碎片颜色由猪种决定：粉猪陶瓷片 / 木纹猪木屑 / 波点猪奶白瓷片，老粒子走兜底色
 		var color: Color = p.get("shard_color", Color("#f4b3b0"))
@@ -4277,6 +4322,8 @@ func _draw() -> void:
 	draw_shop_button() # 技能树/商店/存钱罐/GAME FOR MONEY/重新开始 五项统一导航条
 	if Sound.muted:
 		text_at("已静音 · M 恢复", Vector2(975, 103), 16, Color("#b59a7c"))
+	elif Sound.music_on:
+		text_at("♪ 房间音乐 · J 关", Vector2(975, 124), 16, Color("#8a7a66"))
 	if double_timer > 0.0:
 		text_at("双倍中 ×2 剩 " + ("%.0f" % double_timer) + "s", Vector2(975, 103), 20, Color("#a4d007"))
 	panel(Rect2(0, 664, 1280, 136), Color(0.06, 0.09, 0.09, 0.24), 0) # 3D 桌面是暖色，底部说明要压一条暗底才看得清
@@ -4287,8 +4334,8 @@ func _draw() -> void:
 		text_center(active_names, 640, 714, 15, Color("#ffb86b"))
 	button(HELP_BUTTON, "帮助 [H]")
 	button(PIGDEX_BUTTON, "图鉴 [G]")
-	if phase == "playing" and gamble_state == "strike":
-		draw_gamble_coin() # 锤击阶段金币先画，锤头落下时应压在金币上方
+	if phase == "playing":
+		draw_gamble_coin() # 金币是躺在桌上的实物、锤子是悬在桌面上方的手：币先画，锤头永远压在币上
 	if cursor_hidden or gamble_state == "strike":
 		draw_hammer() # 锤子是光标：只在它真的顶掉了系统箭头时才画（躲催债那关也要看得见自己）
 	if charging and phase == "playing":
@@ -4298,8 +4345,6 @@ func _draw() -> void:
 		if charge_ratio >= CHARGE_DAMAGE_AT:
 			text_at("重锤", get_global_mouse_position() + Vector2(52, 6), 14, Color("#ffd76a"))
 	if phase == "playing":
-		if gamble_state != "strike":
-			draw_gamble_coin() # 待砸金币画在锤子之后，保持清晰可点击
 		draw_gamble_bet_ui()
 	elif phase == "challenge":
 		if card_type == "collect":
@@ -4333,7 +4378,7 @@ func _draw() -> void:
 		panel(Rect2(190, 190, 900, 420), Color("#37251a"), 16)
 		text_center("玩法与操作", 640, 250, 28)
 		text_center("鼠标瞄准 · 左键敲猪 · B 打开账本还款", 640, 305, 21)
-		text_center("B 全部账单    K 技能树    M 静音    R 重开    1 / 2 / 3 选卡", 640, 348, 18)
+		text_center("B 全部账单    K 技能树    M 静音    J 关音乐    R 重开    1 / 2 / 3 选卡", 640, 348, 18)
 		text_center("结清本局全部 " + str(int(bill_data.get("start_count", 24))) + " 张账单即可通关 · 挥空更耗体力", 640, 390, 19)
 		var legend_lines := wrap_text_lines(pig_legend(), 42)
 		for i in range(mini(3, legend_lines.size())):
@@ -4994,14 +5039,14 @@ func draw_coin_flights() -> void:
 		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, 19.0, String(v["variant"]), bool(v["back"]), float(v["flatness"]))
 
 
-func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float) -> void:
+func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float, alpha_scale := 1.0) -> void:
 	## 硬币贴桌接触阴影：停留时阴影紧贴币底（只露出一圈深弧），币像坐实在桌面上；
 	## 弹起/回飞时阴影下移、变大、变淡。之前中心下移 16px 会在币底和影子之间留一道亮缝，看着像悬浮。
 	var fade := clampf(lift / 70.0, 0.0, 1.0)
 	var drop: float = lerp(8.0, 20.0, fade) # 停留只下移 8px，让币压在阴影上
 	var y_squash: float = lerp(0.40, 0.26, fade)
 	var radius: float = coin_radius * (1.10 + fade * 0.30)
-	var a: float = lerp(0.34, 0.08, fade)
+	var a: float = lerp(0.34, 0.08, fade) * clampf(alpha_scale, 0.0, 1.0)
 	draw_set_transform(ground + Vector2(1.0, drop), 0.0, Vector2(1.0, y_squash))
 	draw_circle(Vector2.ZERO, radius * 1.16, Color(0.05, 0.035, 0.02, a * 0.34)) # 外层柔和
 	draw_circle(Vector2.ZERO, radius, Color(0.04, 0.026, 0.015, a * 0.62)) # 中层

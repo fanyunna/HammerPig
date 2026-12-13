@@ -478,6 +478,7 @@ func _dice_deal(bet: int) -> void:
 	dice_dealer.append(_draw_card())
 	dice_dealer.append(_draw_card()) # 庄家第二张背面朝下，摊牌才翻开
 	dice_state = "player"
+	Sound.play("bet") # 下注的筹码先落桌，再发牌
 	Sound.play("card")
 
 func _dice_stand() -> void:
