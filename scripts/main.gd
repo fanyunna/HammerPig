@@ -183,8 +183,8 @@ var collection_flash := 0.0 # 房东催收的红色警告脉冲
 var hammer_position := Vector2(1030, 540)
 var hammer_lean := 0.0 # 移动倾斜：手+锤随光标水平速度平滑倾摆（原作的手臂拖拽感），锤头始终平贴桌面
 var hammer_lean_prev := Vector2(1030, 540) # 上一帧锤子位置，用于估算移动速度
-## 命中点相对锤头中心的偏移：锤头画在鼠标处，真正的判定点在锤头左下的击打面上。
-## 准心画在判定点 —— 指哪打哪；锤头悬在命中点的右上，视觉上正要砸下去。
+## 命中点相对鼠标的偏移：系统箭头藏起来后锤子就是指针，判定点 = 鼠标 + 这个偏移。
+## 准心画在判定点，锤头圆头（打击面）也压在判定点上 —— 所见即所判，指哪打哪。
 const AIM_OFFSET := Vector2(-42, 38)
 var card_type := "" # "reward" / "double" / "collect" / "dodge"
 var card_offers: Array[Dictionary] = [] # 三选一卡片：本局升级与即时奖励
@@ -2383,7 +2383,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 		popups.append({"position": point + Vector2(-30, -40), "life": 0.7, "text": "体力不足"})
 		end_round_exhausted()
 		return
-	hammer_position = point - AIM_OFFSET # 锤头悬在命中点的右上（AIM_OFFSET 的反方向）
+	hammer_position = point - AIM_OFFSET # 锤子原点跟着鼠标走，圆头压在命中点上（见 draw_hammer）
 	swing = 0.48
 	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 本局卡牌与永久腕力训练相乘
 	stamina -= cost
@@ -4720,20 +4720,21 @@ func update_hammer_lean(delta: float) -> void:
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
 	var swing_progress := clampf(1.0 - swing / 0.48, 0.0, 1.0)
-	# 砸下去要有真实的高→低位移：手和锤子从高处落下，不再只是 yaw 角度在转。
-	# 总长 0.48s：0~42% 加速下落，42~52% 贴住命中点，之后抬回；lift=1 最高、0 落定。
-	const LIFT_HEIGHT := 170.0
+	# 命中点就在锤头圆头（打击面）上：待机时圆头已经压在准心上，指哪打哪。
+	# 挥锤时才举起来再砸下去：总长 0.48s —— 0~18% 举锤，18~42% 加速下砸，
+	# 42~52% 圆头贴住命中点，之后带一点回弹落回原位；lift=1 最高、0 落定。
+	const LIFT_HEIGHT := 130.0
 	var punch := 0.0
-	var lift := 1.0
+	var lift := 0.0
 	var rebound := 0.0
 	if swing > 0.0:
-		var down := clampf(swing_progress / 0.42, 0.0, 1.0)
-		# ease-in：起手慢、越接近金币越快，像真臂抡下去而不是匀速转角度
-		lift = 1.0 - down * down
+		var up := clampf(swing_progress / 0.18, 0.0, 1.0)
+		var down := clampf((swing_progress - 0.18) / 0.24, 0.0, 1.0)
+		# 举锤走平滑曲线；下砸 ease-in：越接近目标越快，像真臂抡下去而不是匀速转角度
+		lift = up * up * (3.0 - 2.0 * up) * (1.0 - down * down)
 		rebound = clampf((swing_progress - 0.52) / 0.48, 0.0, 1.0)
 		rebound = rebound * rebound * (3.0 - 2.0 * rebound)
 		punch = down * down * (3.0 - 2.0 * down) * (1.0 - rebound)
-		lift = lift * (1.0 - rebound) + rebound
 	# 抬起时手腕稍稍后仰，落定瞬间回正；回弹阶段另加弧线摆动
 	var angle := hammer_lean - 0.36 * sin(rebound * PI) - 0.10 * lift
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
@@ -4769,9 +4770,9 @@ func draw_hammer() -> void:
 		var anchor := hammer_position + AIM_OFFSET # 命中判定点
 		if over:
 			anchor += Vector2(58, 46)
-		# 待机时锤头高高悬在目标上方；下砸时走完这段落差，打击面在接触帧落到准心。
+		# 待机时圆头正压在准心上；挥锤时举起来再砸回准心，接触帧圆头落在命中点。
 		var face_anchor := anchor + Vector2(0.0, -LIFT_HEIGHT * lift)
-		# 反算贴图原点，补偿当前旋转和悬停缩放，保证接触帧打击面准确压在准心上。
+		# 反算贴图原点，补偿当前旋转和悬停缩放，保证打击面准确压在准心上。
 		var grip_pivot := face_anchor - (face_uv - fist_uv).rotated(angle) * HS * k
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
@@ -4781,7 +4782,7 @@ func draw_hammer() -> void:
 			# 手臂接到拳头实际握点：抬锤时整条手臂跟着一起抬起
 			draw_shadow_arm(grip_pivot + Vector2(19, 74).rotated(angle))
 			draw_shadow_fist(grip_pivot, angle)
-		_draw_aim_reticle(anchor) # 准心钉在真正的命中判定点，不跟锤面抬高
+		_draw_aim_reticle(anchor) # 准心钉在命中判定点，也就是圆头压着的地方
 		return
 	if SHOW_HAND:
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
