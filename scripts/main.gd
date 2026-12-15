@@ -4698,18 +4698,6 @@ func ui_hover_at(p: Vector2) -> bool:
 		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
 
 
-func _draw_aim_reticle(at := Vector2.INF) -> void:
-	# 准心画在圆打击面中心（= 真正的命中判定点），且画在锤子之上才看得见；2D 备用分支退回旧偏移
-	if phase != "playing" or ui_hover_at(hammer_position):
-		return
-	var aim := at if at != Vector2.INF else hammer_position + AIM_OFFSET
-	var aim_color := Color("#ffe092") if not strike_target(aim).is_empty() else Color(1, 1, 1, 0.65)
-	# 外圈画成锤头圆头的半径，所见即所判：圆头压到哪，判定范围就到哪
-	draw_arc(aim, HAMMER_FACE_RADIUS, 0.0, TAU, 32, Color(aim_color.r, aim_color.g, aim_color.b, 0.45), 1.5, true)
-	draw_arc(aim, 7.0, 0.0, TAU, 24, aim_color, 1.5, true)
-	draw_circle(aim, 2.0, aim_color)
-
-
 ## 移动倾斜：光标水平速度 → 手+锤整组倾角（原作手感：手臂拖拽，往哪挪往哪倾）。
 ## 只在屏幕面内旋转，锤头始终平贴桌面（垂直于桌面的打击姿态不因移动而翻滚）。
 func update_hammer_lean(delta: float) -> void:
@@ -4770,9 +4758,9 @@ func draw_hammer() -> void:
 		var anchor := hammer_position + AIM_OFFSET # 命中判定点
 		if over:
 			anchor += Vector2(58, 46)
-		# 待机时圆头正压在准心上；挥锤时举起来再砸回准心，接触帧圆头落在命中点。
+		# 圆头（打击面）就是命中点：待机时正压在这里，挥锤时举起来再砸回这里。
 		var face_anchor := anchor + Vector2(0.0, -LIFT_HEIGHT * lift)
-		# 反算贴图原点，补偿当前旋转和悬停缩放，保证打击面准确压在准心上。
+		# 反算贴图原点，补偿当前旋转和悬停缩放，保证打击面准确压在命中点上。
 		var grip_pivot := face_anchor - (face_uv - fist_uv).rotated(angle) * HS * k
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
@@ -4782,7 +4770,6 @@ func draw_hammer() -> void:
 			# 手臂接到拳头实际握点：抬锤时整条手臂跟着一起抬起
 			draw_shadow_arm(grip_pivot + Vector2(19, 74).rotated(angle))
 			draw_shadow_fist(grip_pivot, angle)
-		_draw_aim_reticle(anchor) # 准心钉在命中判定点，也就是圆头压着的地方
 		return
 	if SHOW_HAND:
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
@@ -4795,7 +4782,6 @@ func draw_hammer() -> void:
 	draw_set_transform(Vector2.ZERO)
 	if SHOW_HAND:
 		draw_shadow_fist(pivot + Vector2(19, 74).rotated(angle), angle) # 拳头画在锤子之上，才像真的攥着柄
-	_draw_aim_reticle()
 
 
 ## 一段肢体：从 a 到 b 的锥形胶囊（起点粗 → 终点细），两端补圆当关节
