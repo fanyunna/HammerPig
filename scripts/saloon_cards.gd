@@ -139,32 +139,73 @@ static func category(card: Dictionary) -> String:
 	return "酒馆馈赠"
 
 
-## 卡背：和正文同一种皮革纸壳，里面是深酒红底 + 金线 + 酒馆星徽。
+## 椭圆采样点：卡背上的猪脸/猪鼻都用它拼，避免依赖 draw_set_transform（会冲掉翻牌时的横向压缩）
+static func ellipse_points(center: Vector2, rx: float, ry: float, segments := 28) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for i in range(segments):
+		var angle := TAU * float(i) / float(segments)
+		points.append(center + Vector2(cos(angle) * rx, sin(angle) * ry))
+	return points
+
+
+## 卡背中央的小猪存钱罐：正面猪脸 + 头顶投币口，金色浮雕画在深褐圆盘上
+static func pig_face(canvas: CanvasItem, center: Vector2, s: float = 1.0) -> void:
+	var tip := Color("#e9c98f") # 猪脸主色：暖金
+	var inner := Color("#b98b5a") # 内耳：暗一档的金褐
+	var snout := Color("#f4e0b4") # 鼻盘：最亮的米金
+	var dark := Color("#3b291d") # 五官：深褐
+	# 两只圆润的椭圆耳：往外上方斜，耳朵底边藏在头后面，轮廓才像猪而不是尖耳猫
+	for sign_x in [-1.0, 1.0]:
+		var ear_c: Vector2 = center + Vector2(17.0 * sign_x, -20.5) * s
+		var rot: float = -0.62 * sign_x
+		var outer := PackedVector2Array()
+		var ear_in := PackedVector2Array()
+		for i in range(24):
+			var a := TAU * float(i) / 24.0
+			outer.append(ear_c + Vector2(cos(a) * 11.5, sin(a) * 7.5).rotated(rot) * s)
+			ear_in.append(ear_c + Vector2(cos(a) * 6.2, sin(a) * 3.6).rotated(rot) * s)
+		canvas.draw_colored_polygon(outer, tip)
+		canvas.draw_colored_polygon(ear_in, inner)
+	# 猪头
+	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 2.0) * s, 26.0 * s, 22.0 * s), tip)
+	# 头顶投币口：一眼认出是存钱罐
+	panel(canvas, Rect2(center + Vector2(-7.0, -13.0) * s, Vector2(14.0, 3.6) * s), dark, int(max(1.0, round(2.0 * s))))
+	# 眼睛（带一点高光）
+	for sign_x in [-1.0, 1.0]:
+		canvas.draw_circle(center + Vector2(10.0 * sign_x, -2.0) * s, 2.6 * s, dark)
+		canvas.draw_circle(center + Vector2(10.7 * sign_x, -2.8) * s, 0.85 * s, Color("#fff3d4"))
+	# 鼻盘 + 两个鼻孔
+	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 10.0) * s, 10.5 * s, 8.0 * s), snout)
+	for sign_x in [-1.0, 1.0]:
+		canvas.draw_circle(center + Vector2(3.5 * sign_x, 10.0) * s, 1.9 * s, dark)
+
+
+## 卡背：牛皮纸色系的褐色皮壳，内衬暖褐 + 金线，正中是一枚小猪存钱罐徽章。
 ## 翻到背面时看不出拿到什么，留一点悬念。
 static func card_back(canvas: CanvasItem, rect: Rect2) -> void:
-	panel(canvas, Rect2(rect.position + Vector2(0, 9), rect.size), Color(0.03, 0.015, 0.01, 0.55), 11)
-	panel(canvas, rect, Color("#493022"), 11, GOLD)
+	panel(canvas, Rect2(rect.position + Vector2(0, 9), rect.size), Color(0.03, 0.02, 0.01, 0.55), 11)
+	panel(canvas, rect, Color("#40301f"), 11, GOLD)
 	var face := rect.grow(-5)
-	panel(canvas, face, Color("#5b2a23"), 7)
+	panel(canvas, face, Color("#5e402a"), 7)
 	canvas.draw_rect(rect.grow(-12), Color("#c59a57"), false, 1.5)
-	canvas.draw_rect(rect.grow(-17), Color("#8a3a30"), false, 1)
-	# 四角内凹的小菱形，和正面的圆角钉呼应
+	canvas.draw_rect(rect.grow(-17), Color("#96714a"), false, 1)
+	# 四角小圆钉，和正面的圆角钉呼应
 	for corner in [rect.position + Vector2(22, 22), Vector2(rect.end.x - 22, rect.position.y + 22),
 			rect.end - Vector2(22, 22), Vector2(rect.position.x + 22, rect.end.y - 22)]:
 		canvas.draw_circle(corner, 3.4, GOLD)
-		canvas.draw_circle(corner, 1.6, Color("#3e211b"))
-	# 上下两条细金线，框住中间的徽章
+		canvas.draw_circle(corner, 1.6, Color("#332316"))
+	# 上下两条细线，框住中间的徽章
 	var c := rect.get_center()
 	for sign_y in [-1.0, 1.0]:
 		var y: float = c.y + 88.0 * sign_y
 		canvas.draw_line(Vector2(rect.position.x + 34, y), Vector2(rect.end.x - 34, y), Color("#b98a4e"), 1.0)
-		canvas.draw_line(Vector2(rect.position.x + 46, y + 5.0 * sign_y), Vector2(rect.end.x - 46, y + 5.0 * sign_y), Color("#8a3a30"), 1.0)
-	# 中心酒馆星徽：外金环 + 深色内盘 + 星
-	canvas.draw_circle(c + Vector2(0, 3), 56, Color(0.1, 0.05, 0.03, 0.55))
+		canvas.draw_line(Vector2(rect.position.x + 46, y + 5.0 * sign_y), Vector2(rect.end.x - 46, y + 5.0 * sign_y), Color("#6d4e33"), 1.0)
+	# 中心徽章：金环 + 深褐内盘 + 小猪存钱罐
+	canvas.draw_circle(c + Vector2(0, 3), 56, Color(0.1, 0.06, 0.03, 0.55))
 	canvas.draw_circle(c, 54, GOLD)
-	canvas.draw_circle(c, 48, Color("#3e211b"))
+	canvas.draw_circle(c, 48, Color("#33231a"))
 	canvas.draw_arc(c, 42, 0.0, TAU, 44, Color("#c9a05e"), 1.2)
-	star(canvas, c, 27, Color("#e3c389"))
+	pig_face(canvas, c + Vector2(0, 1), 1.0)
 
 
 func draw_choices(game, rects: Array) -> void:
