@@ -170,23 +170,7 @@ def build(impact: str, casino: str, out: str) -> None:
     def C(name): return trim(load(os.path.join(casino, name)))
 
     # —— 破猪：采样打底 + 程序化低频/余振 ——
-    for i, src in enumerate(["impactPlate_heavy_000.ogg", "impactPlate_heavy_001.ogg", "impactPlate_heavy_003.ogg"]):
-        x = I(src).copy()
-        x = mix_at(x, sub(0.20, 95.0, 42.0, 0.55, 5.0))
-        x = mix_at(x, noise(0.13, 0.10, 9.0, 0.35, seed=i), 0.02)
-        save(os.path.join(out, f"break_ceramic_{i + 1}.wav"), x, rms=0.130)
-
-    for i, src in enumerate(["impactWood_heavy_000.ogg", "impactWood_heavy_002.ogg", "impactWood_heavy_004.ogg"]):
-        x = I(src).copy()
-        x = mix_at(x, sub(0.18, 70.0, 38.0, 0.45, 6.0))
-        save(os.path.join(out, f"break_wood_{i + 1}.wav"), x, rms=0.150)
-
-    for i, src in enumerate(["impactPlate_light_001.ogg", "impactPlate_light_003.ogg", "impactPlate_light_000.ogg"]):
-        x = I(src).copy()
-        x = mix_at(x, sub(0.16, 80.0, 45.0, 0.35, 6.0))
-        x = mix_at(x, noise(0.09, 0.14, 14.0, 0.75, seed=10 + i), 0.005)
-        save(os.path.join(out, f"break_dots_{i + 1}.wav"), x, rms=0.120)
-
+    # 存钱罐(陶瓷猪)、木纹猪、波点猪的碎裂变体已改由 tools/blend_mixkit.py 从 Mixkit 采样派生，这里不再生成
     for i, src in enumerate(["impactMetal_heavy_001.ogg", "impactMetal_heavy_003.ogg", "impactMetal_medium_002.ogg"]):
         x = I(src).copy()
         x = mix_at(x, sub(0.22, 100.0, 48.0, 0.40, 5.0))
@@ -206,10 +190,7 @@ def build(impact: str, casino: str, out: str) -> None:
         save(os.path.join(out, f"coin_hit_{i + 1}.wav"), x, rms=0.085)
 
     # —— 牌：翻牌、发牌 ——
-    for i, src in enumerate(["card-slide-2.ogg", "card-slide-5.ogg", "card-place-2.ogg"]):
-        x = C(src).copy()
-        x = mix_at(x, noise(0.08, 0.05, 12.0, 0.5, seed=20 + i), 0.01)
-        save(os.path.join(out, f"card_{i + 1}.wav"), x, rms=0.075)
+    # card_1..5 已改由 tools/blend_mixkit.py 从 Mixkit 3175 洗牌声派生，这里不再生成
 
     # —— 下注：筹码叠上桌 ——
     for i, src in enumerate(["chips-stack-2.ogg", "chips-stack-5.ogg"]):

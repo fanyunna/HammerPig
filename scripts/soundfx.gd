@@ -7,24 +7,32 @@ extends Node
 ## 两个合成原语：
 ##   tone  —— 扫频振荡器（正弦/三角/方波）+ 指数衰减包络：彭、叮、金属脆响、下行失败音
 ##   noise —— 白噪声过一阶低通 + 指数衰减：风、碎裂、纸张、摩擦
-## 用法：Sound.play("pop")；单个音想变调就 Sound.play("cash", 1.2)。"crack" 例外 —— 走素材 hit.wav。
+## 用法：Sound.play("pop")；单个音想变调就 Sound.play("cash", 1.2)。
 
 const RATE := 44100
 ## 采样音（Kenney CC0，tools/blend_audio.py 离线叠好低频/余振）。
 ## 一个名字给多个变体：每次随机取一条，比单纯调音高更不容易听出"同一段录音"。
 const SAMPLES := {
-    "break_ceramic": ["break_ceramic_1", "break_ceramic_2", "break_ceramic_3"],
-    "break_wood": ["break_wood_1", "break_wood_2", "break_wood_3"],
-    "break_dots": ["break_dots_1", "break_dots_2", "break_dots_3"],
-    "break_metal": ["break_metal_1", "break_metal_2", "break_metal_3"],
+    "break_ceramic": ["break_ceramic_1", "break_ceramic_2", "break_ceramic_3", "break_ceramic_4"],
+    "break_wood": ["break_wood_1", "break_wood_2", "break_wood_3", "break_wood_4"],
+    "break_dots": ["break_dots_1", "break_dots_2", "break_dots_3", "break_dots_4"],
+    "break_metal": ["break_metal_1", "break_metal_2", "break_metal_3", "break_metal_4"],
     "coin_land": ["coin_land_1", "coin_land_2"],
-    "coin_hit": ["coin_hit_1", "coin_hit_2"],
-    "card": ["card_1", "card_2", "card_3"],
+    "coin_hit": ["coin_hit_1", "coin_hit_2", "coin_hit_3"],
+    "card": ["card_1", "card_2", "card_3", "card_4", "card_5"],
     "bet": ["bet_1", "bet_2"],
     "cash": ["cash_1", "cash_2"],
     "stamp": ["stamp_1", "stamp_2"],
     "click": ["click_1", "click_2"],
-    "coin_roll": ["coin_roll_1", "coin_roll_2"],
+    "coin_roll": ["coin_roll_1", "coin_roll_2", "coin_roll_3"],
+    # 敲击声（crack）：用户指定的两条 Mixkit 采样（西部木鼓 / 利刃穿甲），随机变体 + 连击五声音阶变调
+    "crack": ["hit_1", "hit_2"],
+    # Mixkit 成品音效（tools/blend_mixkit.py 剪接配平）
+    "miss": ["miss_1"],       # 挥空：真风声替代合成噪声
+    "flip": ["flip_1"],       # 抛币翻转：空气 + 金属轻响
+    "heads": ["heads_1"],     # 正面：金币中奖
+    "win": ["win_1", "win_2"],
+    "page": ["page_1", "page_2"], # 翻页 / 面板开合
 }
 const SAMPLE_DIR := "res://assets/audio/"
 const LIST := {
@@ -109,11 +117,11 @@ func _install_limiter() -> void:
     AudioServer.add_bus_effect(bus, lim)
 
 
-func play(name: String, pitch := 1.0, gain := 1.0) -> void:
+func play(name: String, pitch := 1.0, gain := 1.0, dedupe := true) -> void:
     if muted or _players.is_empty() or gain <= 0.0:
         return
     var now := Time.get_ticks_usec()
-    if now - int(_last_usec.get(name, -100000)) < DEDUPE_USEC:
+    if dedupe and now - int(_last_usec.get(name, -100000)) < DEDUPE_USEC:
         return
     _last_usec[name] = now
     var stream: AudioStream = _make(name)
@@ -129,8 +137,9 @@ func play(name: String, pitch := 1.0, gain := 1.0) -> void:
 
 
 ## 破猪按材质选音：粉猪陶片、木纹猪木屑、波点瓷片、金猪金属余振
+## 碎裂声不走去重：连锁爆破一帧碎 3 只同材质猪时，每只都要响（音高抖动区分），不能被 8ms 去重吞掉
 func play_break(kind: String, pitch := 1.0, gain := 1.0) -> void:
-    play(String(BREAK_FOR.get(kind, "break_ceramic")), pitch, gain)
+    play(String(BREAK_FOR.get(kind, "break_ceramic")), pitch, gain, false)
 
 
 ## 房间底噪：电流嗡声 + 低频空气声，停电时掐掉（由 main 按 blackout_fade 调）
@@ -209,10 +218,6 @@ func _make(name: String) -> AudioStream:
         # 采样没导入成功就退回程序化配方，别变成静音
     if _cache.has(name):
         return _cache[name]
-    if name == "crack": # 保留原有素材：这一声的手感已经调好了
-        var wav: AudioStream = load("res://assets/hit.wav")
-        _cache["crack"] = wav
-        return wav
     if not LIST.has(name):
         push_warning("Sound: 没有这个音效 " + name)
         return null
