@@ -4788,11 +4788,22 @@ func ui_hover_at(p: Vector2) -> bool:
 		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
 
 
-## 移动倾斜：光标水平速度 → 手+锤整组倾角（原作手感：手臂拖拽，往哪挪往哪倾）。
-## 只在屏幕面内旋转，锤头始终平贴桌面（垂直于桌面的打击姿态不因移动而翻滚）。
+## 移动倾斜：手+锤跟着鼠标移动方向转角度（锤头领路、手和柄拖在后面，往哪挪往哪倾）。
+## 只在屏幕面内绕锤头（命中点）旋转，锤头始终平贴桌面（垂直于桌面的打击姿态不因移动而翻滚）。
+## 基础姿态手在锤头正下方，所以横向平移才转得自然；绕锤头最多 ±HAMMER_LEAN_MAX，再大就把手甩到锤头上方了。
+const HAMMER_LEAN_MAX := 0.7 # 约 40°
+const HAMMER_LEAN_REF_SPEED := 650.0 # 光标速度到这就转满幅（px/s），慢挪只轻微偏一点
 func update_hammer_lean(delta: float) -> void:
-	var mvx := (hammer_position.x - hammer_lean_prev.x) / maxf(delta, 1e-4)
-	hammer_lean = lerpf(hammer_lean, clampf(mvx * 0.0006, -0.35, 0.35), minf(1.0, delta * 10.0))
+	var move := hammer_position - hammer_lean_prev
+	var step := maxf(delta, 1e-4)
+	var speed := move.length() / step
+	var target := 0.0
+	# 挥锤期间回正：别让残余倾角叠在挥砸姿态上
+	if swing <= 0.0 and speed > 40.0:
+		var dir_x := move.x / maxf(move.length(), 1e-3) # 横向分量决定朝哪边转
+		target = HAMMER_LEAN_MAX * clampf(dir_x, -1.0, 1.0) * clampf(speed / HAMMER_LEAN_REF_SPEED, 0.0, 1.0)
+	var rate := 14.0 if speed > 40.0 and swing <= 0.0 else 5.0 # 跟着鼠标转要跟手，停下/挥锤慢慢回正
+	hammer_lean = lerpf(hammer_lean, target, minf(1.0, delta * rate))
 	hammer_lean_prev = hammer_position
 
 func draw_hammer() -> void:
