@@ -873,6 +873,7 @@ func run() -> void:
     game.charge_pig = 0
     game.cooldown = 0.0
     game.strike_release(game.pigs[0].position, 1.5)
+    game._process(game.SWING_CONTACT + 0.01) # 命中跟着锤子落地走：锤头砸下去那一帧才结算
     check(game.score == 15, "a released charge strike lands on the pig it was aiming at")
 
     # --- 瞄准：打在谁身上，由「离准心最近」决定，不由猪在数组里的顺序决定 ---

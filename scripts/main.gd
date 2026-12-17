@@ -142,6 +142,9 @@ var stun_t := 0.0 # 重力锤落地硬直：这段时间不能挥锤
 var charge_pig := -1 # 按下那一刻瞄准的猪（松手时它没跑远就还砸它）
 var pending_strike: Dictionary = {} # 冷却期间按下的那一锤：冷却一结束立刻补上，不静默丢点击
 var pending_t := 0.0
+## 半空中的挥锤队列：玩家每点一次就排一锤，锤子落地那一帧（SWING_CONTACT 秒后）才结算命中。
+## 用队列而不是单个计时器：冷却 0.18s 比一挥更快，连点时要保证每一锤都算数、且按点击顺序落地。
+var swing_queue: Array[Dictionary] = [] # 每项 {t: 剩余秒数, point: 点击落点, power, pig: 当时瞄准的猪}
 var pending_challenge: Dictionary = {} # 日历刚撞到期、等这一帧收尾就弹的账单考核
 var bill_notice_open := false # 账单到期时自动弹出的单张通知
 var bill_notice_tag := ""
@@ -186,6 +189,15 @@ var hammer_lean_prev := Vector2(1030, 540) # 上一帧锤子位置，用于估�
 ## 命中点相对鼠标的偏移：系统箭头藏起来后锤子就是指针，判定点 = 鼠标 + 这个偏移。
 ## 准心画在判定点，锤头圆头（打击面）也压在判定点上 —— 所见即所判，指哪打哪。
 const AIM_OFFSET := Vector2(-42, 38)
+## 挥锤节奏（秒）：举锤 → 加速下砸 → 落地（此刻才结算命中）→ 压住 → 回弹落定。
+## 原来是 0.48 秒走完全程、点击当帧就结算（金币比锤子早落地 0.2 秒），挥锤快得不像真人；
+## 现在整挥 0.74 秒，命中判定跟着锤头落地走。
+const SWING_RAISE := 0.26 # 举锤
+const SWING_DROP := 0.12 # 下砸（加速）：0.19 太拖，中段像悬在半空
+const SWING_HOLD := 0.05 # 圆头压在命中点上
+const SWING_SETTLE := 0.24 # 回弹落回原位
+const SWING_CONTACT := SWING_RAISE + SWING_DROP # 0.38 落地帧
+const SWING_TIME := SWING_CONTACT + SWING_HOLD + SWING_SETTLE # 0.74 整个动作
 var card_type := "" # "reward" / "double" / "collect" / "dodge"
 var card_offers: Array[Dictionary] = [] # 三选一卡片：本局升级与即时奖励
 var hammer_damage_bonus := 0
@@ -1339,6 +1351,12 @@ func pig_size() -> float:
 ## 移动性格（对齐原版）：锤子靠近时按 flee 倍率逃窜；flee 低的猪（胖警长 0.15）
 ## 只被逼得挪两步；平时随机换向乱跑，不走直线。含边界反弹与走路弹跳相位。
 func update_pig_motion(pig: Dictionary, delta: float, hammer_at: Vector2) -> void:
+	# 被瞄上的猪吓僵了：举锤这几百毫秒里定在原地等锤子落下（见 schedule_strike）
+	var frozen := float(pig.get("frozen_t", 0.0))
+	if frozen > 0.0:
+		pig["frozen_t"] = frozen - delta
+		pig.velocity = Vector2.ZERO
+		return
 	var flee_mul := float(pig.type.get("flee", 0.0))
 	var away: Vector2 = pig.position - hammer_at
 	if flee_mul > 0.0 and away.length() < FLEE_RADIUS:
@@ -1516,6 +1534,7 @@ func reset_game() -> void:
 	charge_pig = -1
 	pending_strike = {}
 	pending_t = 0.0
+	swing_queue.clear()
 	pending_challenge = {}
 	challenge_warn_t = 0.0
 	challenge_rest_t = 0.0
@@ -1729,6 +1748,12 @@ func _process(delta: float) -> void:
 		# 蓄力封顶之后继续按住不再变强，但也不会掉 —— 玩家可以安心瞄准。
 		charge_t = minf(CHARGE_MAX * 1.4, charge_t + delta)
 	swing = maxf(0.0, swing - delta)
+	# 半空中的挥锤：锤头落地那一帧才结算命中（举锤 → 下砸共 SWING_CONTACT 秒）
+	if not swing_queue.is_empty():
+		for entry in swing_queue:
+			entry["t"] = float(entry.get("t", 0.0)) - delta
+		while not swing_queue.is_empty() and float(swing_queue[0].get("t", 0.0)) <= 0.0:
+			_land_swing(swing_queue.pop_front())
 	impact_timer = maxf(0.0, impact_timer - delta)
 	bonus_timer = maxf(0.0, bonus_timer - delta)
 	collection_flash = maxf(0.0, collection_flash - delta)
@@ -2364,29 +2389,93 @@ func swing_stamina_cost() -> float:
 	return build.cost(self) # 卡片2.0：稳手学徒减耗 / 过载引擎加耗 / 狂战士暴走七折
 
 
+## 立即结算的一锤：校验 → 起手 → 当帧就砸下去。
+## 测试、冷却补锤、命运金币这类"要它马上生效"的入口走这里；
+## 玩家的点击走 schedule_strike()（先举锤，锤子落地才结算）。
 func strike(point: Vector2, power := 1.0) -> void:
-	if phase != "playing" or build.panel_open or stun_t > 0.0:
+	if not _can_swing():
 		return
 	if cooldown > 0.0:
-		# 冷却里按下的这一锤不进垃圾桶：记下来，冷却一结束立刻补上。
-		# 静默丢一次点击，玩家感觉不到"冷却"，只会觉得"我明明砸上去了却没反应"——
-		# 这是"锤子不准"里最容易被忽略、也最伤手感的那一半。
-		# strike_buffer 设 0 可整体关掉（自动化测试的确定性就靠它）。
-		var buffer := float(settings.get("strike_buffer", 0.3))
-		if buffer > 0.0 and pending_t <= 0.0:
-			pending_strike = {"point": point, "power": power, "pig": pig_index(strike_target(point))}
-			pending_t = buffer
+		_buffer_strike(point, power)
 		return
 	var cost := swing_stamina_cost()
 	if stamina < cost:
-		stamina_flash = 0.4
-		popups.append({"position": point + Vector2(-30, -40), "life": 0.7, "text": "体力不足"})
-		end_round_exhausted()
+		_stamina_short(point)
 		return
+	_begin_swing(point, power)
+	_resolve_strike(point, power)
+
+
+## 玩家点击走这里：这一锤先排队，锤子举起来再砸下去，落地那一帧（SWING_CONTACT 秒后）才结算命中。
+## 冷却里按下的照旧进缓冲（pending_strike），不静默丢点击。
+func schedule_strike(point: Vector2, power := 1.0) -> void:
+	if not _can_swing():
+		return
+	if cooldown > 0.0:
+		_buffer_strike(point, power)
+		return
+	var cost := swing_stamina_cost()
+	if stamina < cost:
+		_stamina_short(point)
+		return
+	# 命运金币有自己的落地计时（GAMBLE_STRIKE_TIME / GAMBLE_IMPACT_AT），
+	# 起手就当帧开演，不然还要再等一次 SWING_CONTACT 才砸到金币上。
+	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
+			and point.distance_to(COIN_SLOT.get_center()) <= HAMMER_FACE_RADIUS:
+		_begin_swing(point, power)
+		start_gamble()
+		return
+	var idx := pig_index(strike_target(point))
+	_begin_swing(point, power)
+	swing_queue.append({"t": SWING_CONTACT, "point": point, "power": power, "pig": idx})
+	if idx >= 0 and idx < pigs.size():
+		# 被瞄上的猪吓僵在原点：举锤这零点几秒里定住不动，等着挨锤。
+		# 不冻住的话快猪早就窜出锤头范围，"看见它在那却砸不到"比慢一点更难受。
+		pigs[idx]["frozen_t"] = SWING_CONTACT + 0.05
+
+
+func _can_swing() -> bool:
+	return phase == "playing" and not build.panel_open and stun_t <= 0.0
+
+
+## 冷却缓冲：把"冷却里按下的那一锤"记下来，等冷却结束由 fire_pending_strike 补上。
+func _buffer_strike(point: Vector2, power: float) -> void:
+	var buffer := float(settings.get("strike_buffer", 0.3))
+	if buffer > 0.0 and pending_t <= 0.0:
+		pending_strike = {"point": point, "power": power, "pig": pig_index(strike_target(point))}
+		pending_t = buffer
+
+
+func _stamina_short(point: Vector2) -> void:
+	stamina_flash = 0.4
+	popups.append({"position": point + Vector2(-30, -40), "life": 0.7, "text": "体力不足"})
+	end_round_exhausted()
+
+
+## 起手：锤子定位到命中点、开始播整个挥锤动作、扣冷却与体力。
+func _begin_swing(point: Vector2, power: float) -> void:
 	hammer_position = point - AIM_OFFSET # 锤子原点跟着鼠标走，圆头压在命中点上（见 draw_hammer）
-	swing = 0.48
+	swing = SWING_TIME
 	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 本局卡牌与永久腕力训练相乘
-	stamina -= cost
+	stamina -= swing_stamina_cost()
+
+
+## 锤子落地：这一刻才算打中。落点取此刻锤头圆头压着的位置（举锤期间玩家挪了鼠标就跟着挪）；
+## 当时被瞄上的猪只要还在锤头附近就砸它 —— 它被吓僵在原地，本来就该挨这一锤。
+func _land_swing(entry: Dictionary) -> void:
+	if phase != "playing" or build.panel_open:
+		return
+	var point: Vector2 = hammer_position + AIM_OFFSET
+	var idx := int(entry.get("pig", -1))
+	if idx >= 0 and idx < pigs.size():
+		var pig: Dictionary = pigs[idx]
+		if float(pig.hp) > 0.0 and float(pig.respawn) <= 0.0 and hit_offset(point, pig) <= 2.0:
+			point = pig_visual_center(pig)
+	_resolve_strike(point, float(entry.get("power", 1.0)))
+
+
+## 一锤真正砸下去的结算（伤害 / 金币 / 音效 / 顿帧）。
+func _resolve_strike(point: Vector2, power: float) -> void:
 	# 命运金币判定：point 就是锤头圆头的落点（接触帧圆头正压在这里），直接拿它比金币中心。
 	# 判定范围与锤头圆头视觉半径一致，圆头压到金币上就命中，不再另算鼠标偏移或用大半径兜底。
 	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
@@ -2693,9 +2782,9 @@ func fire_pending_strike() -> void:
 	if stamina < swing_stamina_cost():
 		return
 	if idx >= 0 and idx < pigs.size() and int(pigs[idx].hp) > 0:
-		strike(pig_visual_center(pigs[idx]), power)
+		schedule_strike(pig_visual_center(pigs[idx]), power)
 	else:
-		strike(p.get("point", Vector2.ZERO), power)
+		schedule_strike(p.get("point", Vector2.ZERO), power)
 
 ## 松手落锤的瞄准修正：按下那一刻瞄的是哪只猪，松手时只要它还在锤头附近，就砸它现在的位置。
 ## 按住的几百毫秒里猪自己走开，不该算玩家失手 —— 那是"锤子不准"里最冤的一种。
@@ -2706,13 +2795,13 @@ func strike_release(point: Vector2, power: float) -> void:
 	# 与 strike() 内一致：point 就是锤头圆头落点，圆头压到金币上（半径=圆头大小）才算命中。
 	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
 			and point.distance_to(COIN_SLOT.get_center()) <= HAMMER_FACE_RADIUS:
-		strike(point, power) # 有特殊金币时优先锁定金币，避免叠在附近的小猪抢走这一锤
+		schedule_strike(point, power) # 有特殊金币时优先锁定金币，避免叠在附近的小猪抢走这一锤
 		return
 	if idx >= 0 and idx < pigs.size() and int(pigs[idx].hp) > 0 \
 			and hit_offset(point, pigs[idx]) <= 2.0:
-		strike(pig_visual_center(pigs[idx]), power)
+		schedule_strike(pig_visual_center(pigs[idx]), power)
 	else:
-		strike(point, power)
+		schedule_strike(point, power)
 
 ## 暴击：连击越高越容易出，封顶 30%。只放大正收益（调用处保证）。
 func crit_chance(combo: int) -> float:
@@ -3426,8 +3515,9 @@ const GAMBLE_SLIDER_TRACK := Rect2(456, 236, 368, 14)
 const GAMBLE_SLIDER_HIT := Rect2(444, 216, 392, 54)
 const GAMBLE_CONFIRM_RECT := Rect2(623, 312, 205, 38)
 const GAMBLE_CANCEL_RECT := Rect2(450, 312, 150, 38)
-const GAMBLE_STRIKE_TIME := 0.48
-const GAMBLE_IMPACT_AT := 0.20
+# 命运金币的挥锤节奏跟普通锤子同一套（举锤 → 落地 → 回弹），落地那一刻砸扁金币
+const GAMBLE_STRIKE_TIME := SWING_TIME
+const GAMBLE_IMPACT_AT := SWING_CONTACT
 const GAMBLE_ROLL_TIME := 0.75 # 硬币从画面外滚到位的时间
 const GAMBLE_FLIP_TIME := 1.3 # 抛硬币的动画时长
 const GAMBLE_RESULT_TIME := 2.2 # 结果定格的时长
@@ -3615,8 +3705,8 @@ func _draw_fate_coin_flat(c: Vector2) -> void:
 	var pulse: float = 1.0 + sin(elapsed * 3.2) * 0.05
 	var squash := 1.0
 	if gamble_state == "strike":
-		var hit_phase := clampf(gamble_t / GAMBLE_STRIKE_TIME, 0.0, 1.0)
-		squash = 1.0 - 0.28 * exp(-pow((hit_phase - 0.42) * 18.0, 2.0))
+		# 落地帧砸扁：按真实秒数算高斯宽度（原来以 0.48s 为总长取的系数，这里换成时间单位）
+		squash = 1.0 - 0.28 * exp(-pow((gamble_t - GAMBLE_IMPACT_AT) * 37.5, 2.0))
 	# 软阴影把金币压在木桌上，不再悬在虚空里
 	draw_coin_shadow(pos, 50.0 * e * squash * _gamble_zoom(), 0.0)
 	var halo_alpha := 0.38 + 0.20 * sin(elapsed * 5.0)
@@ -4707,20 +4797,20 @@ func update_hammer_lean(delta: float) -> void:
 
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
-	var swing_progress := clampf(1.0 - swing / 0.48, 0.0, 1.0)
-	# 命中点就在锤头圆头（打击面）上：待机时圆头已经压在准心上，指哪打哪。
-	# 挥锤时才举起来再砸下去：总长 0.48s —— 0~18% 举锤，18~42% 加速下砸，
-	# 42~52% 圆头贴住命中点，之后带一点回弹落回原位；lift=1 最高、0 落定。
+	# 命中点就在锤头圆头（打击面）上：待机时圆头压在命中点上，指哪打哪。
+	# 挥锤（SWING_RAISE 举锤 → SWING_DROP 加速下砸 → 落地 → SWING_HOLD 压住 → SWING_SETTLE 回弹）
+	# 用真实秒数分段，落地帧与命中结算的 SWING_CONTACT 严格对齐；lift=1 最高、0 落定。
 	const LIFT_HEIGHT := 130.0
 	var punch := 0.0
 	var lift := 0.0
 	var rebound := 0.0
 	if swing > 0.0:
-		var up := clampf(swing_progress / 0.18, 0.0, 1.0)
-		var down := clampf((swing_progress - 0.18) / 0.24, 0.0, 1.0)
-		# 举锤走平滑曲线；下砸 ease-in：越接近目标越快，像真臂抡下去而不是匀速转角度
-		lift = up * up * (3.0 - 2.0 * up) * (1.0 - down * down)
-		rebound = clampf((swing_progress - 0.52) / 0.48, 0.0, 1.0)
+		var t := clampf(SWING_TIME - swing, 0.0, SWING_TIME)
+		var up := clampf(t / SWING_RAISE, 0.0, 1.0)
+		var down := clampf((t - SWING_RAISE) / SWING_DROP, 0.0, 1.0)
+		# 举锤走平滑曲线；下砸前段就要明显吃上力（down^1.6），别像悬浮着慢慢飘下来
+		lift = up * up * (3.0 - 2.0 * up) * (1.0 - pow(down, 1.6))
+		rebound = clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
 		rebound = rebound * rebound * (3.0 - 2.0 * rebound)
 		punch = down * down * (3.0 - 2.0 * down) * (1.0 - rebound)
 	# 抬起时手腕稍稍后仰，落定瞬间回正；回弹阶段另加弧线摆动
