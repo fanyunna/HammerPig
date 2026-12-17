@@ -139,53 +139,34 @@ static func category(card: Dictionary) -> String:
 	return "酒馆馈赠"
 
 
-## 椭圆采样点：卡背上的猪脸/猪鼻都用它拼，避免依赖 draw_set_transform（会冲掉翻牌时的横向压缩）
-static func ellipse_points(center: Vector2, rx: float, ry: float, segments := 28) -> PackedVector2Array:
-	var points := PackedVector2Array()
-	for i in range(segments):
-		var angle := TAU * float(i) / float(segments)
-		points.append(center + Vector2(cos(angle) * rx, sin(angle) * ry))
-	return points
+## 卡背小猪素材：assets/art/pig_badge.png（512 透明底，扁平可爱小猪）
+static var _pig_badge_tex: Texture2D = null
+
+static func pig_badge_texture() -> Texture2D:
+	if _pig_badge_tex == null and ResourceLoader.exists("res://assets/art/pig_badge.png"):
+		_pig_badge_tex = load("res://assets/art/pig_badge.png")
+	return _pig_badge_tex
 
 
-## 卡背中央的小猪存钱罐：粉色猪脸 + 头顶投币口，画在深褐圆盘上
+## 卡背中央的小猪：优先用贴图（边缘干净、细节细腻）；贴图缺失时退回极简兜底
 static func pig_face(canvas: CanvasItem, center: Vector2, s: float = 1.0) -> void:
-	var skin := Color("#f8bcca") # 脸与耳：柔和淡粉
-	var crease := Color("#e88fa4") # 耳朵折痕
-	var snout_rim := Color("#ea8ea3") # 鼻盘外圈
-	var snout := Color("#f6a8bb") # 鼻盘
-	var blush := Color("#f396ab") # 腮红
-	var dark := Color("#33211b") # 五官：深褐
-	# 两只向外耷拉的圆折耳：耳根长在头顶两侧、藏在脸后，只露出外半片
+	var tex := pig_badge_texture()
+	if tex != null:
+		var side := 90.0 * s
+		canvas.draw_texture_rect(tex, Rect2(center - Vector2(side * 0.5, side * 0.5) + Vector2(0.0, 1.0) * s, Vector2(side, side)), false)
+		return
+	# 兜底：没有贴图时画一个极简粉色猪脸，别让徽章空着
+	var skin := Color("#f8bcca")
+	var dark := Color("#33211b")
+	canvas.draw_circle(center, 26.0 * s, skin)
 	for sign_x in [-1.0, 1.0]:
-		var ear_c: Vector2 = center + Vector2(21.2 * sign_x, -16.8) * s
-		var rot: float = 0.25 * sign_x
-		var ear := PackedVector2Array()
-		for i in range(28):
-			var a := TAU * float(i) / 28.0
-			ear.append(ear_c + Vector2(cos(a) * 11.4, sin(a) * 9.6).rotated(rot) * s)
-		canvas.draw_colored_polygon(ear, skin)
-		# 折痕：从耳根斜向外下方的一小道深粉，把耳朵折下来的面读出来
-		var c0: Vector2 = center + Vector2(17.6 * sign_x, -23.0) * s
-		var c1: Vector2 = center + Vector2(25.4 * sign_x, -12.4) * s
-		canvas.draw_line(c0, c1, crease, 2.8 * s, true)
-		canvas.draw_circle(c0, 1.4 * s, crease)
-	# 圆脸
-	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 2.0) * s, 28.0 * s, 24.0 * s), skin)
-	# 两团腮红
+		canvas.draw_circle(center + Vector2(18.0 * sign_x, -18.0) * s, 9.0 * s, skin)
+		canvas.draw_circle(center + Vector2(18.0 * sign_x, 4.0) * s, 4.5 * s, Color("#f396ab"))
+		canvas.draw_circle(center + Vector2(10.0 * sign_x, -5.0) * s, 4.2 * s, dark)
+		canvas.draw_circle(center + Vector2(10.0 * sign_x + 1.3, -6.5) * s, 1.5 * s, Color("#fff8f0"))
+	canvas.draw_circle(center + Vector2(0.0, 8.0) * s, 11.5 * s, Color("#f6a8bb"))
 	for sign_x in [-1.0, 1.0]:
-		canvas.draw_circle(center + Vector2(17.8 * sign_x, 3.0) * s, 4.9 * s, blush)
-	# 大眼睛：大高光统一朝右上、小高光朝左下，眼神才一致
-	for sign_x in [-1.0, 1.0]:
-		var eye: Vector2 = center + Vector2(10.2 * sign_x, -6.5) * s
-		canvas.draw_circle(eye, 4.2 * s, dark)
-		canvas.draw_circle(eye + Vector2(1.3, -1.5) * s, 1.5 * s, Color("#fff8f0"))
-		canvas.draw_circle(eye + Vector2(-1.3, 1.2) * s, 0.75 * s, Color("#fff8f0"))
-	# 鼻盘：外圈深一档 + 浅粉内盘 + 两个竖鼻孔
-	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 8.0) * s, 12.8 * s, 10.0 * s), snout_rim)
-	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 8.0) * s, 11.4 * s, 8.7 * s), snout)
-	for sign_x in [-1.0, 1.0]:
-		canvas.draw_colored_polygon(ellipse_points(center + Vector2(3.1 * sign_x, 8.2) * s, 1.6 * s, 2.8 * s, 12), dark)
+		canvas.draw_circle(center + Vector2(3.4 * sign_x, 8.0) * s, 2.0 * s, dark)
 
 
 ## 卡背：牛皮纸色系的褐色皮壳，内衬暖褐 + 金线，正中是一枚小猪存钱罐徽章。
