@@ -160,7 +160,7 @@ func _add_disc(pos: Vector3, radius: float, thick: float, mat: Material, parent:
 	(parent if parent != null else self).add_child(node)
 
 
-func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_y := 0.0, parent: Node3D = null) -> void:
+func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_y := 0.0, parent: Node3D = null) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
 	mesh.size = size
@@ -169,6 +169,7 @@ func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_y := 0.0, parent: 
 	node.position = pos
 	node.rotation.y = rot_y
 	(parent if parent != null else self).add_child(node)
+	return node
 
 
 func _add_cylinder(pos: Vector3, top_radius: float, bottom_radius: float, height: float, mat: Material, parent: Node3D = null, rotation := Vector3.ZERO) -> MeshInstance3D:
@@ -212,9 +213,9 @@ func _add_ring(pos: Vector3, radius: float, mat: Material, tube := 0.012, parent
 	(parent if parent != null else self).add_child(node)
 
 
-func _add_chip_stack(x: float, z: float, count: int, mats: Array[Material], parent: Node3D = null) -> void:
+func _add_chip_stack(x: float, z: float, count: int, mats: Array[Material], parent: Node3D = null, base_y := 0.045) -> void:
 	for i in range(count):
-		var y := 0.045 + float(i) * 0.045
+		var y := base_y + float(i) * 0.045
 		var mat: Material = mats[i % mats.size()]
 		_add_disc(Vector3(x, y, z), 0.15, 0.04, mat, parent)
 		_add_box(Vector3(x, y + 0.021, z - 0.09), Vector3(0.055, 0.006, 0.022), _plain_mat(Color("#f2e8ce"), 0.6), 0.0, parent)
@@ -501,145 +502,363 @@ func _desk_frame(area: Rect2) -> Dictionary:
 	}
 
 
-## 赌桌的桌面装饰：沿桌沿一圈金色细线、中央两圈下注环、四角筹码堆、散落的几张牌。
-## 全部摆在 y≈0.014 的桌面上，压得很薄，猪走过去不会被穿模。
-func _decorate(frame: Dictionary, _sc := 1.0) -> void:
-	# 按小猪活动区内沿摆放，物件尺寸收至原来的约七成。
+## 桌面道具的基准高度：略高于深色木台面（felt 顶面约 y=0.0415），避免物件陷进桌面。
+const PROP_Y := 0.045
+
+
+## 屏幕像素 → 桌面世界坐标（y 取 PROP_Y）。道具一律按屏幕位置摆放，
+## 透视下不会因为反投影/缩放补偿把桌边道具挤到画面外。
+func _screen_anchor(sx: float, sy: float) -> Vector3:
+	var p := _screen_to_desk(Vector2(sx, sy))
+	return Vector3(p.x, PROP_Y, p.z)
+
+
+## 一个道具组：position=桌面落点，rotation.y=朝向，子件全部用组内局部坐标搭建。
+func _prop(pos: Vector3, rot_y: float, parent: Node3D) -> Node3D:
+	var node := Node3D.new()
+	node.position = pos
+	node.rotation.y = rot_y
+	parent.add_child(node)
+	return node
+
+
+## 道具底下的接触阴影：半透明深色扁圆片，让物件“贴”在桌面上而不是浮着。
+func _add_contact_shadow(parent: Node3D, rx: float, rz: float) -> void:
+	var node := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 1.0
+	mesh.bottom_radius = 1.0
+	mesh.height = 0.006
+	mesh.radial_segments = 28
+	node.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.04, 0.025, 0.015, 0.34)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	node.material_override = mat
+	node.position = Vector3(0.0, 0.005, 0.0)
+	node.scale = Vector3(rx, 1.0, rz)
+	parent.add_child(node)
+
+
+## 赌桌的桌面装饰：沿四条桌边一圈摆放——远侧台灯/旧报纸/收音机/筹码扑克，
+## 左右两侧茶杯碟、计算器、烟灰缸，近侧摊开的旧报纸、钢笔、火柴盒和散落金币。
+## 中央猪活动区（PIG_BOUNDS，屏幕 270..1010 × 320..630）保持开阔不放道具。
+func _decorate(_frame: Dictionary, _sc := 1.0) -> void:
 	var decor := Node3D.new()
-	decor.scale = Vector3(0.72, 0.72, 0.72)
-	# 缩小道具同时补偿中心偏移，保证仍落在桌面中心附近。
-	decor.position.z = frame.cz * 0.28
+	decor.name = "DeskDecor"
 	add_child(decor)
-	# 父节点缩放会一起压缩坐标；这里反向补偿位置，让物件仍分布在活动区四周。
-	var w: float = frame.w / 0.72
-	var d: float = frame.d / 0.72
-	var cz: float = frame.cz
-	var y := 0.018
-	var far_z := cz - d / 2.0 + 0.55
 	var paper_mat := _plain_mat(Color("#e8ddc4"), 0.88)
 	var paper_shadow := _plain_mat(Color("#a58c67"), 0.9)
+	var red_mat := _plain_mat(Color("#b84d3a"), 0.8)
+
+	# 远侧桌沿的四枚黄铜嵌环（原有识别元素，压在远侧台面上）。
 	var gold_mat := _gold_mat()
-	# 赌桌识别度放到桌沿：中央不再铺下注圈和槽位。
 	for i in range(4):
-		var edge_x := lerpf(-w * 0.34, w * 0.34, float(i) / 3.0)
-		_add_ring(Vector3(edge_x, y + 0.020, cz - d / 2.0 + 0.30), 0.095, gold_mat, 0.006, decor)
-	# 桌角散叠的催缴单，顶纸印一道项目红线。
-	for i in range(3):
-		var sheet := MeshInstance3D.new()
-		var sheet_mesh := BoxMesh.new()
-		sheet_mesh.size = Vector3(0.82, 0.018, 0.56)
-		sheet.mesh = sheet_mesh
-		sheet.material_override = paper_shadow if i == 0 else paper_mat
-		sheet.position = Vector3(-w / 2.0 + 0.72 + float(i) * 0.08, y + float(i) * 0.02, far_z + float(i) * 0.06)
-		sheet.rotation.y = -0.12 + float(i) * 0.10
-		decor.add_child(sheet)
-	_bill_anchor = decor.to_global(Vector3(-w / 2.0 + 0.80, y + 0.075, far_z + 0.12))
-	_add_box(Vector3(-w / 2.0 + 0.72, y + 0.067, far_z + 0.02), Vector3(0.55, 0.008, 0.045), _plain_mat(Color("#b84d3a"), 0.8), -0.12, decor)
-	# 金币与筹码混放，暗示玩家刚押下去的一笔钱。
-	var coin_mat := _gold_mat()
-	for i in range(4):
-		_add_disc(Vector3(w / 2.0 - 0.72 + float(i % 2) * 0.13, y + 0.025 + float(i / 2) * 0.035, far_z + 0.54 + float(i / 2) * 0.10), 0.095, 0.035, coin_mat, decor)
+		var edge_x := lerpf(-5.45, 5.45, float(i) / 3.0)
+		_add_ring(Vector3(edge_x, PROP_Y + 0.004, -3.92), 0.10, gold_mat, 0.007, decor)
+
+	# ── 远侧（屏幕上方）：台灯 · 旧报纸 · 收音机 · 牌与筹码 ──
+	_build_desk_lamp(_screen_anchor(262, 214), decor, 1.0)
+	_build_newspaper(_screen_anchor(452, 212), decor, -0.20, 1.0, 3)
+	_build_radio(_screen_anchor(712, 188), decor, -0.16)
+	_build_cards(_screen_anchor(1166, 190), decor, -0.22)
 	var chip_mats: Array[Material] = [
 		_plain_mat(Color("#a63832"), 0.45),
 		_plain_mat(Color("#233e70"), 0.45),
 		_plain_mat(Color("#262624"), 0.5),
+		_plain_mat(Color("#c9973a"), 0.42),
 	]
-	_add_chip_stack(w / 2.0 - 0.62, far_z + 1.00, 5, chip_mats, decor)
-	_add_chip_stack(w / 2.0 - 1.02, far_z + 1.28, 3, chip_mats, decor)
-	# 两张斜放的扑克牌：暖白牌面配红/黑背纹，强化赌场桌的识别度。
-	var card_red := _plain_mat(Color("#a83b32"), 0.6)
-	var card_black := _plain_mat(Color("#26302d"), 0.7)
-	var card_x := w / 2.0 - 1.55
-	var card_z := far_z + 0.92
-	_add_box(Vector3(card_x - 0.12, y + 0.027, card_z), Vector3(0.44, 0.018, 0.66), card_red, -0.18, decor)
-	_add_box(Vector3(card_x + 0.17, y + 0.038, card_z + 0.05), Vector3(0.44, 0.018, 0.66), paper_mat, 0.12, decor)
-	_add_box(Vector3(card_x + 0.17, y + 0.050, card_z + 0.05), Vector3(0.20, 0.006, 0.24), card_black, 0.12, decor)
-	# 桌面道具贴边摆放，中央的猪活动区保持畅通。
-	_build_desk_lamp(Vector3(-w / 2.0 + 0.78, y, far_z + 0.82), decor, 1.0)
-	_build_radio(Vector3(w / 2.0 - 0.78, y, far_z + 0.42), decor)
-	_build_calculator(Vector3(-w / 2.0 + 0.63, y, cz + d / 2.0 - 0.62), decor)
-	_build_mug(Vector3(w / 2.0 - 0.62, y, cz + d / 2.0 - 0.62), decor)
-	_build_pen(Vector3(w / 2.0 - 1.45, y + 0.035, cz + d / 2.0 - 0.40), decor)
+	var chip_a := _screen_anchor(1194, 232)
+	_add_chip_stack(chip_a.x, chip_a.z, 5, chip_mats, decor, PROP_Y + 0.02)
+	var chip_b := _screen_anchor(1168, 254)
+	_add_chip_stack(chip_b.x, chip_b.z, 3, chip_mats, decor, PROP_Y + 0.02)
+	for i in range(3):
+		var cpos := _screen_anchor(886.0 + float(i) * 28.0, 192.0 + float(i % 2) * 15.0)
+		_add_disc(Vector3(cpos.x, PROP_Y + 0.018, cpos.z), 0.095, 0.032, gold_mat, decor)
+
+	# ── 左侧（屏幕左边）：茶杯碟 · 计算器 ──
+	_build_teacup(_screen_anchor(100, 344), decor, 0.55, Color("#a8641f"), true)
+	_build_calculator(_screen_anchor(96, 484), decor, -0.10)
+
+	# ── 右侧（屏幕右边）：茶杯碟 · 烟灰缸 ──
+	_build_teacup(_screen_anchor(1196, 362), decor, -0.55, Color("#3a2318"), true)
+	_build_ashtray(_screen_anchor(1212, 506), decor, 0.35)
+
+	# ── 近侧（屏幕下方）：摊开的旧报纸 · 钢笔 · 火柴盒 · 零散金币 ──
+	_build_newspaper(_screen_anchor(392, 664), decor, 0.10, 0.92, 2)
+	_build_pen(_screen_anchor(566, 694), decor, -0.30)
+	_build_matchbox(_screen_anchor(1092, 684), decor, 0.35)
+	var nc0 := _screen_anchor(1160, 694)
+	_add_disc(Vector3(nc0.x, PROP_Y + 0.018, nc0.z), 0.10, 0.034, gold_mat, decor)
+	var nc1 := _screen_anchor(1192, 676)
+	_add_disc(Vector3(nc1.x, PROP_Y + 0.018, nc1.z), 0.095, 0.032, gold_mat, decor)
+	var nc2 := _screen_anchor(1228, 692)
+	_add_disc(Vector3(nc2.x, PROP_Y + 0.018, nc2.z), 0.10, 0.034, gold_mat, decor)
+	var near_chip := _screen_anchor(218, 666)
+	_add_chip_stack(near_chip.x, near_chip.z, 3, chip_mats, decor, PROP_Y + 0.02)
+
+	# ── 左上角账单纸堆：保持原世界位置，_bill_anchor 供 main.gd 的“账本”卡片吸附 ──
+	var bill_base := Vector3(-7.44, PROP_Y, -3.65)
+	for i in range(3):
+		var sheet := MeshInstance3D.new()
+		var sheet_mesh := BoxMesh.new()
+		sheet_mesh.size = Vector3(0.95, 0.018, 0.66)
+		sheet.mesh = sheet_mesh
+		sheet.material_override = paper_shadow if i == 0 else paper_mat
+		sheet.position = bill_base + Vector3(0.03 + float(i) * 0.06, float(i) * 0.018, 0.03 + float(i) * 0.05)
+		sheet.rotation.y = -0.12 + float(i) * 0.10
+		decor.add_child(sheet)
+	_bill_anchor = bill_base + Vector3(0.06, 0.055, 0.08)
+	_add_box(bill_base + Vector3(0.03, 0.050, -0.04), Vector3(0.62, 0.008, 0.05), red_mat, -0.12, decor)
 
 
 func _build_desk_lamp(base: Vector3, parent: Node3D, scale_factor: float) -> void:
-	var dark_metal := _plain_mat(Color("#202126"), 0.32, 0.72)
-	var metal_edge := _plain_mat(Color("#554936"), 0.28, 0.68)
-	var shade_mat := _plain_mat(Color("#17191d"), 0.45, 0.35)
+	var root := _prop(base, 0.0, parent)
+	_add_contact_shadow(root, 0.40, 0.40)
+	var brass := _plain_mat(Color("#b08a3c"), 0.30, 0.72)
+	var dark_metal := _plain_mat(Color("#202126"), 0.36, 0.62)
+	var shade_mat := _plain_mat(Color("#1f5a45"), 0.22, 0.30) # 银行家台灯墨绿灯罩
+	shade_mat.emission_enabled = true
+	shade_mat.emission = Color("#123d2d")
+	shade_mat.emission_energy_multiplier = 0.25
 	var bulb_mat := _plain_mat(Color("#ffdf9c"), 0.2, 0.0)
 	bulb_mat.emission_enabled = true
 	bulb_mat.emission = Color("#ffbd63")
-	bulb_mat.emission_energy_multiplier = 1.3
-	_add_cylinder(base + Vector3(0.0, 0.045, 0.0), 0.26, 0.29, 0.09, dark_metal, parent)
-	_add_cylinder(base + Vector3(0.0, 0.43, 0.0), 0.045, 0.05, 0.70, metal_edge, parent, Vector3(0.0, 0.0, -0.12))
-	_add_sphere(base + Vector3(0.0, 0.78, -0.08), 0.085, dark_metal, parent)
-	_add_cylinder(base + Vector3(0.0, 0.91, -0.10), 0.13, 0.34, 0.27, shade_mat, parent, Vector3(0.0, 0.0, -0.18))
-	_add_sphere(base + Vector3(0.0, 0.75, -0.12), 0.095, bulb_mat, parent)
+	bulb_mat.emission_energy_multiplier = 1.4
+	_add_cylinder(Vector3(0.0, 0.045, 0.0), 0.27, 0.31, 0.09, dark_metal, root)
+	_add_ring(Vector3(0.0, 0.093, 0.0), 0.25, brass, 0.016, root)
+	_add_cylinder(Vector3(0.0, 0.43, 0.0), 0.038, 0.046, 0.70, brass, root, Vector3(0.0, 0.0, -0.12))
+	_add_sphere(Vector3(0.0, 0.78, -0.08), 0.08, brass, root)
+	_add_cylinder(Vector3(0.0, 0.90, -0.10), 0.14, 0.37, 0.25, shade_mat, root, Vector3(0.0, 0.0, -0.18))
+	_add_ring(Vector3(0.045, 0.835, -0.135), 0.355, brass, 0.022, root) # 灯罩下沿黄铜圈
+	_add_sphere(Vector3(0.0, 0.74, -0.12), 0.10, bulb_mat, root)
 	var lamp_light := SpotLight3D.new()
 	lamp_light.name = "WarmDeskLamp"
 	lamp_light.light_color = Color("#ffd09a")
-	lamp_light.light_energy = 2.4
+	lamp_light.light_energy = 2.2
 	lamp_light.spot_range = 4.8 * scale_factor
 	lamp_light.spot_angle = 58.0
 	lamp_light.shadow_enabled = false
-	lamp_light.position = base + Vector3(0.0, 0.76, -0.12)
+	lamp_light.position = Vector3(0.0, 0.76, -0.12)
 	lamp_light.rotation.x = -1.05 # 灯光朝桌面中央下压
-	parent.add_child(lamp_light)
+	root.add_child(lamp_light)
 
 
-func _build_radio(base: Vector3, parent: Node3D) -> void:
-	var body := _plain_mat(Color("#292624"), 0.62, 0.12)
-	var face := _plain_mat(Color("#17191b"), 0.8)
-	var grille := _plain_mat(Color("#6b6255"), 0.9)
-	var dial := _plain_mat(Color("#b08b55"), 0.3, 0.55)
-	_add_box(base + Vector3(0.0, 0.20, 0.0), Vector3(0.88, 0.38, 0.58), body, -0.10, parent)
-	_add_box(base + Vector3(-0.10, 0.397, 0.0), Vector3(0.48, 0.018, 0.40), face, -0.10, parent)
-	for row in range(5):
-		for col in range(7):
-			var dot_x := -0.29 + float(col) * 0.064
-			var dot_z := -0.14 + float(row) * 0.068
-			_add_sphere(base + Vector3(dot_x, 0.412, dot_z), 0.018, grille, parent)
-	_add_cylinder(base + Vector3(0.27, 0.414, -0.10), 0.07, 0.07, 0.035, dial, parent)
-	_add_cylinder(base + Vector3(0.27, 0.414, 0.08), 0.045, 0.045, 0.035, face, parent)
-	_add_box(base + Vector3(0.02, 0.414, 0.235), Vector3(0.70, 0.014, 0.025), grille, -0.10, parent)
+## 旧式胡桃木壳收音机：顶面左侧圆形扬声器网罩、右侧刻度盘和旋钮，提手 + 拉杆天线。
+func _build_radio(base: Vector3, parent: Node3D, rot_y := 0.0) -> void:
+	var root := _prop(base, rot_y, parent)
+	_add_contact_shadow(root, 0.92, 0.40)
+	var body := _plain_mat(Color("#3b2a1d"), 0.55, 0.08)
+	var body_top := _plain_mat(Color("#4a3524"), 0.50, 0.08)
+	var brass := _gold_mat()
+	var grille := _plain_mat(Color("#c9b58a"), 0.78)
+	var hole := _plain_mat(Color("#1d1712"), 0.9)
+	var dial_bg := _plain_mat(Color("#e6d8b4"), 0.7)
+	var needle := _plain_mat(Color("#b03a2e"), 0.6)
+	var silver := _plain_mat(Color("#b9b3a4"), 0.3, 0.6)
+	# 机身（1.55 宽 × 0.50 高 × 0.52 深）
+	_add_box(Vector3(0.0, 0.26, 0.0), Vector3(1.55, 0.50, 0.52), body, 0.0, root)
+	_add_box(Vector3(0.0, 0.52, 0.0), Vector3(1.47, 0.03, 0.44), body_top, 0.0, root)
+	# 顶面左半：圆形扬声器网罩（米色布 + 黄铜圈 + 深色孔点）
+	_add_cylinder(Vector3(-0.42, 0.540, 0.0), 0.20, 0.20, 0.02, grille, root)
+	_add_ring(Vector3(-0.42, 0.553, 0.0), 0.20, brass, 0.020, root)
+	for r in range(3):
+		for c in range(3):
+			_add_sphere(Vector3(-0.42 + (float(c) - 1.0) * 0.095, 0.553, (float(r) - 1.0) * 0.095), 0.020, hole, root)
+	# 顶面右半：刻度盘（米色底 + 红色指针 + 刻度线）与两个旋钮
+	_add_box(Vector3(0.28, 0.542, -0.06), Vector3(0.46, 0.014, 0.16), dial_bg, 0.0, root)
+	for i in range(5):
+		_add_box(Vector3(0.10 + float(i) * 0.085, 0.551, -0.06), Vector3(0.008, 0.006, 0.055), hole, 0.0, root)
+	_add_box(Vector3(0.205, 0.552, -0.06), Vector3(0.022, 0.008, 0.15), needle, 0.0, root)
+	_add_cylinder(Vector3(0.20, 0.565, 0.115), 0.060, 0.066, 0.05, brass, root)
+	_add_cylinder(Vector3(0.38, 0.565, 0.115), 0.046, 0.050, 0.05, hole, root)
+	# 提手：两根立柱 + 横杆
+	_add_box(Vector3(-0.58, 0.62, 0.17), Vector3(0.05, 0.22, 0.05), brass, 0.0, root)
+	_add_box(Vector3(0.58, 0.62, 0.17), Vector3(0.05, 0.22, 0.05), brass, 0.0, root)
+	_add_box(Vector3(0.0, 0.73, 0.17), Vector3(1.20, 0.05, 0.06), body_top, 0.0, root)
+	# 拉杆天线：从机身左后角斜向左上伸出
+	_add_cylinder(Vector3(-0.85, 0.92, -0.16), 0.010, 0.015, 0.95, silver, root, Vector3(0.0, 0.0, 0.42))
+	_add_sphere(Vector3(-1.04, 1.36, -0.16), 0.022, silver, root)
 
 
-func _build_calculator(base: Vector3, parent: Node3D) -> void:
-	var shell := _plain_mat(Color("#24282c"), 0.58, 0.18)
-	var screen := _plain_mat(Color("#8eaa8b"), 0.5)
-	var button_mat := _plain_mat(Color("#8d9290"), 0.55, 0.12)
-	_add_box(base + Vector3(0.0, 0.075, 0.0), Vector3(0.68, 0.13, 0.86), shell, 0.08, parent)
-	_add_box(base + Vector3(0.0, 0.147, -0.25), Vector3(0.50, 0.012, 0.17), screen, 0.08, parent)
+func _build_calculator(base: Vector3, parent: Node3D, rot_y := 0.0) -> void:
+	var root := _prop(base, rot_y, parent)
+	_add_contact_shadow(root, 0.58, 0.74)
+	var shell := _plain_mat(Color("#2c3136"), 0.50, 0.25)
+	var bezel := _plain_mat(Color("#1c2023"), 0.55, 0.20)
+	var lcd := _plain_mat(Color("#a9c29a"), 0.35)
+	lcd.emission_enabled = true
+	lcd.emission = Color("#93b184")
+	lcd.emission_energy_multiplier = 0.28
+	var ink := _plain_mat(Color("#243026"), 0.6)
+	var key_gray := _plain_mat(Color("#8f9694"), 0.50, 0.10)
+	var key_num := _plain_mat(Color("#cfd4c9"), 0.50, 0.05)
+	var key_orange := _plain_mat(Color("#c8622a"), 0.55)
+	var key_red := _plain_mat(Color("#a33a30"), 0.55)
+	# 机身：1.0 宽 × 0.16 厚 × 1.34 长（-z 朝远处 = 计算器顶部）
+	_add_box(Vector3(0.0, 0.08, 0.0), Vector3(1.0, 0.16, 1.34), shell, 0.0, root)
+	# 液晶屏（上方）
+	_add_box(Vector3(0.0, 0.165, -0.42), Vector3(0.78, 0.014, 0.36), bezel, 0.0, root)
+	_add_box(Vector3(0.0, 0.173, -0.42), Vector3(0.68, 0.012, 0.27), lcd, 0.0, root)
+	# 屏幕上的数字（“0.” 样式）
+	_add_box(Vector3(0.20, 0.182, -0.42), Vector3(0.11, 0.004, 0.04), ink, 0.0, root)
+	_add_box(Vector3(0.28, 0.182, -0.34), Vector3(0.035, 0.004, 0.035), ink, 0.0, root)
+	# 按键 4 × 4：右下橙色“=”，右上红色“C”
 	for row in range(4):
 		for col in range(4):
-			var bx := -0.22 + float(col) * 0.145
-			var bz := -0.03 + float(row) * 0.14
-			_add_box(base + Vector3(bx, 0.151, bz), Vector3(0.09, 0.022, 0.075), button_mat, 0.08, parent)
+			var bx := -0.33 + float(col) * 0.22
+			var bz := 0.02 + float(row) * 0.165
+			var km: Material = key_num if (col < 3 and row > 0) or (col == 0) else key_gray
+			if col == 3 and row == 0:
+				km = key_red
+			elif col == 3 and row == 3:
+				km = key_orange
+			_add_box(Vector3(bx, 0.175, bz), Vector3(0.16, 0.035, 0.11), km, 0.0, root)
 
 
-func _build_mug(base: Vector3, parent: Node3D) -> void:
-	var ceramic := _plain_mat(Color("#d8d0bd"), 0.24, 0.05)
-	var coffee := _plain_mat(Color("#332117"), 0.22, 0.0)
-	_add_cylinder(base + Vector3(0.0, 0.15, 0.0), 0.17, 0.19, 0.30, ceramic, parent)
-	_add_cylinder(base + Vector3(0.0, 0.306, 0.0), 0.135, 0.135, 0.012, coffee, parent)
+## 茶杯与茶碟：瓷碟 + 上宽下窄的瓷杯 + 液面 + 杯口色环 + 侧把手 + 茶匙。
+func _build_teacup(base: Vector3, parent: Node3D, rot_y := 0.0, liquid := Color("#5a3418"), with_spoon := true) -> void:
+	var root := _prop(base, rot_y, parent)
+	_add_contact_shadow(root, 0.60, 0.60)
+	var ceramic := _plain_mat(Color("#e3d9c2"), 0.22, 0.04)
+	var band := _plain_mat(Color("#3f5c6b"), 0.30, 0.05)
+	var gold := _gold_mat()
+	var tea := _plain_mat(liquid, 0.15, 0.0)
+	var silver := _plain_mat(Color("#b9b3a4"), 0.25, 0.70)
+	# 茶碟 + 金圈
+	_add_cylinder(Vector3(0.0, 0.024, 0.0), 0.46, 0.40, 0.048, ceramic, root)
+	_add_ring(Vector3(0.0, 0.050, 0.0), 0.335, gold, 0.010, root)
+	# 杯身（上宽下窄）+ 杯口蓝边 + 液面
+	_add_cylinder(Vector3(0.0, 0.045 + 0.21, 0.0), 0.30, 0.21, 0.42, ceramic, root)
+	_add_ring(Vector3(0.0, 0.045 + 0.405, 0.0), 0.292, band, 0.024, root)
+	_add_cylinder(Vector3(0.0, 0.045 + 0.402, 0.0), 0.262, 0.262, 0.012, tea, root)
+	# 把手：竖直圆环，朝 +x 伸出
 	var handle := MeshInstance3D.new()
 	var handle_mesh := TorusMesh.new()
-	handle_mesh.inner_radius = 0.075
-	handle_mesh.outer_radius = 0.12
+	handle_mesh.inner_radius = 0.095
+	handle_mesh.outer_radius = 0.165
 	handle_mesh.rings = 24
-	handle_mesh.ring_segments = 8
+	handle_mesh.ring_segments = 10
 	handle.mesh = handle_mesh
 	handle.material_override = ceramic
-	handle.position = base + Vector3(0.205, 0.16, 0.0)
-	parent.add_child(handle)
+	handle.position = Vector3(0.285, 0.25, 0.0)
+	handle.rotation.x = PI / 2.0
+	root.add_child(handle)
+	if with_spoon:
+		_add_box(Vector3(-0.14, 0.062, 0.33), Vector3(0.32, 0.018, 0.05), silver, 0.55, root)
+		var bowl := _add_sphere(Vector3(-0.27, 0.060, 0.44), 0.065, silver, root)
+		bowl.scale = Vector3(1.0, 0.32, 0.75)
 
 
-func _build_pen(base: Vector3, parent: Node3D) -> void:
-	var barrel := _plain_mat(Color("#314a60"), 0.28, 0.45)
-	var clip := _plain_mat(Color("#c7a451"), 0.25, 0.75)
-	_add_cylinder(base, 0.025, 0.025, 0.72, barrel, parent, Vector3(0.20, 0.0, 1.02))
-	_add_cylinder(base + Vector3(0.31, 0.005, 0.16), 0.012, 0.026, 0.10, clip, parent, Vector3(0.20, 0.0, 1.02))
+func _build_ashtray(base: Vector3, parent: Node3D, rot_y := 0.0) -> void:
+	var root := _prop(base, rot_y, parent)
+	_add_contact_shadow(root, 0.48, 0.48)
+	var glass := _plain_mat(Color("#2f4a40"), 0.18, 0.15) # 墨绿玻璃烟灰缸
+	var glass_hi := _plain_mat(Color("#4d6d5c"), 0.12, 0.20)
+	var ash := _plain_mat(Color("#6b655c"), 0.95)
+	var paper := _plain_mat(Color("#ece2cc"), 0.85)
+	var filter := _plain_mat(Color("#c98b3f"), 0.80)
+	var ember := _plain_mat(Color("#2c2622"), 0.95)
+	_add_cylinder(Vector3(0.0, 0.07, 0.0), 0.42, 0.36, 0.14, glass, root)
+	_add_cylinder(Vector3(0.0, 0.142, 0.0), 0.30, 0.30, 0.016, _plain_mat(Color("#1c2a24"), 0.5, 0.1), root)
+	_add_ring(Vector3(0.0, 0.146, 0.0), 0.40, glass_hi, 0.036, root)
+	_add_cylinder(Vector3(0.04, 0.153, 0.03), 0.14, 0.14, 0.010, ash, root)
+	# 两根烟蒂：一根平放缸沿，一根斜搁
+	_add_cylinder(Vector3(-0.06, 0.180, -0.17), 0.026, 0.026, 0.28, paper, root, Vector3(0.0, 0.0, PI / 2.0))
+	_add_cylinder(Vector3(0.11, 0.180, -0.17), 0.028, 0.028, 0.09, filter, root, Vector3(0.0, 0.0, PI / 2.0))
+	_add_cylinder(Vector3(-0.21, 0.180, -0.17), 0.024, 0.024, 0.03, ember, root, Vector3(0.0, 0.0, PI / 2.0))
+	_add_cylinder(Vector3(0.10, 0.190, 0.13), 0.026, 0.026, 0.26, paper, root, Vector3(0.0, 0.55, PI / 2.0))
+	_add_cylinder(Vector3(0.22, 0.190, 0.195), 0.028, 0.028, 0.07, filter, root, Vector3(0.0, 0.55, PI / 2.0))
 
+
+## 破旧报纸：底层数张歪斜叠放，顶张印报头、三栏文字线、图块和咖啡渍圆环，一角翘起。
+func _build_newspaper(base: Vector3, parent: Node3D, rot_y := 0.0, scale_f := 1.0, sheets := 3) -> void:
+	var root := _prop(base, rot_y, parent)
+	root.scale = Vector3(scale_f, 1.0, scale_f)
+	var w := 1.28
+	var d := 0.88
+	_add_contact_shadow(root, w * 0.56, d * 0.58)
+	var paper := _plain_mat(Color("#d8c7a0"), 0.95)
+	var paper_dark := _plain_mat(Color("#b3a17c"), 0.96)
+	var paper_light := _plain_mat(Color("#e7daba"), 0.92)
+	var ink := _plain_mat(Color("#4b4237"), 0.90)
+	var ink_faint := _plain_mat(Color("#97886d"), 0.92)
+	var stain := _plain_mat(Color("#6d4a2c"), 0.95)
+	var red := _plain_mat(Color("#9c3a2d"), 0.85)
+	# 底层几张：一张比一张旧，逐层轻微错位旋转
+	for i in range(sheets):
+		var s := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(w - 0.05 * float(i), 0.018, d - 0.04 * float(i))
+		s.mesh = sm
+		s.material_override = paper_dark if i == 0 else (paper if i == sheets - 1 else paper_light)
+		s.position = Vector3((float(i) - float(sheets - 1) * 0.5) * 0.05, 0.012 + float(i) * 0.018, (float(i) - float(sheets - 1) * 0.5) * 0.04)
+		s.rotation.y = (float(i) - float(sheets - 1) * 0.5) * 0.07
+		root.add_child(s)
+	var top_y := 0.012 + float(sheets - 1) * 0.018 + 0.012
+	# 报头横条 + 红色刊名块
+	_add_box(Vector3(0.0, top_y, -d * 0.32), Vector3(w * 0.72, 0.006, 0.075), ink, 0.0, root)
+	_add_box(Vector3(-w * 0.20, top_y + 0.002, -d * 0.32), Vector3(w * 0.20, 0.006, 0.050), red, 0.0, root)
+	# 三栏文字线（中间栏顶部留出图块）
+	for col in range(3):
+		var cx := (float(col) - 1.0) * w * 0.30
+		for line in range(7):
+			if col == 1 and line < 3:
+				continue
+			var lz := -d * 0.14 + float(line) * 0.075
+			var lw := w * 0.25 * (0.70 if (line % 3) == 2 else 1.0)
+			_add_box(Vector3(cx - (w * 0.25 - lw) * 0.5, top_y, lz), Vector3(lw, 0.005, 0.022), ink_faint, 0.0, root)
+	_add_box(Vector3(0.0, top_y, -d * 0.07), Vector3(w * 0.25, 0.006, 0.20), ink, 0.0, root)
+	# 咖啡渍圆环
+	_add_ring(Vector3(w * 0.24, top_y + 0.004, d * 0.20), 0.14, stain, 0.022, root)
+	# 翘起的折角
+	var corner := _add_box(Vector3(w * 0.40, top_y + 0.035, -d * 0.34), Vector3(0.18, 0.010, 0.14), paper_dark, 0.0, root)
+	corner.rotation = Vector3(0.55, 0.5, 0.25)
+
+
+func _build_cards(base: Vector3, parent: Node3D, rot_y := 0.0) -> void:
+	var root := _prop(base, rot_y, parent)
+	_add_contact_shadow(root, 0.38, 0.48)
+	var paper := _plain_mat(Color("#e9e1cd"), 0.75)
+	var back_red := _plain_mat(Color("#9c3229"), 0.65)
+	var back_red_hi := _plain_mat(Color("#c0564a"), 0.60)
+	var back_black := _plain_mat(Color("#2c3330"), 0.70)
+	var gold := _gold_mat()
+	# 底牌：红背朝上 + 金色内框
+	_add_box(Vector3(-0.05, 0.016, 0.02), Vector3(0.46, 0.020, 0.66), back_red, 0.0, root)
+	_add_box(Vector3(-0.05, 0.028, 0.02), Vector3(0.36, 0.006, 0.56), back_red_hi, 0.0, root)
+	_add_box(Vector3(-0.05, 0.032, 0.02), Vector3(0.26, 0.006, 0.46), back_red, 0.0, root)
+	# 顶牌：翻开的牌面 + 方块花色 + 角标
+	_add_box(Vector3(0.06, 0.030, -0.02), Vector3(0.46, 0.020, 0.66), paper, 0.10, root)
+	_add_box(Vector3(0.06, 0.044, -0.02), Vector3(0.13, 0.006, 0.13), back_black, 0.10 + PI / 4.0, root)
+	_add_box(Vector3(0.06 - 0.17, 0.044, -0.02 - 0.25), Vector3(0.055, 0.006, 0.075), back_black, 0.10, root)
+	_add_box(Vector3(0.06 + 0.17, 0.044, -0.02 + 0.25), Vector3(0.055, 0.006, 0.075), back_black, 0.10, root)
+	_add_box(Vector3(0.06, 0.0445, -0.02), Vector3(0.07, 0.006, 0.07), gold, 0.10 + PI / 4.0, root)
+
+
+func _build_matchbox(base: Vector3, parent: Node3D, rot_y := 0.0) -> void:
+	var root := _prop(base, rot_y, parent)
+	_add_contact_shadow(root, 0.32, 0.24)
+	var inner := _plain_mat(Color("#c9a56b"), 0.85)
+	var sleeve := _plain_mat(Color("#8f2f25"), 0.65)
+	var label := _plain_mat(Color("#e2cf9e"), 0.80)
+	var striker := _plain_mat(Color("#3a2b1e"), 0.95)
+	_add_box(Vector3(0.0, 0.055, 0.0), Vector3(0.46, 0.11, 0.30), inner, 0.0, root)
+	_add_box(Vector3(0.02, 0.060, 0.0), Vector3(0.34, 0.115, 0.305), sleeve, 0.0, root)
+	_add_box(Vector3(0.02, 0.122, 0.0), Vector3(0.24, 0.008, 0.16), label, 0.0, root)
+	_add_box(Vector3(-0.15, 0.060, 0.0), Vector3(0.10, 0.118, 0.305), striker, 0.0, root)
+
+
+func _build_pen(base: Vector3, parent: Node3D, rot_y := 0.0) -> void:
+	var root := _prop(base, rot_y, parent)
+	_add_contact_shadow(root, 0.48, 0.10)
+	var barrel := _plain_mat(Color("#314a60"), 0.30, 0.45)
+	var gold := _gold_mat()
+	# 笔身沿组内 X 轴摆放，笔尖朝 +x
+	_add_cylinder(Vector3(0.0, 0.030, 0.0), 0.026, 0.030, 0.78, barrel, root, Vector3(0.0, 0.0, PI / 2.0))
+	_add_cylinder(Vector3(0.43, 0.030, 0.0), 0.008, 0.026, 0.09, gold, root, Vector3(0.0, 0.0, -PI / 2.0))
+	_add_cylinder(Vector3(-0.40, 0.034, 0.0), 0.012, 0.012, 0.10, gold, root, Vector3(0.0, 0.0, PI / 2.0))
 
 # —— 桌面杂物：让这张桌子像主人公的窝 ——
 # 全部按**屏幕坐标**反投影摆位（_screen_to_desk），所以改相机/桌深也不会漂到猪身上。
@@ -671,7 +890,7 @@ func _build_clutter() -> void:
 	clutter.position = Vector3(0.0, _surface_y(), 0.0)
 	add_child(clutter)
 	# 右侧：烟灰缸（主角道具）+ 散落的烟头 + 两个空酒瓶 + 泡面桶
-	var ember := _build_ashtray(Vector2(1105.0, 445.0), clutter)
+	var ember := _build_clutter_ashtray(Vector2(1105.0, 445.0), clutter)
 	_clutter_anchors["ember"] = clutter.position + Vector3(
 		ember.x * clutter.scale.x, ember.y * clutter.scale.y, ember.z * clutter.scale.z)
 	_add_butt_px(Vector2(1048.0, 398.0), 1.25, 32.0, clutter)
@@ -692,7 +911,7 @@ func _build_clutter() -> void:
 
 ## 烟灰缸：深色缸体 + 金属缸沿 + 一层烟灰，缸里横七竖八压着四个烟头，
 ## 缸沿上还架着一支没掐灭的（烟头朝外），返回它的烟头世界坐标给主场景画烟。
-func _build_ashtray(screen: Vector2, parent: Node3D) -> Vector3:
+func _build_clutter_ashtray(screen: Vector2, parent: Node3D) -> Vector3:
 	var base := _at(screen)
 	var s := _world_per_px(screen)
 	var r := 40.0 * s

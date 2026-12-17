@@ -4,6 +4,10 @@ export/
 *.log
 tmp_*.png
 tmp_*.png.import
+# 试听/对比用的临时音频（试听带、A/B 带、实机录音），不进库
+tmp_*.wav
+tmp_*.wav.import
+tmp_frames/
 *.blend1
 
 
