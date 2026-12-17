@@ -159,14 +159,14 @@ static func pig_face(canvas: CanvasItem, center: Vector2, s: float = 1.0) -> voi
 	for sign_x in [-1.0, 1.0]:
 		var ear_pts := PackedVector2Array([
 			center + Vector2(10.0 * sign_x, -18.0) * s, # 耳根内侧（藏进脸后）
-			center + Vector2(19.0 * sign_x, -29.5) * s, # 耳背弧
-			center + Vector2(31.0 * sign_x, -28.5) * s, # 耳尖上缘
-			center + Vector2(34.0 * sign_x, -22.5) * s, # 耳尖下缘
-			center + Vector2(26.0 * sign_x, -7.0) * s, # 耳根外侧
+			center + Vector2(16.5 * sign_x, -25.5) * s, # 耳背弧
+			center + Vector2(24.5 * sign_x, -25.0) * s, # 耳尖上缘
+			center + Vector2(27.5 * sign_x, -20.0) * s, # 耳尖下缘
+			center + Vector2(23.0 * sign_x, -8.0) * s, # 耳根外侧
 			center + Vector2(17.0 * sign_x, -2.0) * s,
 		])
 		canvas.draw_colored_polygon(ear_pts, skin)
-		var pivot: Vector2 = center + Vector2(24.0 * sign_x, -19.0) * s
+		var pivot: Vector2 = center + Vector2(19.0 * sign_x, -17.0) * s
 		var inner_ear := PackedVector2Array()
 		for p in ear_pts:
 			inner_ear.append(pivot + (p - pivot) * 0.58)
