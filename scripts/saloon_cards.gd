@@ -155,17 +155,21 @@ static func pig_face(canvas: CanvasItem, center: Vector2, s: float = 1.0) -> voi
 	var snout := Color("#ee98ab") # 鼻盘：再深一档粉
 	var blush := Color("#f291a6") # 腮红
 	var dark := Color("#3a241d") # 五官：深褐
-	# 两只圆润的叶片耳：往外上方斜着伸，耳根藏在头后，轮廓才像猪耳而不是兔耳
+	# 两只猪耳：宽底外张的扇三角，耳尖朝外上方略钝；圆耳朵会像熊，尖三角又会像猫
 	for sign_x in [-1.0, 1.0]:
-		var ear_c: Vector2 = center + Vector2(21.0 * sign_x, -19.0) * s
-		var rot: float = -0.72 * sign_x
-		var outer := PackedVector2Array()
+		var ear_pts := PackedVector2Array([
+			center + Vector2(10.0 * sign_x, -18.0) * s, # 耳根内侧（藏进脸后）
+			center + Vector2(19.0 * sign_x, -29.5) * s, # 耳背弧
+			center + Vector2(31.0 * sign_x, -28.5) * s, # 耳尖上缘
+			center + Vector2(34.0 * sign_x, -22.5) * s, # 耳尖下缘
+			center + Vector2(26.0 * sign_x, -7.0) * s, # 耳根外侧
+			center + Vector2(17.0 * sign_x, -2.0) * s,
+		])
+		canvas.draw_colored_polygon(ear_pts, skin)
+		var pivot: Vector2 = center + Vector2(24.0 * sign_x, -19.0) * s
 		var inner_ear := PackedVector2Array()
-		for i in range(24):
-			var a := TAU * float(i) / 24.0
-			outer.append(ear_c + Vector2(cos(a) * 12.5, sin(a) * 8.5).rotated(rot) * s)
-			inner_ear.append(ear_c + Vector2(cos(a) * 7.2, sin(a) * 4.2).rotated(rot) * s + Vector2(2.4 * sign_x, -2.0) * s)
-		canvas.draw_colored_polygon(outer, skin)
+		for p in ear_pts:
+			inner_ear.append(pivot + (p - pivot) * 0.58)
 		canvas.draw_colored_polygon(inner_ear, ear_in)
 	# 圆脸
 	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 2.0) * s, 28.0 * s, 24.0 * s), skin)
