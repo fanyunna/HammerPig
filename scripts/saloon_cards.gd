@@ -4,16 +4,34 @@ const INK := Color("#38271e")
 const GOLD := Color("#c59a57")
 const PAPER := Color("#ead8af")
 const RED := Color("#813e32")
+## 翻牌时间轴（单位：秒，全部挂在 game.card_pop 上）：
+## 0~0.34 黑幕淡入 + 卡背滑到位；每张错开 0.105s 依次翻转，最后一张 0.98s 翻完；
+## 1.0s 之后才允许选择，避免动画没播完就被点掉。
+const FLIP_START := 0.35
+const FLIP_STAGGER := 0.105
+const FLIP_TIME := 0.42
+const READY_AT := 1.0
 var hover: Array[float] = [0.0, 0.0, 0.0]
 var receipt: Dictionary = {}
 var receipt_age := 1.0
 
 
-func tick(delta: float, mouse: Vector2, rects: Array, active: bool) -> void:
+func tick(delta: float, mouse: Vector2, rects: Array, active: bool, age := 99.0) -> void:
+	var can_pick := active and cards_ready(age)
 	for i in range(hover.size()):
-		var target := 1.0 if active and rects[i].grow(8).has_point(mouse) else 0.0
+		var target := 1.0 if can_pick and rects[i].grow(8).has_point(mouse) else 0.0
 		hover[i] = move_toward(hover[i], target, delta * 7.0)
 	receipt_age = minf(1.0, receipt_age + delta)
+
+
+## 卡片 i 的翻转进度：0 = 背面朝前、0.5 = 侧立、1 = 正面朝前（两端都带缓动）
+func flip_progress(index: int, age: float) -> float:
+	var t := clampf((age - FLIP_START - float(index) * FLIP_STAGGER) / FLIP_TIME, 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+
+func cards_ready(age: float) -> bool:
+	return age >= READY_AT
 
 
 func choice_rect(base: Rect2, index: int, age: float) -> Rect2:
@@ -121,27 +139,94 @@ static func category(card: Dictionary) -> String:
 	return "酒馆馈赠"
 
 
+## 卡背：和正文同一种皮革纸壳，里面是深酒红底 + 金线 + 酒馆星徽。
+## 翻到背面时看不出拿到什么，留一点悬念。
+static func card_back(canvas: CanvasItem, rect: Rect2) -> void:
+	panel(canvas, Rect2(rect.position + Vector2(0, 9), rect.size), Color(0.03, 0.015, 0.01, 0.55), 11)
+	panel(canvas, rect, Color("#493022"), 11, GOLD)
+	var face := rect.grow(-5)
+	panel(canvas, face, Color("#5b2a23"), 7)
+	canvas.draw_rect(rect.grow(-12), Color("#c59a57"), false, 1.5)
+	canvas.draw_rect(rect.grow(-17), Color("#8a3a30"), false, 1)
+	# 四角内凹的小菱形，和正面的圆角钉呼应
+	for corner in [rect.position + Vector2(22, 22), Vector2(rect.end.x - 22, rect.position.y + 22),
+			rect.end - Vector2(22, 22), Vector2(rect.position.x + 22, rect.end.y - 22)]:
+		canvas.draw_circle(corner, 3.4, GOLD)
+		canvas.draw_circle(corner, 1.6, Color("#3e211b"))
+	# 上下两条细金线，框住中间的徽章
+	var c := rect.get_center()
+	for sign_y in [-1.0, 1.0]:
+		var y: float = c.y + 88.0 * sign_y
+		canvas.draw_line(Vector2(rect.position.x + 34, y), Vector2(rect.end.x - 34, y), Color("#b98a4e"), 1.0)
+		canvas.draw_line(Vector2(rect.position.x + 46, y + 5.0 * sign_y), Vector2(rect.end.x - 46, y + 5.0 * sign_y), Color("#8a3a30"), 1.0)
+	# 中心酒馆星徽：外金环 + 深色内盘 + 星
+	canvas.draw_circle(c + Vector2(0, 3), 56, Color(0.1, 0.05, 0.03, 0.55))
+	canvas.draw_circle(c, 54, GOLD)
+	canvas.draw_circle(c, 48, Color("#3e211b"))
+	canvas.draw_arc(c, 42, 0.0, TAU, 44, Color("#c9a05e"), 1.2)
+	star(canvas, c, 27, Color("#e3c389"))
+
+
 func draw_choices(game, rects: Array) -> void:
-	game.draw_rect(Rect2(0,0,1280,800), Color(0.055,0.025,0.012,0.88))
-	panel(game, Rect2(415,113,450,58), Color("#3e291c"), 9, GOLD)
-	text(game, game.font, "还债回报", Rect2(435,123,410,40), 29, Color("#f5dfac"))
-	text(game, game.font, "账单已清 · 三选一强化本局", Rect2(400,186,480,30), 17, Color("#c5ac83"))
+	var age: float = game.card_pop
+	# 黑幕慢慢压下来，而不是"啪"地一下全黑
+	var veil := clampf(age / 0.26, 0.0, 1.0)
+	veil = 1.0 - pow(1.0 - veil, 3.0)
+	game.draw_rect(Rect2(0, 0, 1280, 800), Color(0.055, 0.025, 0.012, 0.88 * veil))
+	# 标题栏跟着淡入 + 轻微下滑
+	var head := clampf((age - 0.04) / 0.30, 0.0, 1.0)
+	var head_ease := 1.0 - pow(1.0 - head, 3.0)
+	var head_dy := (1.0 - head_ease) * -14.0
+	if head_ease > 0.0:
+		panel(game, Rect2(415, 113 + head_dy, 450, 58), Color(0.24, 0.16, 0.11, head_ease), 9, Color(GOLD, head_ease))
+		text(game, game.font, "还债回报", Rect2(435, 123 + head_dy, 410, 40), 29, Color(0.96, 0.87, 0.67, head_ease))
+		text(game, game.font, "账单已清 · 三选一强化本局", Rect2(400, 186 + head_dy, 480, 30), 17, Color(0.77, 0.67, 0.51, head_ease))
 	for i in range(game.card_offers.size()):
 		var card: Dictionary = game.card_offers[i]
-		var rect := choice_rect(rects[i], i, game.card_pop)
-		paper(game, rect, hover[i])
-		var type_name := category(card)
-		var seal := RED if type_name == "危险交易" else Color("#506044")
-		panel(game, Rect2(rect.position + Vector2(19,20), Vector2(rect.size.x-38,29)), Color("#d9c398"), 3)
-		text(game, game.font, type_name, Rect2(rect.position+Vector2(22,24), Vector2(rect.size.x-44,24)), 14, seal)
-		fit_text(game, game.font, String(card.name), Rect2(rect.position+Vector2(21,61),Vector2(rect.size.x-42,57)), 24)
-		emblem(game, Vector2(rect.get_center().x,rect.position.y+160), String(card.id))
-		game.draw_line(rect.position+Vector2(27,218),Vector2(rect.end.x-27,rect.position.y+218),Color("#ad8d5d"),1)
-		fit_text(game,game.font,String(card.desc),Rect2(rect.position+Vector2(25,232),Vector2(rect.size.x-50,94)),16)
-		var button_rect := Rect2(rect.position+Vector2(22,rect.size.y-48),Vector2(rect.size.x-44,30))
-		panel(game,button_rect,seal.lerp(Color("#a2753e"),hover[i]*0.35),4)
-		text(game,game.font,"收下 · " + str(i+1),Rect2(button_rect.position+Vector2(0,4),button_rect.size),16,Color("#f9e9c6"))
-	text(game,game.font,"鼠标选择  /  数字键 1 · 2 · 3",Rect2(350,698,580,30),16,Color("#c5ac83"))
+		var deal := clampf((age - float(i) * 0.085) / 0.34, 0.0, 1.0)
+		if deal <= 0.0:
+			continue # 还没轮到这张牌入场：不画
+		var rect := choice_rect(rects[i], i, age)
+		var flip := flip_progress(i, age)
+		var sx := absf(cos(flip * PI)) # 绕竖轴转：正面宽 1 → 侧立 0 → 背面宽 1
+		var cx := rect.get_center().x
+		if sx < 0.045:
+			sx = 0.045 # 留一线卡边，别在"侧立"那一帧彻底消失
+		# 以卡片中心为轴做水平压缩（text / panel / circle 全部吃 draw_set_transform）
+		game.draw_set_transform(Vector2(cx * (1.0 - sx), 0.0), 0.0, Vector2(sx, 1.0))
+		if flip < 0.5:
+			card_back(game, rect)
+		else:
+			draw_card_face(game, rect, card, hover[i], i)
+		game.draw_set_transform(Vector2.ZERO)
+		# 翻到侧立那一刻给一条薄薄的亮边：像金属卡边反光，翻转的"转轴"才读得出来
+		if sx < 0.20 and flip > 0.0 and flip < 1.0:
+			var edge := 1.0 - sx / 0.20
+			game.draw_rect(Rect2(cx - 2.0, rect.position.y + 8, 4.0, rect.size.y - 16), Color(1.0, 0.92, 0.74, 0.55 * edge))
+		# 翻转半程时卡片略暗（背光面），过中点后亮回
+		if flip > 0.0 and flip < 1.0:
+			var shade := sin(flip * PI) * 0.22
+			panel(game, rect, Color(0.06, 0.03, 0.02, shade), 11)
+	# 选择提示等牌翻完再出现，不让玩家在动画里急着点
+	var hint_a := clampf((age - (READY_AT - 0.12)) / 0.12, 0.0, 1.0)
+	if hint_a > 0.0:
+		text(game, game.font, "鼠标选择  /  数字键 1 · 2 · 3", Rect2(350, 698, 580, 30), 16, Color(0.77, 0.67, 0.51, hint_a))
+
+
+## 卡片正面内容（原 draw_choices 里的单卡绘制）
+func draw_card_face(game, rect: Rect2, card: Dictionary, hover_value: float, index: int) -> void:
+	paper(game, rect, hover_value)
+	var type_name := category(card)
+	var seal := RED if type_name == "危险交易" else Color("#506044")
+	panel(game, Rect2(rect.position + Vector2(19,20), Vector2(rect.size.x-38,29)), Color("#d9c398"), 3)
+	text(game, game.font, type_name, Rect2(rect.position+Vector2(22,24), Vector2(rect.size.x-44,24)), 14, seal)
+	fit_text(game, game.font, String(card.name), Rect2(rect.position+Vector2(21,61),Vector2(rect.size.x-42,57)), 24)
+	emblem(game, Vector2(rect.get_center().x,rect.position.y+160), String(card.id))
+	game.draw_line(rect.position+Vector2(27,218),Vector2(rect.end.x-27,rect.position.y+218),Color("#ad8d5d"),1)
+	fit_text(game,game.font,String(card.desc),Rect2(rect.position+Vector2(25,232),Vector2(rect.size.x-50,94)),16)
+	var button_rect := Rect2(rect.position+Vector2(22,rect.size.y-48),Vector2(rect.size.x-44,30))
+	panel(game,button_rect,seal.lerp(Color("#a2753e"),hover_value*0.35),4)
+	text(game,game.font,"收下 · " + str(index+1),Rect2(button_rect.position+Vector2(0,4),button_rect.size),16,Color("#f9e9c6"))
 
 
 func draw_receipt(game) -> void:

@@ -1646,7 +1646,7 @@ func _process(delta: float) -> void:
 	var shop_layer := get_node_or_null("ShopLayer")
 	if shop_layer != null:
 		shop_layer.visible = not _gamble_stage_active()
-	card_ui.tick(delta, get_global_mouse_position(), UPGRADE_CARD_RECTS, phase == "card")
+	card_ui.tick(delta, get_global_mouse_position(), UPGRADE_CARD_RECTS, phase == "card", card_pop)
 	quick_paid_timer = maxf(0.0, quick_paid_timer - delta)
 	sync_cursor() # 必须排在所有提前 return 之前：翻账本时整局是停的，但箭头得还回来
 	if hammer3d == null and not DisplayServer.get_name().contains("headless"):
@@ -1676,6 +1676,12 @@ func _process(delta: float) -> void:
 		if paid_stamp_elapsed >= 0.95:
 			paid_stamp_elapsed = -1.0
 			paid_stamp_bill.clear()
+		queue_redraw()
+		return
+	if phase == "card":
+		# 抽卡是纯演出模态：翻牌动画自己走表，不被账单通知/小游戏弹窗这些桌面模态挡住。
+		# （旧代码把它挂在 _process 末尾：若此时刚好弹了账单通知，card_pop 不涨，卡片会定格在半路）
+		card_pop += delta
 		queue_redraw()
 		return
 	if phase in ["finished", "bankrupt"]: # 结算阶段停住桌面，只播放金币入库演出
@@ -1852,8 +1858,6 @@ func _process(delta: float) -> void:
 	if use_3d:
 		for i in range(pigs.size()):
 			pig3d[i].update_visual(pigs[i], elapsed)
-	if phase == "card":
-		card_pop += delta
 	queue_redraw()
 
 func _input(event: InputEvent) -> void:
@@ -2082,7 +2086,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_R:
 			reset_game()
 		elif phase == "card" and card_offers.size() == 3 and event.keycode in [KEY_1, KEY_2, KEY_3]:
-			apply_card(int(event.keycode - KEY_1))
+			if card_ui.cards_ready(card_pop): # 翻牌动画没播完不结算，免得玩家盲选
+				apply_card(int(event.keycode - KEY_1))
 		elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
 			if phase == "card":
 				apply_card()
@@ -2168,11 +2173,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			reset_game()
 		elif phase == "card":
 			if card_type == "reward" and card_offers.size() == 3:
-				for i in range(UPGRADE_CARD_RECTS.size()):
-					if card_ui.choice_rect(UPGRADE_CARD_RECTS[i], i, card_pop).has_point(point):
-						Sound.play("click")
-						apply_card(i)
-						break
+				if card_ui.cards_ready(card_pop): # 卡片翻到正面之后才认点击
+					for i in range(UPGRADE_CARD_RECTS.size()):
+						if card_ui.choice_rect(UPGRADE_CARD_RECTS[i], i, card_pop).has_point(point):
+							Sound.play("click")
+							apply_card(i)
+							break
 			elif CONTINUE_RECT.has_point(point) or CARD_RECT.has_point(point):
 				Sound.play("click")
 				apply_card()
