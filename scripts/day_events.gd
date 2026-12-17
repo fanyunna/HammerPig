@@ -54,6 +54,10 @@ const SHUFFLE_SWAPS_PER_ROUND := 4
 const SHUFFLE_SWAP_SECONDS := [0.34, 0.27, 0.20] # 每轮换得更快
 # 原作里三只都是戴墨镜的亮绿猪，靠位置而不是外观找目标；下注时只弹字提示记住是哪只。
 const SHUFFLE_TARGET_TYPE := {"id": "green", "color": "#8bdc5a", "scale": 1.0, "rough": 0.42}
+# 金币涌入演出：选好猪之后，一堆金币从下注按钮和台面两侧喷出来扎进它身子，灌鼓了才开始换位
+const SHUFFLE_POUR_COINS := 58
+const SHUFFLE_POUR_TIME := 0.98 # 整段演出（0.40s 起喷 + 0.44s 飞行 + 火星散掉）
+const SHUFFLE_POUR_SFX := [0.04, 0.20, 0.40, 0.66] # 叮当声的节拍（秒）
 
 var main # 主游戏节点（main.gd），setup() 注入
 var pawn3d # 当铺 3D 场景视口（settings.pawn_3d 控制；headless 下为 null，自绘作保底）
@@ -109,6 +113,9 @@ var shuffle_anim_from: Array[Vector2] = []
 var shuffle_anim_to: Array[Vector2] = []
 var shuffle_anim_t := 0.0
 var shuffle_anim_total := 0.0
+var shuffle_anim_hop: Array[float] = [] # 每只猪这次滑行的腾空高度：交换时一高一低错开
+var shuffle_pour_t := 0.0 # 金币涌入倒计时（>0 时还没开始换位）
+var shuffle_pour_origin := Vector2(640, 580) # 金币喷出处：玩家刚按下的下注按钮中心
 var shuffle_t := 0.0 # 距离下一次换位 / 开奖的倒计时
 var shuffle_round := 0
 var shuffle_swaps_done := 0
@@ -154,6 +161,7 @@ func reset_run() -> void:
 	shuffle_swaps_done = 0
 	shuffle_round = 0
 	shuffle_anim_t = 0.0
+	shuffle_pour_t = 0.0
 	forced_shuffle_target = -1
 	_shuffle_set_viewport_active(false)
 	forced_deck.clear()
@@ -583,15 +591,18 @@ func _shuffle_begin() -> void:
 	shuffle_t = 0.0
 	shuffle_anim_t = 0.0
 	shuffle_anim_total = 0.0
+	shuffle_pour_t = 0.0
 	shuffle_slot_of_pig.clear()
 	shuffle_pig_pos.clear()
 	shuffle_anim_from.clear()
 	shuffle_anim_to.clear()
+	shuffle_anim_hop.clear()
 	for i in range(SHUFFLE_PIG_COUNT):
 		shuffle_slot_of_pig.append(i)
 		shuffle_pig_pos.append(SHUFFLE_SLOTS[i])
 		shuffle_anim_from.append(SHUFFLE_SLOTS[i])
 		shuffle_anim_to.append(SHUFFLE_SLOTS[i])
+		shuffle_anim_hop.append(0.0)
 	_shuffle_apply_types()
 	_shuffle_set_viewport_active(true)
 	Sound.play("card")
@@ -627,6 +638,7 @@ func _shuffle_bet(index: int) -> void:
 		Sound.play("stamp", 0.7)
 		return
 	shuffle_bet = amount
+	shuffle_pour_origin = SHUFFLE_BET_RECTS[index].get_center() # 待会儿金币从刚按的这个按钮喷出来
 	main.score -= amount # 先押出去：猜中返 2 倍，猜错这笔就没了
 	shuffle_state = "place"
 	Sound.play("click")
@@ -647,21 +659,44 @@ func _shuffle_place(slot: int) -> void:
 	shuffle_target_pig = shuffle_slot_of_pig[slot]
 	_shuffle_apply_types() # 三只本来就是绿的；这里只同步状态，不靠外观泄露目标
 	shuffle_state = "watch"
-	shuffle_t = float(SHUFFLE_SWAP_SECONDS[0])
+	# 先演金币涌入（shuffle_pour_t 归零后立刻开敲第一轮换位），期间三只猪都定住
+	shuffle_pour_t = SHUFFLE_POUR_TIME
+	shuffle_t = 0.0
 	shuffle_round = 0
 	shuffle_swaps_done = 0
+	for id in range(SHUFFLE_PIG_COUNT):
+		shuffle_anim_hop[id] = 0.0
 	main.popups.append({"position": Vector2(640, 420), "life": 1.2,
-		"text": "¥" + str(shuffle_bet) + " 放进绿猪 · 盯紧它！"})
-	Sound.play("cash", 0.9)
+		"text": "¥" + str(shuffle_bet) + " 金币涌进这只绿猪 · 盯紧它！"})
+	Sound.play("coin_roll", 0.95, 0.8)
+
+
+func _shuffle_pour_tick(delta: float) -> void:
+	var before := shuffle_pour_t
+	shuffle_pour_t = maxf(0.0, shuffle_pour_t - delta)
+	var prev_age := SHUFFLE_POUR_TIME - before
+	var age := SHUFFLE_POUR_TIME - shuffle_pour_t
+	# 金币落入的叮当：走固定节拍，别逐枚播（会糊成噪音）
+	for i in range(SHUFFLE_POUR_SFX.size()):
+		var step := float(SHUFFLE_POUR_SFX[i])
+		if prev_age < step and age >= step:
+			Sound.play("cash", 0.78 + 0.08 * float((i * 2) % 5), 0.55)
+	if shuffle_pour_t <= 0.0:
+		Sound.play("deposit", 1.05, 0.7) # 最后一把落袋
 
 
 func _shuffle_tick(delta: float) -> void:
+	if shuffle_pour_t > 0.0:
+		_shuffle_pour_tick(delta)
+		if shuffle_pour_t > 0.0:
+			return
 	if shuffle_anim_t > 0.0:
 		shuffle_anim_t = maxf(0.0, shuffle_anim_t - delta)
 		var k := 1.0 - shuffle_anim_t / maxf(0.001, shuffle_anim_total)
 		k = k * k * (3.0 - 2.0 * k) # 缓入缓出：滑到位时不会硬停
+		var hop_k := sin(k * PI) # 腾空弧线：中途最高、落到槽位正好贴地
 		for id in range(SHUFFLE_PIG_COUNT):
-			shuffle_pig_pos[id] = shuffle_anim_from[id].lerp(shuffle_anim_to[id], k)
+			shuffle_pig_pos[id] = shuffle_anim_from[id].lerp(shuffle_anim_to[id], k) + Vector2(0.0, -shuffle_anim_hop[id] * hop_k)
 	shuffle_t -= delta
 	if shuffle_t > 0.0:
 		return
@@ -695,6 +730,14 @@ func _shuffle_swap() -> void:
 	for id in range(SHUFFLE_PIG_COUNT):
 		shuffle_anim_from[id] = shuffle_pig_pos[id]
 		shuffle_anim_to[id] = SHUFFLE_SLOTS[shuffle_slot_of_pig[id]]
+		shuffle_anim_hop[id] = 0.0
+	# 交换的两只一高一低错开滑过：一只高抛越过，另一只贴着台面溜过去
+	if (shuffle_swaps_done % 2) == 0:
+		shuffle_anim_hop[pa] = 46.0
+		shuffle_anim_hop[pb] = 16.0
+	else:
+		shuffle_anim_hop[pa] = 16.0
+		shuffle_anim_hop[pb] = 46.0
 	shuffle_anim_total = speed * 0.78
 	shuffle_anim_t = shuffle_anim_total
 	shuffle_t = speed
@@ -1046,11 +1089,14 @@ func _draw_calls() -> void:
 func _draw_shuffle() -> void:
 	var p = main
 	var cx := PANEL_RECT.get_center().x
+	var pouring := shuffle_state == "watch" and shuffle_pour_t > 0.0
+	var pour_age := SHUFFLE_POUR_TIME - shuffle_pour_t
 	var hint := ""
 	match shuffle_state:
 		"bet": hint = "选一笔钱放进去 · 猜中返 2 倍 · 猜错血本无归"
 		"place": hint = "点一只猪把 ¥" + str(shuffle_bet) + " 放进去 —— 记住是哪只"
-		"watch": hint = "第 " + str(shuffle_round + 1) + " / " + str(SHUFFLE_ROUNDS) + " 轮 · 盯住那只猪！"
+		"watch":
+			hint = ("¥" + str(shuffle_bet) + " 的金币正涌进这只猪 · 盯紧它！") if pouring else ("第 " + str(shuffle_round + 1) + " / " + str(SHUFFLE_ROUNDS) + " 轮 · 盯住那只猪！")
 		"pick": hint = "停！选出刚才放钱的那只猪"
 		"result": hint = "猜中了拿两倍，猜错了这笔钱就没了"
 	_panel_title("猪猪洗牌 · Piggy Shuffle", hint)
@@ -1063,20 +1109,63 @@ func _draw_shuffle() -> void:
 		p.panel(Rect2(SHUFFLE_SLOTS[i].x - 62, SHUFFLE_SLOTS[i].y + 54, 124, 14), Color("#5b3b22"), 4)
 
 	var types: Array = _shuffle_types()
+	var ground_y := float(SHUFFLE_SLOTS[0].y) + 54.0 # 槽位地面：猪腾空时影子留在这儿
+	var half := SHUFFLE_PIG_SIZE / 2.0
 	for id in range(SHUFFLE_PIG_COUNT):
 		var pos: Vector2 = shuffle_pig_pos[id]
-		_ellipse(p, pos + Vector2(0, 54), 46, 10, Color(0.04, 0.03, 0.02, 0.38)) # 影子留在槽位，猪滑起来才有腾空感
+		var target_here: bool = id == shuffle_target_pig
+		# —— 金币灌入时的目标猪：鼓胀 + 轻颤 + 金光，越灌越圆 ——
+		var swell := 0.0
+		var shake := Vector2.ZERO
+		var glow := 0.0
+		if pouring and target_here:
+			var pk := clampf(pour_age / SHUFFLE_POUR_TIME, 0.0, 1.0)
+			# 越灌越鼓，最后一段弹回去
+			swell = 0.20 * smoothstep(0.0, 0.66, pk) * (1.0 - smoothstep(0.84, 1.0, pk)) + 0.014 * sin(main.elapsed * 52.0) * (1.0 - pk)
+			shake = Vector2(sin(main.elapsed * 64.0) * 2.4, 0.0) * clampf(pk * 3.0, 0.0, 1.0) * (1.0 - smoothstep(0.78, 1.0, pk))
+			glow = smoothstep(0.0, 0.15, pk) * (0.78 + 0.22 * sin(main.elapsed * 24.0)) * (1.0 - smoothstep(0.86, 1.0, pk))
+		# —— 腾空高度：阴影留在槽位地面，随腾空收缩变淡 ——
+		var lift := clampf(float(SHUFFLE_SLOTS[0].y) - pos.y, 0.0, 60.0) / 60.0
+		_ellipse(p, Vector2(pos.x, ground_y), 46.0 * (1.0 - 0.32 * lift), 10.0 * (1.0 - 0.35 * lift),
+			Color(0.04, 0.03, 0.02, 0.38 * (1.0 - 0.5 * lift)))
+		if glow > 0.0:
+			# 金币被吞进去时那团金光：画在猪身后，多层淡金叠出柔边
+			for g in range(6):
+				var gr := 52.0 + 12.0 * float(g) + 3.0 * sin(main.elapsed * 9.5 + float(g))
+				p.draw_circle(pos + Vector2(0, -2), gr, Color(1.0, 0.83, 0.42, glow * 0.035 * float(6 - g)))
 		if id < shuffle_viewports.size():
 			var vp = shuffle_viewports[id]
-			var half := SHUFFLE_PIG_SIZE / 2.0
-			p.draw_texture_rect(vp.get_texture(),
-				Rect2(pos - Vector2(half, half), Vector2(SHUFFLE_PIG_SIZE, SHUFFLE_PIG_SIZE)), false)
+			var tex: Texture2D = vp.get_texture()
+			# —— 滑行速度感：拖影 + 朝行进方向倾斜 + 沿行进方向拉长一点 ——
+			var dir := Vector2.ZERO
+			var zip := 0.0
+			if shuffle_anim_t > 0.0 and shuffle_anim_total > 0.0:
+				var diff: Vector2 = shuffle_anim_to[id] - shuffle_anim_from[id]
+				if diff.length() > 1.0:
+					dir = diff.normalized()
+					var kk := 1.0 - shuffle_anim_t / shuffle_anim_total
+					zip = 6.0 * kk * (1.0 - kk) # 0→1.5→0：起步和到位时归零
+			if zip > 0.04:
+				for ghost in range(2, 0, -1):
+					var back: Vector2 = dir * float(ghost) * 14.0 * zip
+					p.draw_texture_rect(tex, Rect2(pos + shake - back - Vector2(half, half), Vector2(SHUFFLE_PIG_SIZE, SHUFFLE_PIG_SIZE)),
+						false, Color(1, 1, 1, 0.13 * float(3 - ghost)))
+			var tilt := clampf(dir.x * zip * 0.15, -0.2, 0.2)
+			var stretch := zip * 0.05
+			var fat := 1.0 + swell
+			p.draw_set_transform(pos + shake, tilt, Vector2((1.0 + stretch) * fat, (1.0 - stretch * 0.6) * fat))
+			p.draw_texture_rect(tex, Rect2(-half, -half, SHUFFLE_PIG_SIZE, SHUFFLE_PIG_SIZE), false)
+			p.draw_set_transform(Vector2.ZERO)
 		else:
-			_draw_shuffle_pig_fallback(p, pos, Dictionary(types[id]))
-		if shuffle_state == "result" and id == shuffle_target_pig:
+			_draw_shuffle_pig_fallback(p, pos + shake, Dictionary(types[id]))
+		if shuffle_state == "result" and target_here:
 			var pulse := 0.5 + 0.5 * sin(main.elapsed * 7.0)
 			p.draw_arc(pos, 66.0, 0.0, TAU, 40, Color(1.0, 0.82, 0.35, 0.55 + 0.35 * pulse), 4.0)
 			p.text_center("目标", pos.x, pos.y - 78, 15, Color("#ffe092"))
+
+	# 金币洪流画在猪之上：能看到它们扎进猪身、被吞没
+	if pouring and shuffle_target_pig >= 0:
+		_draw_shuffle_pour(p, pour_age, shuffle_pig_pos[shuffle_target_pig] + Vector2(0.0, -2.0))
 
 	match shuffle_state:
 		"bet":
@@ -1087,13 +1176,87 @@ func _draw_shuffle() -> void:
 		"place":
 			p.text_center("¥" + str(shuffle_bet) + " 已离手 —— 点一只猪，记住是哪只", cx, 516, 16, Color("#ffe092"))
 		"watch":
-			p.text_center("换位中…… " + str(maxi(0, int(ceil(shuffle_t)))) + "s 后下一步", cx, 516, 16, Color("#e7c98a"))
+			if pouring:
+				p.text_center("金币哗啦啦灌进这只猪…… 盯住它！", cx, 516, 16, Color("#ffe092"))
+			else:
+				p.text_center("换位中…… " + str(maxi(0, int(ceil(shuffle_t)))) + "s 后下一步", cx, 516, 16, Color("#e7c98a"))
 		"pick":
 			p.text_center("点猪，或按 1 ~ 3 选槽位", cx, 516, 16, Color("#ffe092"))
 		"result":
 			p.text_center("猜中了！返还 ¥" + str(shuffle_bet * 2) if shuffle_win else "猜错了 · 损失 ¥" + str(shuffle_bet),
 				cx, 516, 18, Color("#8fd05a") if shuffle_win else Color("#e06c5c"))
 			p.button(CONFIRM_RECT, "收下" if shuffle_win else "认了")
+
+
+## 金币涌入演出的确定性随机：同一枚金币每帧参数恒定，不用存粒子状态
+static func _pour_rnd(i: int, k: int) -> float:
+	var v := sin(float(i) * 12.9898 + float(k) * 78.233 + 1.3) * 43758.5453
+	return v - floor(v)
+
+
+static func _qbez(a: Vector2, c: Vector2, b: Vector2, t: float) -> Vector2:
+	var u := 1.0 - t
+	return a * (u * u) + c * (2.0 * u * t) + b * (t * t)
+
+
+func _draw_pour_spark(p, c: Vector2, k: float, rad: float) -> void:
+	var col := Color(1.0, 0.90, 0.55, 0.85 * k)
+	var arm := rad * (0.9 + (1.0 - k) * 1.7)
+	p.draw_line(c + Vector2(-arm, 0.0), c + Vector2(arm, 0.0), col, 2.0)
+	p.draw_line(c + Vector2(0.0, -arm), c + Vector2(0.0, arm), col, 2.0)
+	p.draw_circle(c, 1.6 + 1.8 * k, Color(1.0, 0.97, 0.82, 0.9 * k))
+
+
+func _draw_shuffle_pour(p, age: float, target: Vector2) -> void:
+	var origin: Vector2 = shuffle_pour_origin
+	var center: Vector2 = target + Vector2(0.0, 4.0)
+	for i in range(SHUFFLE_POUR_COINS):
+		var r1 := _pour_rnd(i, 1)
+		var r2 := _pour_rnd(i, 2)
+		var r3 := _pour_rnd(i, 3)
+		var r4 := _pour_rnd(i, 4)
+		var r5 := _pour_rnd(i, 5)
+		var r6 := _pour_rnd(i, 6)
+		# 出发分批错开，叠成连续的一股洪流
+		var delay := r1 * 0.40
+		var dur := 0.32 + r2 * 0.12
+		var t := (age - delay) / dur
+		if t < 0.0:
+			continue
+		# 起点：过半从玩家刚按下的下注按钮喷出，台面左右再各补一股，量才铺得满
+		var start: Vector2
+		if r3 < 0.56:
+			start = origin + Vector2((r4 - 0.5) * 150.0, (r5 - 0.5) * 16.0 + 4.0)
+		elif r3 < 0.78:
+			start = Vector2(336.0 + r4 * 74.0, 606.0 + r5 * 26.0)
+		else:
+			start = Vector2(866.0 + r4 * 74.0, 606.0 + r5 * 26.0)
+		# 落点：目标猪肚子附近的小片散射
+		var ea := r6 * TAU
+		var er := 8.0 + r4 * 24.0
+		var end := center + Vector2(cos(ea) * er, sin(ea) * er * 0.8)
+		var ctrl := Vector2(lerpf(start.x, end.x, 0.42) + (r5 - 0.5) * 130.0, minf(start.y, end.y) - 66.0 - r2 * 86.0)
+		var rad := 7.0 + r6 * 3.8
+		if t >= 1.0:
+			# 入体瞬间：一点小火星"滋"一下
+			var after := age - delay - dur
+			if after >= 0.0 and after < 0.14:
+				_draw_pour_spark(p, end, 1.0 - after / 0.14, rad)
+			continue
+		var pos := _qbez(start, ctrl, end, t)
+		# 拖尾：来路留两道淡金
+		for ghost in [2, 1]:
+			var gp := _qbez(start, ctrl, end, maxf(0.0, t - 0.06 * float(ghost)))
+			p.draw_circle(gp, rad * (0.56 - 0.12 * float(ghost)), Color(1.0, 0.84, 0.45, 0.09 + 0.07 * float(2 - ghost)))
+		# 金币翻转：绕竖轴压扁，侧立时留一线亮边
+		var spin := age * (9.0 + r5 * 5.0) + float(i) * 1.7
+		var sx := maxf(0.22, absf(cos(spin)))
+		var pull := clampf((t - 0.80) / 0.20, 0.0, 1.0)
+		var rr := rad * (1.0 - 0.55 * pull) # 快进猪身时被吸小
+		_ellipse(p, pos, rr * sx, rr, Color("#d9992e"))
+		_ellipse(p, pos + Vector2(-rr * sx * 0.10, -rr * 0.10), rr * sx * 0.74, rr * 0.78, Color("#f6ca58"))
+		if sx > 0.45:
+			_ellipse(p, pos + Vector2(-rr * sx * 0.30, -rr * 0.34), rr * sx * 0.26, rr * 0.22, Color("#fff0b8"))
 
 
 func _draw_shuffle_pig_fallback(p, pos: Vector2, t: Dictionary) -> void:

@@ -99,8 +99,9 @@ func run() -> void:
 	check(de.shuffle_bet == 10 and int(game.score) == before - 10, "the ¥10 tier works too")
 	de.handle_click(Vector2(de.SHUFFLE_SLOTS[2]))
 	_run_swaps()
-	var wrong_slot := _slot_of(1) # 目标现在是 2 号猪，选 1 号必错
-	de.handle_click(Vector2(de.shuffle_pig_pos[wrong_slot] + Vector2(0, 24)))
+	# 目标现在是 2 号猪：点 1 号猪的当前位置必错。
+	# 注意 shuffle_pig_pos 按猪 id 索引（不是槽位号），拿槽位号当下标会随机点到目标。
+	de.handle_click(Vector2(de.shuffle_pig_pos[1] + Vector2(0, 24)))
 	check(not de.shuffle_win and de.shuffle_state == "result", "picking a decoy loses")
 	check(int(game.score) == before - 10, "a loss pays nothing back")
 	de.handle_key(KEY_SPACE)
