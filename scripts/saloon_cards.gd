@@ -150,44 +150,42 @@ static func ellipse_points(center: Vector2, rx: float, ry: float, segments := 28
 
 ## 卡背中央的小猪存钱罐：粉色猪脸 + 头顶投币口，画在深褐圆盘上
 static func pig_face(canvas: CanvasItem, center: Vector2, s: float = 1.0) -> void:
-	var skin := Color("#f8c0ca") # 脸：柔和淡粉
-	var ear_in := Color("#de8ba0") # 内耳：暗一档粉
-	var snout := Color("#ee98ab") # 鼻盘：再深一档粉
-	var blush := Color("#f291a6") # 腮红
-	var dark := Color("#3a241d") # 五官：深褐
-	# 两只猪耳：宽底外张的扇三角，耳尖朝外上方略钝；圆耳朵会像熊，尖三角又会像猫
+	var skin := Color("#f8bcca") # 脸与耳：柔和淡粉
+	var crease := Color("#e88fa4") # 耳朵折痕
+	var snout_rim := Color("#ea8ea3") # 鼻盘外圈
+	var snout := Color("#f6a8bb") # 鼻盘
+	var blush := Color("#f396ab") # 腮红
+	var dark := Color("#33211b") # 五官：深褐
+	# 两只向外耷拉的圆折耳：耳根长在头顶两侧、藏在脸后，只露出外半片
 	for sign_x in [-1.0, 1.0]:
-		var ear_pts := PackedVector2Array([
-			center + Vector2(10.0 * sign_x, -18.0) * s, # 耳根内侧（藏进脸后）
-			center + Vector2(16.5 * sign_x, -25.5) * s, # 耳背弧
-			center + Vector2(24.5 * sign_x, -25.0) * s, # 耳尖上缘
-			center + Vector2(27.5 * sign_x, -20.0) * s, # 耳尖下缘
-			center + Vector2(23.0 * sign_x, -8.0) * s, # 耳根外侧
-			center + Vector2(17.0 * sign_x, -2.0) * s,
-		])
-		canvas.draw_colored_polygon(ear_pts, skin)
-		var pivot: Vector2 = center + Vector2(19.0 * sign_x, -17.0) * s
-		var inner_ear := PackedVector2Array()
-		for p in ear_pts:
-			inner_ear.append(pivot + (p - pivot) * 0.58)
-		canvas.draw_colored_polygon(inner_ear, ear_in)
+		var ear_c: Vector2 = center + Vector2(21.2 * sign_x, -16.8) * s
+		var rot: float = 0.25 * sign_x
+		var ear := PackedVector2Array()
+		for i in range(28):
+			var a := TAU * float(i) / 28.0
+			ear.append(ear_c + Vector2(cos(a) * 11.4, sin(a) * 9.6).rotated(rot) * s)
+		canvas.draw_colored_polygon(ear, skin)
+		# 折痕：从耳根斜向外下方的一小道深粉，把耳朵折下来的面读出来
+		var c0: Vector2 = center + Vector2(17.6 * sign_x, -23.0) * s
+		var c1: Vector2 = center + Vector2(25.4 * sign_x, -12.4) * s
+		canvas.draw_line(c0, c1, crease, 2.8 * s, true)
+		canvas.draw_circle(c0, 1.4 * s, crease)
 	# 圆脸
 	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 2.0) * s, 28.0 * s, 24.0 * s), skin)
 	# 两团腮红
 	for sign_x in [-1.0, 1.0]:
-		canvas.draw_circle(center + Vector2(17.5 * sign_x, 6.0) * s, 4.6 * s, blush)
-	# 头顶投币口：开在头顶正中的一条槽（不是额头上的黑杠，不然像皱眉）
-	panel(canvas, Rect2(center + Vector2(-7.0, -22.8) * s, Vector2(14.0, 4.4) * s), dark, int(max(1.0, round(2.0 * s))))
-	# 大眼睛：两点高光统一朝左上，眼神才一致（左右镜像高光会看成斗鸡眼）
+		canvas.draw_circle(center + Vector2(17.8 * sign_x, 3.0) * s, 4.9 * s, blush)
+	# 大眼睛：大高光统一朝右上、小高光朝左下，眼神才一致
 	for sign_x in [-1.0, 1.0]:
-		var eye: Vector2 = center + Vector2(10.5 * sign_x, -2.5) * s
-		canvas.draw_circle(eye, 3.4 * s, dark)
-		canvas.draw_circle(eye + Vector2(-1.1, -1.2) * s, 1.25 * s, Color("#fff7ec"))
-		canvas.draw_circle(eye + Vector2(1.0, 1.1) * s, 0.6 * s, Color("#fff7ec"))
-	# 鼻盘 + 两个椭圆鼻孔
-	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 11.0) * s, 11.5 * s, 8.3 * s), snout)
+		var eye: Vector2 = center + Vector2(10.2 * sign_x, -6.5) * s
+		canvas.draw_circle(eye, 4.2 * s, dark)
+		canvas.draw_circle(eye + Vector2(1.3, -1.5) * s, 1.5 * s, Color("#fff8f0"))
+		canvas.draw_circle(eye + Vector2(-1.3, 1.2) * s, 0.75 * s, Color("#fff8f0"))
+	# 鼻盘：外圈深一档 + 浅粉内盘 + 两个竖鼻孔
+	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 8.0) * s, 12.8 * s, 10.0 * s), snout_rim)
+	canvas.draw_colored_polygon(ellipse_points(center + Vector2(0.0, 8.0) * s, 11.4 * s, 8.7 * s), snout)
 	for sign_x in [-1.0, 1.0]:
-		canvas.draw_colored_polygon(ellipse_points(center + Vector2(3.8 * sign_x, 11.0) * s, 1.7 * s, 2.4 * s, 12), dark)
+		canvas.draw_colored_polygon(ellipse_points(center + Vector2(3.1 * sign_x, 8.2) * s, 1.6 * s, 2.8 * s, 12), dark)
 
 
 ## 卡背：牛皮纸色系的褐色皮壳，内衬暖褐 + 金线，正中是一枚小猪存钱罐徽章。
