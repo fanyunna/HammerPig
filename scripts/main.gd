@@ -58,8 +58,9 @@ const CHALLENGE_STAGE := Rect2(56, 300, 1168, 372)
 const COLLECT_CARD_SIZE := Vector2(300, 268)
 const COLLECT_CARD_Y := 318.0
 const COLLECT_CARD_GAP := 44.0
-## 按住左键蓄力：轻点是快锤（完全等于原来的手感），按满变成重锤 ——
-## 收益 ×1.5、伤害 +1，但蓄力这半秒猪会跑，砸空还要额外付一次代价。
+## 原作手感：锤子自己按节奏一锤一锤落下，玩家只需移动鼠标瞄准（见 _auto_swing_wanted）。
+## 按住左键是可选的加码蓄力：按满变成重锤 —— 收益 ×1.5、伤害 +1，
+## 但蓄力这半秒猪会跑，砸空还要额外付一次代价。
 const CHARGE_MAX := 0.55
 const CHARGE_POWER := 0.5 # 满蓄力最终倍率 = 1 + 0.5 = 1.5
 const CHARGE_DAMAGE_AT := 0.75 # 蓄力超过七成才加伤害，避免"轻轻按住"就白拿一血
@@ -1790,6 +1791,9 @@ func _process(delta: float) -> void:
 		stamina = minf(stamina_max, stamina + stamina_regen * delta)
 		hammer_position = get_global_mouse_position()
 		update_hammer_lean(delta)
+		if _auto_swing_wanted():
+			# 原作手感：锤子自己按节奏落下，玩家只负责移动鼠标瞄准
+			schedule_strike(hammer_position + AIM_OFFSET, 1.0)
 		for i in range(pigs.size()):
 			var pig: Dictionary = pigs[i]
 			pig.flash = maxf(0.0, pig.flash - delta)
@@ -2438,6 +2442,27 @@ func _can_swing() -> bool:
 	return phase == "playing" and not build.panel_open and stun_t <= 0.0
 
 
+## 自动落锤：原作手感 —— 锤子自己按节奏一锤一锤落下来，玩家只负责移动鼠标瞄准。
+## 按住左键蓄重锤时让位（蓄力是可选加码）；鼠标停在界面按钮上不落，免得白扣体力；
+## 瞄在命运金币上也不落 —— 砸金币开赌局得是玩家主动点的选择。
+func _auto_swing_wanted() -> bool:
+	if phase != "playing" or intro_open or swing > 0.0 or cooldown > 0.0:
+		return false
+	if charging or not swing_queue.is_empty() or stun_t > 0.0 or build.panel_open:
+		return false
+	if gamble_state in ["bet", "strike", "flip", "result"]: # 下注/翻币/结算动画期间不敲
+		return false
+	var mouse := get_global_mouse_position()
+	if not get_viewport().get_visible_rect().has_point(mouse):
+		return false # 鼠标飘到窗口外（切出去/点别的窗口）：别在背后一直空砸烧体力
+	if ui_hover_at(mouse):
+		return false
+	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
+			and (hammer_position + AIM_OFFSET).distance_to(COIN_SLOT.get_center()) <= HAMMER_FACE_RADIUS:
+		return false
+	return true
+
+
 ## 冷却缓冲：把"冷却里按下的那一锤"记下来，等冷却结束由 fire_pending_strike 补上。
 func _buffer_strike(point: Vector2, power: float) -> void:
 	var buffer := float(settings.get("strike_buffer", 0.3))
@@ -2675,6 +2700,8 @@ func _gravity_strike(point: Vector2 = Vector2.INF) -> void:
 		point = hammer_position
 	charge_time = maxf(0.05, float(shop.current_hammer().get("charge_time", 1.0)))
 	var ratio := clampf(charge_t / charge_time, 0.0, 1.0)
+	if ratio <= 0.0 and not charging:
+		ratio = 0.55 # 自动落锤没法按住蓄力（松手那一下 charge_t 也已清零）：给个中档，别让重力锤只剩最小伤害
 	var dmg := lerpf(float(shop.current_hammer().get("damage_min", 1.0)), \
 		float(shop.current_hammer().get("damage_max", 3.0)), ratio)
 	var radius: float = 84.0 * lerpf(1.0, float(shop.current_hammer().get("radius_max", 1.6)), ratio)
@@ -4331,7 +4358,7 @@ func _draw_tutorial() -> void:
 		var r := pig_size() * 0.5 + 14.0 + 6.0 * pulse
 		draw_arc(tgt.position, r, 0, TAU, 48, Color(1.0, 0.9, 0.4, 0.85), 4.0)
 		draw_arc(tgt.position, r + 10.0, 0, TAU, 48, Color(1.0, 0.9, 0.4, 0.3 + 0.2 * pulse), 2.0)
-		var label := String(tut.get("aim", "移动鼠标，瞄准这只猪")) if tutorial_step == 1 else String(tut.get("charge", "按住左键蓄力，松手砸碎它！"))
+		var label := String(tut.get("aim", "移动鼠标，瞄准这只猪")) if tutorial_step == 1 else String(tut.get("charge", "别动，锤子会自己砸下去！"))
 		_tutorial_banner(label)
 		text_center(String(tut.get("skip_hint", "Esc 跳过教学")), 640, 766, 14, Color(1, 1, 1, 0.55))
 	else:
@@ -4535,7 +4562,7 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, 1280, 800), Color(0, 0, 0, 0.75))
 		panel(Rect2(190, 190, 900, 420), Color("#37251a"), 16)
 		text_center("玩法与操作", 640, 250, 28)
-		text_center("鼠标瞄准 · 左键敲猪 · B 打开账本还款", 640, 305, 21)
+		text_center("鼠标瞄准 · 锤子自己落锤 · B 打开账本还款", 640, 305, 21)
 		text_center("B 全部账单    K 技能树    M 静音    R 重开    1 / 2 / 3 选卡", 640, 348, 18)
 		text_center("结清本局全部 " + str(int(bill_data.get("start_count", 24))) + " 张账单即可通关 · 挥空更耗体力", 640, 390, 19)
 		var legend_lines := wrap_text_lines(pig_legend(), 42)
@@ -4798,11 +4825,11 @@ func update_hammer_lean(delta: float) -> void:
 	var step := maxf(delta, 1e-4)
 	var speed := move.length() / step
 	var target := 0.0
-	# 挥锤期间回正：别让残余倾角叠在挥砸姿态上
-	if swing <= 0.0 and speed > 40.0:
+	# 自动落锤时锤子几乎一直在挥，倾角不能等 swing 结束才响应 —— 挥锤中照样跟着鼠标转
+	if speed > 40.0:
 		var dir_x := move.x / maxf(move.length(), 1e-3) # 横向分量决定朝哪边转
 		target = HAMMER_LEAN_MAX * clampf(dir_x, -1.0, 1.0) * clampf(speed / HAMMER_LEAN_REF_SPEED, 0.0, 1.0)
-	var rate := 14.0 if speed > 40.0 and swing <= 0.0 else 5.0 # 跟着鼠标转要跟手，停下/挥锤慢慢回正
+	var rate := 14.0 if speed > 40.0 else 5.0 # 跟着鼠标转要跟手，停下慢慢回正
 	hammer_lean = lerpf(hammer_lean, target, minf(1.0, delta * rate))
 	hammer_lean_prev = hammer_position
 
