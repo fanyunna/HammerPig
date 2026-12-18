@@ -4931,56 +4931,52 @@ func update_hammer_lean(delta: float) -> void:
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
 	# 命中点就在锤头圆头（打击面）上：待机时圆头压在命中点上，指哪打哪。
-	# 真实物理挥锤五段（落地帧与命中结算的 SWING_CONTACT 严格对齐）：
-	#  ① 蓄力 SWING_RAISE：锤抬到肩后上方、重心后移、锤身后仰，到顶点减速停住
-	#  ② 启动 SWING_DROP 前段：肩胛/上臂先带动锤身翻转，锤头因惯性滞后
-	#  ③ 加速 SWING_DROP 后段：锤头沿外凸大圆弧被甩出，ease-in 加速，击中瞬间最快
-	#  ④ 命中 SWING_HOLD：锤头钉在命中点不穿过，顿帧 + 镜头震动（在 _resolve_strike）
-	#  ⑤ 回弹 SWING_SETTLE：阻尼减速、小幅弹起再落回，不悬浮、不脱手
-	# lift=锤头高度(0 落定/1 顶点)、arc_x=横向抡幅、punch=挥砸相位(驱动 yaw/打击面UV)。
-	const LIFT_HEIGHT := 152.0 # 蓄力顶点抬高：肩后上方，比原来更高，抡圆了再砸
-	const ARC_W := 104.0 # 蓄力顶点往右后拉（肩后方向），比原来更远
-	const SWEEP := 0.42 # 大圆弧外扩：锤头甩出时走外凸弧线，不是直线也不是纯竖直
+	# 真实抡锤：手臂+锤绕右肩做刚体圆弧运动，手握点是锤模型上的固定 UV 点，
+	# 由锤头位置反算，所以手锤同一变换、永不脱开、不穿模。
+	#  ① 蓄力 SWING_RAISE：绕肩缓慢后引，锤头沿圆弧抬到肩后上方，顶点减速停住
+	#  ② 挥击 SWING_DROP：肩胛/上臂先启动，锤头惯性滞后，沿同一圆弧末端加速甩出
+	#  ③ 命中 SWING_HOLD：锤头抵达最低点（命中点）钉住，顿帧 + 镜头震动（_resolve_strike）
+	#  ④ 回弹 SWING_SETTLE：锤头沿圆弧小幅上摆，阻尼衰减后停住，不悬浮、不脱手
+	const SHOULDER_OFFSET := Vector2(460.0, 320.0) # 肩关节相对命中点的偏移（右下方画外），圆弧半径恒定 ≈560px
+	const WIND_ANGLE := -0.42 # 蓄力顶点绕肩后引角（弧度，负=顺时针抬到肩后上方，约 24°）
+	const ARM_LEAD := 1.25 # 肩胛/上臂启动指数（小于锤头指数＝旋转领先，鞭梢效应）
+	const HEAD_EASE := 2.2 # 锤头位移指数（越大越晚加速、命中瞬间速度峰值，惯性甩出）
+	const BODY_FOLLOW := 1.4 # 锤身随绕肩后引的旋转倍率（腕部杠杆）
+	const REBOUND_K := 0.15 # 回弹幅度（相对蓄力角）
 	var punch := 0.0
-	var lift := 0.0
-	var rebound := 0.0
-	var arc_x := 0.0 # 锤头相对命中点的横向偏移（抡锤弧线）
-	var swing_spin := 0.0 # 锤身随抡锤的旋转（举锤后仰、砸下前甩）
+	var arc := 0.0 # 驱动锤头绕肩的位置角（弧度，负=蓄力后引）
+	var rot_arc := 0.0 # 驱动锤身/手臂的旋转角：领先于锤头位移（关节链鞭梢）
 	if swing > 0.0:
 		var t := clampf(SWING_TIME - swing, 0.0, SWING_TIME)
 		if t < SWING_RAISE:
-			# ① 蓄力：锤头沿弧线抬到肩后上方，锤身后仰、重心后移，到顶点减速停住
+			# ① 蓄力：手臂+锤作为刚体一起绕肩慢速后引，到顶点几乎停住（smoothstep 两端慢）
 			var u := clampf(t / SWING_RAISE, 0.0, 1.0)
-			var wind := 1.0 - (1.0 - u) * (1.0 - u) # ease-out：起手快、顶点几乎停住蓄力
-			lift = wind
-			arc_x = ARC_W * pow(u, 1.25) # 往后拉得比抬高更快，锤头甩到肩后
-			swing_spin = -0.62 * wind # 锤身后仰蓄力
+			var wind := u * u * (3.0 - 2.0 * u)
+			arc = WIND_ANGLE * wind
+			rot_arc = arc
 		elif t < SWING_CONTACT:
-			# ②③ 加速：肩胛/上臂先带动锤身翻转（旋转领先），锤头因惯性滞后再沿大圆弧被甩出
+			# ② 挥击：肩胛/上臂先启动(s_arm 领先)→ 带动前臂 → 锤头惯性滞后被甩出(s_head 末端加速最猛)
 			var d := clampf((t - SWING_RAISE) / SWING_DROP, 0.0, 1.0)
-			var s_pos := pow(d, 2.2) # 锤头位移 ease-in：越低越快，击中瞬间速度最大
-			var s_rot := pow(d, 1.25) # 锤身旋转领先于锤头位移（关节链 / 鞭梢效应）
-			punch = s_pos
-			lift = 1.0 - s_pos
-			arc_x = ARC_W * (1.0 - s_pos + SWEEP * sin(s_pos * PI)) # 外凸大圆弧，不走直线
-			swing_spin = lerpf(-0.62, 0.52, s_rot) # 后仰→前甩，旋转先于锤头到位
+			var s_arm := pow(d, ARM_LEAD)
+			var s_head := pow(d, HEAD_EASE)
+			arc = WIND_ANGLE * (1.0 - s_head) # 锤头走大圆弧，命中瞬间速度峰值
+			rot_arc = WIND_ANGLE * (1.0 - s_arm) # 锤身旋转领先到位
+			punch = s_head
 		elif t < SWING_CONTACT + SWING_HOLD:
-			# ④ 命中钉住：锤头压在命中点、不穿过，锤身保持前甩到最大速度姿态
+			# ③ 命中钉住：圆弧归零，锤头正压命中点不穿过
 			punch = 1.0
-			swing_spin = 0.52
 		else:
-			# ⑤ 阻尼回弹：锤头小幅弹起再落回（不悬浮），锤身翻回待机姿态（不脱手）
+			# ④ 阻尼回弹：沿圆弧小幅上摆，指数衰减后停住，不悬浮
 			var r := clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
-			rebound = r
-			var damp := maxf(0.0, exp(-5.0 * r) * cos(r * PI * 2.2))
+			arc = WIND_ANGLE * REBOUND_K * exp(-4.2 * r) * cos(r * PI * 1.8)
+			rot_arc = arc
 			punch = 1.0 - r * r * (3.0 - 2.0 * r)
-			lift = 0.18 * damp
-			arc_x = 0.0
-			swing_spin = 0.52 * damp
-	# 抬起时手腕稍稍后仰，落定瞬间回正；回弹阶段另加弧线摆动
-	var angle := hammer_lean + swing_spin - 0.36 * sin(rebound * PI) - 0.10 * lift
+	# 锤身角度：待机基准 + 绕肩后引带来的腕部翻转（手在柄上位置始终不变）
+	var angle := hammer_lean + deg_to_rad(35.0) + rot_arc * BODY_FOLLOW
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
-	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch + Vector2(arc_x, -LIFT_HEIGHT * lift)
+	var anchor := hammer_position + AIM_OFFSET
+	if over:
+		anchor += Vector2(58, 46)
 	if impact_timer > 0.0:
 		var progress := 1.0 - impact_timer / 0.18
 		var radius := lerpf(9.0, 48.0 if impact_broken else 30.0, progress)
@@ -4989,41 +4985,36 @@ func draw_hammer() -> void:
 		for i in range(6):
 			var direction := Vector2.RIGHT.rotated(float(i) * TAU / 6.0 + 0.2)
 			draw_line(impact_position + direction * radius * 0.6, impact_position + direction * (radius + 9.0), color, 2.0, true)
-	if over:
-		pivot += Vector2(58, 46)
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
-		# 第一人称俯视：手背朝上从右下伸进来握锤（pitch=-20，不是侧立握拳的 -55）。
-		# 只转 yaw 让锤头以手为支点沿屏面圆弧抡下；pitch 全程保持不变，杜绝资产"向前倾倒"。
+		# 第一人称俯视：手背朝上从右下伸进来握锤（pitch=-20，不是侧立握拳的 -55）
 		hammer3d.grip_pitch_deg = -20.0
+		hammer3d.grip_roll_deg = 0.0
 		hammer3d.grip_yaw_deg = lerpf(-25.0, 100.0, punch)
 		const HS := 380.0
-		# 圆打击面 UV 随 yaw 走圆弧（直线插值会切角脱靶）：4 个 yaw 关键帧
-		# (-25/20/65/100) 分段线性插值，pitch=-20 下 uv_probe 十字实测的圆柱打击端面中心。
+		# 圆打击面 UV 随 yaw 走圆弧：4 个 yaw 关键帧分段线性插值（pitch=-20 实测）
 		const FACE_KEYS := [
 			Vector2(0.385, 0.345), Vector2(0.305, 0.455),
 			Vector2(0.305, 0.585), Vector2(0.410, 0.665),
 		]
-		const FIST_UP := Vector2(0.426, 0.583) # 拳头 UV（在锚点恒等式里相消，不参与定位）
+		const FIST_UP := Vector2(0.426, 0.583) # 拳头在锤模型上的固定 UV（握点）
 		var seg := clampf(punch * 3.0, 0.0, 2.999)
 		var fi := int(seg)
 		var face_uv: Vector2 = FACE_KEYS[fi].lerp(FACE_KEYS[fi + 1], seg - float(fi))
-		var fist_uv := FIST_UP
-		var anchor := hammer_position + AIM_OFFSET # 命中判定点
-		if over:
-			anchor += Vector2(58, 46)
-		# 圆头（打击面）就是命中点：待机时正压在这里，挥锤时举起来再砸回这里。
-		var face_anchor := anchor + Vector2(arc_x, -LIFT_HEIGHT * lift)
-		# 反算贴图原点，补偿当前旋转和悬停缩放，保证打击面准确压在命中点上。
-		var grip_pivot := face_anchor - (face_uv - fist_uv).rotated(angle) * HS * k
+		# 锤头绕肩走圆弧：arc=0 时 face 精确落在 anchor（命中不穿模、不偏移）
+		var face := anchor + SHOULDER_OFFSET.rotated(arc) - SHOULDER_OFFSET
+		# 手握点由锤头位置 + 当前锤身姿态反算：手锤同一刚体变换，永不脱开
+		var grip_pivot := face - (face_uv - FIST_UP).rotated(angle) * HS * k
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
-			Rect2(-fist_uv.x * HS, -fist_uv.y * HS, HS, HS), false)
+			Rect2(-FIST_UP.x * HS, -FIST_UP.y * HS, HS, HS), false)
 		draw_set_transform(Vector2.ZERO)
 		if SHOW_HAND:
-			# 手臂接到拳头实际握点：抬锤时整条手臂跟着一起抬起
 			draw_shadow_arm(grip_pivot + Vector2(19, 74).rotated(angle))
 			draw_shadow_fist(grip_pivot, angle)
 		return
+	# 贴图锤备用路径（hammer3d 缺失时）：同样按绕肩圆弧摆位
+	var face := anchor + SHOULDER_OFFSET.rotated(arc) - SHOULDER_OFFSET
+	var pivot := face - Vector2(-60.0, -48.0).rotated(angle)
 	if SHOW_HAND:
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	draw_set_transform(pivot, angle, Vector2(k, k))
