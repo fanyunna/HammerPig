@@ -4977,17 +4977,16 @@ func draw_hammer() -> void:
 	if over:
 		pivot += Vector2(58, 46)
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
-		# 挥锤下砸（对齐原作 contact 帧）：pitch 全程保持翘起不变（杜绝"向前倾倒/翻转"），
-		# 只转 yaw 让锤头以手为支点沿屏面圆弧从上（10点半）经左（9点）挥到左下，
-		# 接触帧 yaw=100：锤柄大致平行桌面（用户反馈 155 转过头了），圆打击面朝下压在目标上。
-		hammer3d.grip_pitch_deg = -55.0
+		# 第一人称俯视：手背朝上从右下伸进来握锤（pitch=-20，不是侧立握拳的 -55）。
+		# 只转 yaw 让锤头以手为支点沿屏面圆弧抡下；pitch 全程保持不变，杜绝资产"向前倾倒"。
+		hammer3d.grip_pitch_deg = -20.0
 		hammer3d.grip_yaw_deg = lerpf(-25.0, 100.0, punch)
 		const HS := 380.0
 		# 圆打击面 UV 随 yaw 走圆弧（直线插值会切角脱靶）：4 个 yaw 关键帧
-		# (-25/20/65/100) 分段线性插值，均为 uv_probe 十字实测。
+		# (-25/20/65/100) 分段线性插值，pitch=-20 下 uv_probe 十字实测的圆柱打击端面中心。
 		const FACE_KEYS := [
-			Vector2(0.420, 0.225), Vector2(0.240, 0.344),
-			Vector2(0.223, 0.555), Vector2(0.332, 0.699),
+			Vector2(0.385, 0.345), Vector2(0.305, 0.455),
+			Vector2(0.305, 0.585), Vector2(0.410, 0.665),
 		]
 		const FIST_UP := Vector2(0.426, 0.583) # 拳头 UV（在锚点恒等式里相消，不参与定位）
 		var seg := clampf(punch * 3.0, 0.0, 2.999)

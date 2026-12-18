@@ -13,7 +13,7 @@ const GRIP_ASSET := "res://assets/models/hammer_grip.glb"
 static var use_grip_asset := true
 static var grip_scale := 0.72
 static var grip_yaw_deg := -25.0 # 头在右上、臂伸左下，对齐原作构图
-static var grip_pitch_deg := -55.0 # 待机：锤头翘起在上方（3/4 视角）；砸击时由 main.gd 驱动 yaw/roll 完成挥砸
+static var grip_pitch_deg := -20.0 # 第一人称俯视：手背朝上从右下伸进来握锤；砸击由 main.gd 驱动 yaw 完成挥砸
 static var grip_roll_deg := 0.0 # 屏面内绕纵轴的旋转：砸击末端把圆打击面转到贴桌朝向
 
 
