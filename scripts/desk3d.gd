@@ -559,7 +559,7 @@ func _decorate(_frame: Dictionary, _sc := 1.0) -> void:
 		_add_ring(Vector3(edge_x, PROP_Y + 0.004, -3.92), 0.10, gold_mat, 0.007, decor)
 
 	# ── 远侧（屏幕上方）：台灯 · 旧报纸 · 收音机 · 牌与筹码 ──
-	_build_desk_lamp(_screen_anchor(262, 214), decor, 1.0)
+	_build_desk_lamp(_screen_anchor(170, 276), decor, 0.76)
 	_build_newspaper(_screen_anchor(452, 212), decor, -0.20, 1.0, 3)
 	_build_radio(_screen_anchor(712, 188), decor, -0.16)
 	_build_cards(_screen_anchor(1166, 190), decor, -0.22)
@@ -904,8 +904,8 @@ func _build_clutter() -> void:
 	_add_paper_ball(Vector2(182.0, 432.0), 14.0, 2.6, clutter)
 	_add_paper_ball(Vector2(116.0, 502.0), 15.0, 4.1, clutter)
 	_build_can(Vector2(186.0, 572.0), clutter, 0.5, Color("#9c3a2e"))
-	_build_ticket(Vector2(152.0, 300.0), clutter, -0.22)
-	_build_ticket(Vector2(196.0, 326.0), clutter, 0.34)
+	_build_ticket(Vector2(198.0, 352.0), clutter, -0.22)
+	_build_ticket(Vector2(240.0, 378.0), clutter, 0.34)
 	_add_butt_px(Vector2(214.0, 476.0), 0.9, 30.0, clutter)
 
 
