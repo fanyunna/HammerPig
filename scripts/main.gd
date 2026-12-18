@@ -4934,9 +4934,12 @@ func draw_hammer() -> void:
 	# 挥锤（SWING_RAISE 举锤 → SWING_DROP 加速下砸 → 落地 → SWING_HOLD 压住 → SWING_SETTLE 回弹）
 	# 用真实秒数分段，落地帧与命中结算的 SWING_CONTACT 严格对齐；lift=1 最高、0 落定。
 	const LIFT_HEIGHT := 130.0
+	const ARC_W := 82.0 # 锤头横向抡幅：举锤往右后拉、砸下从左前扫入，走弧线而不是沿轴直上直下
 	var punch := 0.0
 	var lift := 0.0
 	var rebound := 0.0
+	var arc_x := 0.0 # 锤头相对命中点的横向偏移（抡锤弧线）
+	var swing_spin := 0.0 # 锤身随抡锤的旋转（举锤后仰、砸下前甩）
 	if swing > 0.0:
 		var t := clampf(SWING_TIME - swing, 0.0, SWING_TIME)
 		var up := clampf(t / SWING_RAISE, 0.0, 1.0)
@@ -4946,10 +4949,23 @@ func draw_hammer() -> void:
 		rebound = clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
 		rebound = rebound * rebound * (3.0 - 2.0 * rebound)
 		punch = down * down * (3.0 - 2.0 * down) * (1.0 - rebound)
+		if t < SWING_RAISE:
+			# 举锤：锤头沿右弧拉到头顶偏右，锤身后仰蓄力
+			var e := up * up * (3.0 - 2.0 * up)
+			arc_x = ARC_W * e
+			swing_spin = -0.26 * e
+		elif t < SWING_CONTACT:
+			# 下砸：锤头从左前方扫回命中点（贝塞尔控制点落在左侧），锤身顺势前甩
+			var om := 1.0 - down
+			arc_x = ARC_W * (om * om - 2.4 * om * down)
+			swing_spin = lerpf(-0.26, 0.40, pow(down, 1.4))
+		else:
+			# 触地后锤身顺势前送，再随回弹收回
+			swing_spin = 0.40 * (1.0 - rebound)
 	# 抬起时手腕稍稍后仰，落定瞬间回正；回弹阶段另加弧线摆动
-	var angle := hammer_lean - 0.36 * sin(rebound * PI) - 0.10 * lift
+	var angle := hammer_lean + swing_spin - 0.36 * sin(rebound * PI) - 0.10 * lift
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
-	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch + Vector2(0.0, -LIFT_HEIGHT * lift)
+	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch + Vector2(arc_x, -LIFT_HEIGHT * lift)
 	if impact_timer > 0.0:
 		var progress := 1.0 - impact_timer / 0.18
 		var radius := lerpf(9.0, 48.0 if impact_broken else 30.0, progress)
@@ -4982,7 +4998,7 @@ func draw_hammer() -> void:
 		if over:
 			anchor += Vector2(58, 46)
 		# 圆头（打击面）就是命中点：待机时正压在这里，挥锤时举起来再砸回这里。
-		var face_anchor := anchor + Vector2(0.0, -LIFT_HEIGHT * lift)
+		var face_anchor := anchor + Vector2(arc_x, -LIFT_HEIGHT * lift)
 		# 反算贴图原点，补偿当前旋转和悬停缩放，保证打击面准确压在命中点上。
 		var grip_pivot := face_anchor - (face_uv - fist_uv).rotated(angle) * HS * k
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
