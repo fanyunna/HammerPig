@@ -185,7 +185,7 @@ var bonus_timer := 0.0 # 支付电费后的挥锤冷却减免还剩多久
 var blackout_fade := 0.0 # 停电暗化的渐入进度（0→1，避免闪进闪出）
 var collection_flash := 0.0 # 房东催收的红色警告脉冲
 var hammer_position := Vector2(1030, 540)
-var hammer_lean := 0.0 # 手+锤整体绕打击面转的角度：由光标相对右下角手臂基点的方位决定，鼠标走到哪手就转到哪
+var hammer_view_angle := 0.0 # 视角层：鼠标看向哪，整套「手+锤」随镜头一起转；与挥锤动画完全独立，挥锤不改这个值
 ## 命中点相对鼠标的偏移：系统箭头藏起来后锤子就是指针，判定点 = 鼠标 + 这个偏移。
 ## 准心画在判定点，锤头圆头（打击面）也压在判定点上 —— 所见即所判，指哪打哪。
 const AIM_OFFSET := Vector2(-42, 38)
@@ -1820,7 +1820,7 @@ func _process(delta: float) -> void:
 		stamina_regen = maxf(0.0, stamina_regen)
 		stamina = minf(stamina_max, stamina + stamina_regen * delta)
 		hammer_position = get_global_mouse_position()
-		update_hammer_lean(delta)
+		update_hammer_view_angle(delta)
 		if _auto_swing_wanted():
 			# 原作手感：锤子自己按节奏落下，玩家只负责移动鼠标瞄准
 			schedule_strike(hammer_position + AIM_OFFSET, 1.0)
@@ -1845,7 +1845,7 @@ func _process(delta: float) -> void:
 			end_round_exhausted()
 	elif phase == "challenge":
 		hammer_position = get_global_mouse_position()
-		update_hammer_lean(delta)
+		update_hammer_view_angle(delta)
 		if card_type == "collect":
 			update_collect(delta) # 摆钱凑整：bill_timer 是"本轮倒计时"，由它自己推进
 		else:
@@ -4913,66 +4913,58 @@ func ui_hover_at(p: Vector2) -> bool:
 		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
 
 
-## 手臂跟随：整条手+锤像从屏幕右下角伸出来的胳膊，绕着锤头（打击面）转 ——
-## 鼠标在桌上走到哪，胳膊就指向哪：鼠标靠左，手臂被拉平（手往右下倒）；鼠标靠右，手收得竖直。
-## 位置驱动（不是靠甩鼠标的速度），所以鼠标停着不动时手也保持一个自然角度，不会自己"回正变死"。
-## 锤头圆面是旋转中心，判定点始终钉在 AIM_OFFSET 处，转动不影响瞄准。
-const HAMMER_ARM_ANCHOR := Vector2(1120.0, 830.0) # 手臂基点：屏幕右下画外（手臂从这里伸进来）
-const HAMMER_LEAN_NEUTRAL := Vector2(640.0, 430.0) # 鼠标在这附近时是美术资产默认姿态（角度 0）
-const HAMMER_LEAN_MAX := 0.85 # 绕打击面最多转约 ±49°，再大手臂会甩出画外
+## 运动层 1/2：鼠标视线 → 镜头 +「手锤整体」同步旋转。
+## 整套手锤是同一个刚体组件：3D 资产内部的手与锤相对角度锁死，这里只转它的整体朝向。
+## 位置驱动（不是甩鼠标速度），鼠标停着不动时依然保持当前朝向，不会自己回正。
+## 锤头圆面是旋转中心，判定点始终钉在 AIM_OFFSET 处，转头不影响瞄准。
+const HAMMER_ARM_ANCHOR := Vector2(1120.0, 830.0) # 视线基准点：屏幕右下画外（相当于第一人称的肩/眼位）
+const HAMMER_LEAN_NEUTRAL := Vector2(640.0, 430.0) # 鼠标在这附近时是美术资产默认朝向（角度 0）
+const HAMMER_LEAN_MAX := 0.85 # 整体最多转约 ±49°，再大组件会甩出画外
 const HAMMER_LEAN_GAIN := 2.4 # 方位角放大倍数：基点偏在右下角，靠左时角变化偏小，放大后左右摆幅才对称
-func update_hammer_lean(delta: float) -> void:
+func update_hammer_view_angle(delta: float) -> void:
 	var to_mouse := hammer_position - HAMMER_ARM_ANCHOR
 	var neutral := HAMMER_LEAN_NEUTRAL - HAMMER_ARM_ANCHOR
 	var target := wrapf(to_mouse.angle() - neutral.angle(), -PI, PI) * HAMMER_LEAN_GAIN
 	target = clampf(target, -HAMMER_LEAN_MAX, HAMMER_LEAN_MAX)
-	hammer_lean = lerp_angle(hammer_lean, target, minf(1.0, delta * 12.0)) # 约 0.1 秒跟上鼠标，不生硬也不拖沓
+	hammer_view_angle = lerp_angle(hammer_view_angle, target, minf(1.0, delta * 12.0)) # 约 0.1 秒跟上视线
 
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
 	# 命中点就在锤头圆头（打击面）上：待机时圆头压在命中点上，指哪打哪。
-	# 真实抡锤：手臂+锤绕右肩做刚体圆弧运动，手握点是锤模型上的固定 UV 点，
-	# 由锤头位置反算，所以手锤同一变换、永不脱开、不穿模。
-	#  ① 蓄力 SWING_RAISE：绕肩缓慢后引，锤头沿圆弧抬到肩后上方，顶点减速停住
-	#  ② 挥击 SWING_DROP：肩胛/上臂先启动，锤头惯性滞后，沿同一圆弧末端加速甩出
-	#  ③ 命中 SWING_HOLD：锤头抵达最低点（命中点）钉住，顿帧 + 镜头震动（_resolve_strike）
-	#  ④ 回弹 SWING_SETTLE：锤头沿圆弧小幅上摆，阻尼衰减后停住，不悬浮、不脱手
-	const SHOULDER_OFFSET := Vector2(460.0, 320.0) # 肩关节相对命中点的偏移（右下方画外），圆弧半径恒定 ≈560px
-	const WIND_ANGLE := -0.42 # 蓄力顶点绕肩后引角（弧度，负=顺时针抬到肩后上方，约 24°）
-	const ARM_LEAD := 1.25 # 肩胛/上臂启动指数（小于锤头指数＝旋转领先，鞭梢效应）
-	const HEAD_EASE := 2.2 # 锤头位移指数（越大越晚加速、命中瞬间速度峰值，惯性甩出）
-	const BODY_FOLLOW := 1.4 # 锤身随绕肩后引的旋转倍率（腕部杠杆）
+	# 两个运动严格分开、互不污染：
+	#  运动 1（视角层）hammer_view_angle：鼠标看作哪，整套「手+锤」随镜头一起转。
+	#  运动 2（挥锤层）swing_rot：按键触发后，同一个刚体组件绕肩做圆弧挥击。
+	# 3D 资产内部的手/锤相对角度全程锁死（yaw/pitch/roll 都是常量），握姿不变；
+	# 挥锤只是把整套组件一起旋转，握点是锤模型上的固定 UV，由锤头位置反算，永不打滑/错位。
+	#  ① 蓄力 SWING_RAISE：整套组件绕肩慢速后引，锤头抬到肩后上方，顶点减速停住
+	#  ② 挥击 SWING_DROP：同一刚体沿圆弧末端加速甩出，命中瞬间速度峰值
+	#  ③ 命中 SWING_HOLD：锤头钉在命中点不穿过，顿帧 + 镜头震动（_resolve_strike）
+	#  ④ 回弹 SWING_SETTLE：沿同一圆弧小幅上摆，指数阻尼衰减停住，不悬浮
+	const SHOULDER_OFFSET := Vector2(460.0, 320.0) # 绕肩旋转的支点（相对命中点），圆弧半径恒定 ≈560px
+	const WIND_ANGLE := -0.42 # 蓄力顶点绕肩后引角（弧度，负=抬到肩后上方，约 24°）
+	const HEAD_EASE := 2.2 # 挥击位移指数（越大越晚加速、命中瞬间速度峰值，惯性甩出）
 	const REBOUND_K := 0.15 # 回弹幅度（相对蓄力角）
-	var punch := 0.0
-	var arc := 0.0 # 驱动锤头绕肩的位置角（弧度，负=蓄力后引）
-	var rot_arc := 0.0 # 驱动锤身/手臂的旋转角：领先于锤头位移（关节链鞭梢）
+	const BASE_GRIP_ANGLE := 35.0 # 基础握持夹角：手与锤的相对角度恒定，挥锤只在它之上叠加整体旋转
+	var swing_rot := 0.0 # 挥锤层：整套「手+锤」绕肩的刚体旋转角（弧度，负=蓄力后引）
 	if swing > 0.0:
 		var t := clampf(SWING_TIME - swing, 0.0, SWING_TIME)
 		if t < SWING_RAISE:
-			# ① 蓄力：手臂+锤作为刚体一起绕肩慢速后引，到顶点几乎停住（smoothstep 两端慢）
+			# ① 蓄力：整套组件一起绕肩慢速后引，到顶点几乎停住（smoothstep 两端慢）
 			var u := clampf(t / SWING_RAISE, 0.0, 1.0)
-			var wind := u * u * (3.0 - 2.0 * u)
-			arc = WIND_ANGLE * wind
-			rot_arc = arc
+			swing_rot = WIND_ANGLE * u * u * (3.0 - 2.0 * u)
 		elif t < SWING_CONTACT:
-			# ② 挥击：肩胛/上臂先启动(s_arm 领先)→ 带动前臂 → 锤头惯性滞后被甩出(s_head 末端加速最猛)
+			# ② 挥击：同一刚体沿圆弧末端加速甩出，命中瞬间速度峰值
 			var d := clampf((t - SWING_RAISE) / SWING_DROP, 0.0, 1.0)
-			var s_arm := pow(d, ARM_LEAD)
-			var s_head := pow(d, HEAD_EASE)
-			arc = WIND_ANGLE * (1.0 - s_head) # 锤头走大圆弧，命中瞬间速度峰值
-			rot_arc = WIND_ANGLE * (1.0 - s_arm) # 锤身旋转领先到位
-			punch = s_head
+			swing_rot = WIND_ANGLE * (1.0 - pow(d, HEAD_EASE))
 		elif t < SWING_CONTACT + SWING_HOLD:
-			# ③ 命中钉住：圆弧归零，锤头正压命中点不穿过
-			punch = 1.0
+			# ③ 命中钉住：旋转归零，锤头正压命中点不穿过
+			pass
 		else:
 			# ④ 阻尼回弹：沿圆弧小幅上摆，指数衰减后停住，不悬浮
 			var r := clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
-			arc = WIND_ANGLE * REBOUND_K * exp(-4.2 * r) * cos(r * PI * 1.8)
-			rot_arc = arc
-			punch = 1.0 - r * r * (3.0 - 2.0 * r)
-	# 锤身角度：待机基准 + 绕肩后引带来的腕部翻转（手在柄上位置始终不变）
-	var angle := hammer_lean + deg_to_rad(35.0) + rot_arc * BODY_FOLLOW
+			swing_rot = WIND_ANGLE * REBOUND_K * exp(-4.2 * r) * cos(r * PI * 1.8)
+	# 两层叠加：视角层转整体朝向 + 挥锤层转整体绕肩，基础握持夹角恒定不变
+	var angle := hammer_view_angle + deg_to_rad(BASE_GRIP_ANGLE) + swing_rot
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
 	var anchor := hammer_position + AIM_OFFSET
 	if over:
@@ -4986,24 +4978,18 @@ func draw_hammer() -> void:
 			var direction := Vector2.RIGHT.rotated(float(i) * TAU / 6.0 + 0.2)
 			draw_line(impact_position + direction * radius * 0.6, impact_position + direction * (radius + 9.0), color, 2.0, true)
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
-		# 第一人称俯视：手背朝上从右下伸进来握锤（pitch=-20，不是侧立握拳的 -55）
+		# 第一人称俯视：手背朝上从右下伸进来握锤。三个内部角度全程锁死——
+		# 手与锤是同一个 glb 刚体，挥锤不再改 yaw，所以握持夹角、攥柄姿势永远不变。
 		hammer3d.grip_pitch_deg = -20.0
 		hammer3d.grip_roll_deg = 0.0
-		hammer3d.grip_yaw_deg = lerpf(-25.0, 100.0, punch)
+		hammer3d.grip_yaw_deg = -25.0
 		const HS := 380.0
-		# 圆打击面 UV 随 yaw 走圆弧：4 个 yaw 关键帧分段线性插值（pitch=-20 实测）
-		const FACE_KEYS := [
-			Vector2(0.385, 0.345), Vector2(0.305, 0.455),
-			Vector2(0.305, 0.585), Vector2(0.410, 0.665),
-		]
+		const FACE_UV := Vector2(0.385, 0.345) # 圆打击面 UV（yaw=-25 / pitch=-20 实测）
 		const FIST_UP := Vector2(0.426, 0.583) # 拳头在锤模型上的固定 UV（握点）
-		var seg := clampf(punch * 3.0, 0.0, 2.999)
-		var fi := int(seg)
-		var face_uv: Vector2 = FACE_KEYS[fi].lerp(FACE_KEYS[fi + 1], seg - float(fi))
-		# 锤头绕肩走圆弧：arc=0 时 face 精确落在 anchor（命中不穿模、不偏移）
-		var face := anchor + SHOULDER_OFFSET.rotated(arc) - SHOULDER_OFFSET
-		# 手握点由锤头位置 + 当前锤身姿态反算：手锤同一刚体变换，永不脱开
-		var grip_pivot := face - (face_uv - FIST_UP).rotated(angle) * HS * k
+		# 锤头绕肩走圆弧：swing_rot=0 时 face 精确落在 anchor（命中不穿模、不偏移）
+		var face := anchor + SHOULDER_OFFSET.rotated(swing_rot) - SHOULDER_OFFSET
+		# 手握点由锤头位置 + 当前整体姿态反算：手锤同一刚体变换，永不脱开
+		var grip_pivot := face - (FACE_UV - FIST_UP).rotated(angle) * HS * k
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
 			Rect2(-FIST_UP.x * HS, -FIST_UP.y * HS, HS, HS), false)
@@ -5013,7 +4999,7 @@ func draw_hammer() -> void:
 			draw_shadow_fist(grip_pivot, angle)
 		return
 	# 贴图锤备用路径（hammer3d 缺失时）：同样按绕肩圆弧摆位
-	var face := anchor + SHOULDER_OFFSET.rotated(arc) - SHOULDER_OFFSET
+	var face := anchor + SHOULDER_OFFSET.rotated(swing_rot) - SHOULDER_OFFSET
 	var pivot := face - Vector2(-60.0, -48.0).rotated(angle)
 	if SHOW_HAND:
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
