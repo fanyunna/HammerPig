@@ -2468,7 +2468,6 @@ func strike(point: Vector2, power := 1.0) -> void:
 			shake = maxf(shake, 0.22) # 命中震动增强：0.065 → 0.22
 			hit_stop = maxf(hit_stop, float(settings.get("hit_stop_hit", 0.06))) # 顿帧：不管碎没碎，手感都在
 			if not impact_broken:
-				Sound.play("pop", 0.9, 0.35) # 没碎才有敲击闷响；碎了由下面的材质碎裂声接管
 				spawn_hit_shards(point, String(pig.type.get("id", "piggy"))) # 没碎的猪也撒陶瓷碎屑，命中不留白
 			if bool(pig.get("wheel_gold", false)) and pig.hp <= 0: # 转盘金猪走专属结算：一锤 +¥200，压扁回弹后爆金币
 				landed = true

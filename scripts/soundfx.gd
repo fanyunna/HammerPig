@@ -25,8 +25,8 @@ const SAMPLES := {
     "stamp": ["stamp_1", "stamp_2"],
     "click": ["click_1", "click_2"],
     "coin_roll": ["coin_roll_1", "coin_roll_2", "coin_roll_3"],
-    # 敲击声（crack）：用户指定的两条 Mixkit 采样（西部木鼓 / 利刃穿甲），随机变体 + 连击五声音阶变调
-    "crack": ["hit_1", "hit_2"],
+    # 敲击声（crack）：用户提供的三段敲击采样（敲击音效 6/7/8），随机变体
+    "crack": ["hit_1", "hit_2", "hit_3"],
     # Mixkit 成品音效（tools/blend_mixkit.py 剪接配平）
     "miss": ["miss_1"],       # 挥空：真风声替代合成噪声
     "flip": ["flip_1"],       # 抛币翻转：空气 + 金属轻响
