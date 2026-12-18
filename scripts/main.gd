@@ -185,8 +185,7 @@ var bonus_timer := 0.0 # 支付电费后的挥锤冷却减免还剩多久
 var blackout_fade := 0.0 # 停电暗化的渐入进度（0→1，避免闪进闪出）
 var collection_flash := 0.0 # 房东催收的红色警告脉冲
 var hammer_position := Vector2(1030, 540)
-var hammer_lean := 0.0 # 移动倾斜：手+锤随光标水平速度平滑倾摆（原作的手臂拖拽感），锤头始终平贴桌面
-var hammer_lean_prev := Vector2(1030, 540) # 上一帧锤子位置，用于估算移动速度
+var hammer_lean := 0.0 # 手+锤整体绕打击面转的角度：由光标相对右下角手臂基点的方位决定，鼠标走到哪手就转到哪
 ## 命中点相对鼠标的偏移：系统箭头藏起来后锤子就是指针，判定点 = 鼠标 + 这个偏移。
 ## 准心画在判定点，锤头圆头（打击面）也压在判定点上 —— 所见即所判，指哪打哪。
 const AIM_OFFSET := Vector2(-42, 38)
@@ -4914,23 +4913,20 @@ func ui_hover_at(p: Vector2) -> bool:
 		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
 
 
-## 移动倾斜：手+锤跟着鼠标移动方向转角度（锤头领路、手和柄拖在后面，往哪挪往哪倾）。
-## 只在屏幕面内绕锤头（命中点）旋转，锤头始终平贴桌面（垂直于桌面的打击姿态不因移动而翻滚）。
-## 基础姿态手在锤头正下方，所以横向平移才转得自然；绕锤头最多 ±HAMMER_LEAN_MAX，再大就把手甩到锤头上方了。
-const HAMMER_LEAN_MAX := 0.7 # 约 40°
-const HAMMER_LEAN_REF_SPEED := 650.0 # 光标速度到这就转满幅（px/s），慢挪只轻微偏一点
+## 手臂跟随：整条手+锤像从屏幕右下角伸出来的胳膊，绕着锤头（打击面）转 ——
+## 鼠标在桌上走到哪，胳膊就指向哪：鼠标靠左，手臂被拉平（手往右下倒）；鼠标靠右，手收得竖直。
+## 位置驱动（不是靠甩鼠标的速度），所以鼠标停着不动时手也保持一个自然角度，不会自己"回正变死"。
+## 锤头圆面是旋转中心，判定点始终钉在 AIM_OFFSET 处，转动不影响瞄准。
+const HAMMER_ARM_ANCHOR := Vector2(1120.0, 830.0) # 手臂基点：屏幕右下画外（手臂从这里伸进来）
+const HAMMER_LEAN_NEUTRAL := Vector2(640.0, 430.0) # 鼠标在这附近时是美术资产默认姿态（角度 0）
+const HAMMER_LEAN_MAX := 0.85 # 绕打击面最多转约 ±49°，再大手臂会甩出画外
+const HAMMER_LEAN_GAIN := 2.4 # 方位角放大倍数：基点偏在右下角，靠左时角变化偏小，放大后左右摆幅才对称
 func update_hammer_lean(delta: float) -> void:
-	var move := hammer_position - hammer_lean_prev
-	var step := maxf(delta, 1e-4)
-	var speed := move.length() / step
-	var target := 0.0
-	# 自动落锤时锤子几乎一直在挥，倾角不能等 swing 结束才响应 —— 挥锤中照样跟着鼠标转
-	if speed > 40.0:
-		var dir_x := move.x / maxf(move.length(), 1e-3) # 横向分量决定朝哪边转
-		target = HAMMER_LEAN_MAX * clampf(dir_x, -1.0, 1.0) * clampf(speed / HAMMER_LEAN_REF_SPEED, 0.0, 1.0)
-	var rate := 14.0 if speed > 40.0 else 5.0 # 跟着鼠标转要跟手，停下慢慢回正
-	hammer_lean = lerpf(hammer_lean, target, minf(1.0, delta * rate))
-	hammer_lean_prev = hammer_position
+	var to_mouse := hammer_position - HAMMER_ARM_ANCHOR
+	var neutral := HAMMER_LEAN_NEUTRAL - HAMMER_ARM_ANCHOR
+	var target := wrapf(to_mouse.angle() - neutral.angle(), -PI, PI) * HAMMER_LEAN_GAIN
+	target = clampf(target, -HAMMER_LEAN_MAX, HAMMER_LEAN_MAX)
+	hammer_lean = lerp_angle(hammer_lean, target, minf(1.0, delta * 12.0)) # 约 0.1 秒跟上鼠标，不生硬也不拖沓
 
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
