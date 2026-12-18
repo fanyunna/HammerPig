@@ -4942,10 +4942,12 @@ func draw_hammer() -> void:
 	#  ④ 回弹 SWING_SETTLE：沿同一圆弧小幅上摆，指数阻尼衰减停住，不悬浮
 	const SHOULDER_OFFSET := Vector2(460.0, 320.0) # 绕肩旋转的支点（相对命中点），圆弧半径恒定 ≈560px
 	const WIND_ANGLE := -0.42 # 蓄力顶点绕肩后引角（弧度，负=抬到肩后上方，约 24°）
-	const HEAD_EASE := 2.2 # 挥击位移指数（越大越晚加速、命中瞬间速度峰值，惯性甩出）
+	const HEAD_EASE := 1.35 # 挥击位移指数（1.35 让下砸全程可见；2.2 时最后 20% 才落，看着像没向下动作）
 	const REBOUND_K := 0.15 # 回弹幅度（相对蓄力角）
 	const BASE_GRIP_ANGLE := 35.0 # 基础握持夹角：手与锤的相对角度恒定，挥锤只在它之上叠加整体旋转
+	const FOLLOW_ROT := 0.32 # 撞击后绕打击面的前送角（弧度）：手锤整体明显往下压，不移动打击面、不穿透目标
 	var swing_rot := 0.0 # 挥锤层：整套「手+锤」绕肩的刚体旋转角（弧度，负=蓄力后引）
+	var follow_rot := 0.0 # 撞击跟随：绕打击面把整套组件前送， hammer head 有明显的"压下去"动作
 	if swing > 0.0:
 		var t := clampf(SWING_TIME - swing, 0.0, SWING_TIME)
 		if t < SWING_RAISE:
@@ -4957,14 +4959,17 @@ func draw_hammer() -> void:
 			var d := clampf((t - SWING_RAISE) / SWING_DROP, 0.0, 1.0)
 			swing_rot = WIND_ANGLE * (1.0 - pow(d, HEAD_EASE))
 		elif t < SWING_CONTACT + SWING_HOLD:
-			# ③ 命中钉住：旋转归零，锤头正压命中点不穿过
-			pass
+			# ③ 命中钉住：打击面归零钉在命中点；手锤整体绕打击面继续前送，做出"压下去"的跟随
+			var h := clampf((t - SWING_CONTACT) / SWING_HOLD, 0.0, 1.0)
+			follow_rot = FOLLOW_ROT * h * h * (3.0 - 2.0 * h)
 		else:
-			# ④ 阻尼回弹：沿圆弧小幅上摆，指数衰减后停住，不悬浮
+			# ④ 阻尼回弹：沿圆弧小幅上摆，指数衰减后停住，不悬浮；前送角同步收回
 			var r := clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
 			swing_rot = WIND_ANGLE * REBOUND_K * exp(-4.2 * r) * cos(r * PI * 1.8)
+			follow_rot = FOLLOW_ROT * (1.0 - r * r * (3.0 - 2.0 * r))
 	# 两层叠加：视角层转整体朝向 + 挥锤层转整体绕肩，基础握持夹角恒定不变
-	var angle := hammer_view_angle + deg_to_rad(BASE_GRIP_ANGLE) + swing_rot
+	# follow_rot 只转整套组件、不动打击面位置，所以手锤仍是一体的，且不会穿过目标
+	var angle := hammer_view_angle + deg_to_rad(BASE_GRIP_ANGLE) + swing_rot + follow_rot
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
 	var anchor := hammer_position + AIM_OFFSET
 	if over:
