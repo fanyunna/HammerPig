@@ -4931,10 +4931,16 @@ func update_hammer_lean(delta: float) -> void:
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
 	# 命中点就在锤头圆头（打击面）上：待机时圆头压在命中点上，指哪打哪。
-	# 挥锤（SWING_RAISE 举锤 → SWING_DROP 加速下砸 → 落地 → SWING_HOLD 压住 → SWING_SETTLE 回弹）
-	# 用真实秒数分段，落地帧与命中结算的 SWING_CONTACT 严格对齐；lift=1 最高、0 落定。
-	const LIFT_HEIGHT := 130.0
-	const ARC_W := 82.0 # 锤头横向抡幅：举锤往右后拉、砸下从左前扫入，走弧线而不是沿轴直上直下
+	# 真实物理挥锤五段（落地帧与命中结算的 SWING_CONTACT 严格对齐）：
+	#  ① 蓄力 SWING_RAISE：锤抬到肩后上方、重心后移、锤身后仰，到顶点减速停住
+	#  ② 启动 SWING_DROP 前段：肩胛/上臂先带动锤身翻转，锤头因惯性滞后
+	#  ③ 加速 SWING_DROP 后段：锤头沿外凸大圆弧被甩出，ease-in 加速，击中瞬间最快
+	#  ④ 命中 SWING_HOLD：锤头钉在命中点不穿过，顿帧 + 镜头震动（在 _resolve_strike）
+	#  ⑤ 回弹 SWING_SETTLE：阻尼减速、小幅弹起再落回，不悬浮、不脱手
+	# lift=锤头高度(0 落定/1 顶点)、arc_x=横向抡幅、punch=挥砸相位(驱动 yaw/打击面UV)。
+	const LIFT_HEIGHT := 152.0 # 蓄力顶点抬高：肩后上方，比原来更高，抡圆了再砸
+	const ARC_W := 104.0 # 蓄力顶点往右后拉（肩后方向），比原来更远
+	const SWEEP := 0.42 # 大圆弧外扩：锤头甩出时走外凸弧线，不是直线也不是纯竖直
 	var punch := 0.0
 	var lift := 0.0
 	var rebound := 0.0
@@ -4942,26 +4948,35 @@ func draw_hammer() -> void:
 	var swing_spin := 0.0 # 锤身随抡锤的旋转（举锤后仰、砸下前甩）
 	if swing > 0.0:
 		var t := clampf(SWING_TIME - swing, 0.0, SWING_TIME)
-		var up := clampf(t / SWING_RAISE, 0.0, 1.0)
-		var down := clampf((t - SWING_RAISE) / SWING_DROP, 0.0, 1.0)
-		# 举锤走平滑曲线；下砸前段就要明显吃上力（down^1.6），别像悬浮着慢慢飘下来
-		lift = up * up * (3.0 - 2.0 * up) * (1.0 - pow(down, 1.6))
-		rebound = clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
-		rebound = rebound * rebound * (3.0 - 2.0 * rebound)
-		punch = down * down * (3.0 - 2.0 * down) * (1.0 - rebound)
 		if t < SWING_RAISE:
-			# 举锤：锤头沿右弧拉到头顶偏右，锤身后仰蓄力
-			var e := up * up * (3.0 - 2.0 * up)
-			arc_x = ARC_W * e
-			swing_spin = -0.26 * e
+			# ① 蓄力：锤头沿弧线抬到肩后上方，锤身后仰、重心后移，到顶点减速停住
+			var u := clampf(t / SWING_RAISE, 0.0, 1.0)
+			var wind := 1.0 - (1.0 - u) * (1.0 - u) # ease-out：起手快、顶点几乎停住蓄力
+			lift = wind
+			arc_x = ARC_W * pow(u, 1.25) # 往后拉得比抬高更快，锤头甩到肩后
+			swing_spin = -0.62 * wind # 锤身后仰蓄力
 		elif t < SWING_CONTACT:
-			# 下砸：锤头从左前方扫回命中点（贝塞尔控制点落在左侧），锤身顺势前甩
-			var om := 1.0 - down
-			arc_x = ARC_W * (om * om - 2.4 * om * down)
-			swing_spin = lerpf(-0.26, 0.40, pow(down, 1.4))
+			# ②③ 加速：肩胛/上臂先带动锤身翻转（旋转领先），锤头因惯性滞后再沿大圆弧被甩出
+			var d := clampf((t - SWING_RAISE) / SWING_DROP, 0.0, 1.0)
+			var s_pos := pow(d, 2.2) # 锤头位移 ease-in：越低越快，击中瞬间速度最大
+			var s_rot := pow(d, 1.25) # 锤身旋转领先于锤头位移（关节链 / 鞭梢效应）
+			punch = s_pos
+			lift = 1.0 - s_pos
+			arc_x = ARC_W * (1.0 - s_pos + SWEEP * sin(s_pos * PI)) # 外凸大圆弧，不走直线
+			swing_spin = lerpf(-0.62, 0.52, s_rot) # 后仰→前甩，旋转先于锤头到位
+		elif t < SWING_CONTACT + SWING_HOLD:
+			# ④ 命中钉住：锤头压在命中点、不穿过，锤身保持前甩到最大速度姿态
+			punch = 1.0
+			swing_spin = 0.52
 		else:
-			# 触地后锤身顺势前送，再随回弹收回
-			swing_spin = 0.40 * (1.0 - rebound)
+			# ⑤ 阻尼回弹：锤头小幅弹起再落回（不悬浮），锤身翻回待机姿态（不脱手）
+			var r := clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
+			rebound = r
+			var damp := maxf(0.0, exp(-5.0 * r) * cos(r * PI * 2.2))
+			punch = 1.0 - r * r * (3.0 - 2.0 * r)
+			lift = 0.18 * damp
+			arc_x = 0.0
+			swing_spin = 0.52 * damp
 	# 抬起时手腕稍稍后仰，落定瞬间回正；回弹阶段另加弧线摆动
 	var angle := hammer_lean + swing_spin - 0.36 * sin(rebound * PI) - 0.10 * lift
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
