@@ -246,7 +246,26 @@ const LEGACY_ITEMS = SkillTreeV2.LEGACY_ITEMS
 const SKILL_PREREQUISITES = SkillTreeV2.SKILL_PREREQUISITES
 const SKILL_NODE_POS = SkillTreeV2.SKILL_NODE_POS
 const SKILL_NODE_SIZE = SkillTreeV2.SKILL_NODE_SIZE
+const SKILL_CARD_ART := {
+	"watch": preload("res://assets/skill_cards/watch.svg"),
+	"grip": preload("res://assets/skill_cards/grip.svg"),
+	"ring": preload("res://assets/skill_cards/ring.svg"),
+	"abacus": preload("res://assets/skill_cards/abacus.svg"),
+	"flask": preload("res://assets/skill_cards/flask.svg"),
+	"wrist": preload("res://assets/skill_cards/wrist.svg"),
+	"caffeine": preload("res://assets/skill_cards/caffeine.svg"),
+	"force": preload("res://assets/skill_cards/force.svg"),
+	"heavy": preload("res://assets/skill_cards/heavy.svg"),
+	"rhythm": preload("res://assets/skill_cards/rhythm.svg"),
+	"precision": preload("res://assets/skill_cards/precision.svg"),
+	"capital": preload("res://assets/skill_cards/capital.svg"),
+	"rebate": preload("res://assets/skill_cards/rebate.svg"),
+	"salvage": preload("res://assets/skill_cards/salvage.svg"),
+	"reserve": preload("res://assets/skill_cards/reserve.svg"),
+	"breath": preload("res://assets/skill_cards/breath.svg"),
+}
 var skill_feedback := ""
+var skill_flash_id := ""
 var skill_feedback_until := 0
 var meta_shop: Dictionary = {} # 饰品 id → 已买等级
 var shop_open := false # 技能树面板开着时：整局暂停、输入只认商店
@@ -5433,7 +5452,7 @@ func highlight_line() -> String:
 
 ## —— 技能树：节点坐标同时用于绘制、连线和鼠标命中 ——
 func _skill_node_rect(id: String) -> Rect2:
-	return Rect2(Vector2(SKILL_NODE_POS.get(id, Vector2.ZERO)), SKILL_NODE_SIZE)
+	return Rect2(Vector2(SKILL_NODE_POS.get(id, Vector2.ZERO)), Vector2(198, 82))
 
 
 func _draw_skill_link(parent_id: String, child_id: String, required_level := 1) -> void:
@@ -5447,19 +5466,24 @@ func _draw_skill_link(parent_id: String, child_id: String, required_level := 1) 
 
 
 func draw_legacy_shop() -> void:
-	panel(LEGACY_PANEL, Color("#24160f"), 22)
-	draw_rect(LEGACY_PANEL.grow(-5), Color("#be874d"), false, 2.0)
+	panel(LEGACY_PANEL, Color("#211710"), 22)
+	draw_rect(LEGACY_PANEL.grow(-5), Color("#9e7446"), false, 2.0)
 	var total := 0
 	var maximum := 0
 	for item in LEGACY_ITEMS:
 		total += mini(legacy_level(String(item.id)), int(item.max))
 		maximum += int(item.max)
-	text_center("西部传承 · 技能图谱", 640, 120, 30, Color("#ffe092"))
-	text_center("碎片 " + str(meta_shards) + "    ·    成长 " + str(total) + "/" + str(maximum), 640, 154, 18, Color("#e7b86c"))
+	text_at("西部传承", Vector2(94, 133), 30, Color("#f5dfac"))
+	text_at("碎片  " + str(meta_shards), Vector2(970, 125), 22, Color("#ffe092"))
+	text_at(str(total) + " / " + str(maximum), Vector2(970, 151), 15, Color("#c9b08a"))
+	draw_rect(Rect2(970, 159, 196, 5), Color("#493526"))
+	draw_rect(Rect2(970, 159, 196.0 * float(total) / maxf(1.0, float(maximum)), 5), Color("#d9ad64"))
 	var colors := [Color("#d78b68"), Color("#e1b763"), Color("#79b98e")]
-	text_at("重锤 / 战斗", Vector2(970, 190), 16, colors[0])
-	text_at("黄金 / 经济", Vector2(970, 220), 16, colors[1])
-	text_at("坚韧 / 生存", Vector2(970, 250), 16, colors[2])
+	var labels := ["战斗", "经济", "生存"]
+	for i in range(3):
+		var x := 430.0 + i * 104.0
+		draw_circle(Vector2(x, 145), 4, colors[i])
+		text_at(labels[i], Vector2(x + 12, 150), 15, colors[i])
 	for item in LEGACY_ITEMS:
 		for req in SKILL_PREREQUISITES.get(String(item.id), []):
 			_draw_skill_link(String(req.id), String(item.id), int(req.level))
@@ -5472,43 +5496,59 @@ func draw_legacy_shop() -> void:
 		var full := lv >= int(item.max)
 		var locked := cost < 0 and not full
 		var edge: Color = colors[SkillTreeV2.route(id)]
-		if locked:
-			edge = Color("#74604a")
-		elif full:
-			edge = Color("#b7dba4")
-		elif meta_shards < cost:
-			edge = edge.darkened(0.35)
 		var hover := rect.has_point(get_local_mouse_position())
 		if hover:
 			hovered = id
-		panel(rect, Color("#47311f") if hover else Color("#30231a"), 8)
-		draw_rect(rect.grow(-2), edge, false, 2.0)
-		text_at(String(item.name), rect.position + Vector2(10, 5), 16, edge)
-		text_at(String(item.desc), rect.position + Vector2(10, 29), 12, Color("#d0b994"))
-		var status := "满级" if full else ("前置锁定" if locked else ("碎片不足 " if meta_shards < cost else "升级 ") + str(cost))
-		text_at(str(lv) + "/" + str(item.max) + "  ·  " + status, rect.position + Vector2(10, 51), 12, edge)
-	for item in LEGACY_ITEMS:
-		if String(item.id) != hovered:
-			continue
-		text_at(String(item.name), Vector2(970, 300), 18, Color("#ffe092"))
-		text_at(String(item.desc), Vector2(970, 330), 12)
-		text_at("前置要求：", Vector2(970, 360), 14)
-		var y := 385
-		for req in SKILL_PREREQUISITES.get(hovered, []):
-			for parent in LEGACY_ITEMS:
-				if String(parent.id) == String(req.id):
-					text_at(String(parent.name) + " " + str(legacy_level(String(req.id))) + "/" + str(req.level), Vector2(970, y), 12)
-					y += 22
-		if hovered in ["watch", "capital"]:
-			text_at("下一局生效", Vector2(970, 455), 14)
-		else:
-			text_at("购买后即时生效", Vector2(970, 455), 14)
+		var ink := edge.darkened(0.45) if locked else edge
+		var face := rect.grow(2) if hover else rect
+		panel(face, Color("#4a3322") if hover else Color("#30231a"), 7)
+		draw_rect(face.grow(-2), ink, false, 2.0)
+		draw_rect(face.grow(-5), ink.darkened(0.45), false, 1.0)
+		var art := Rect2(rect.position + Vector2(9, 9), Vector2(62, 64))
+		draw_rect(art, Color("#a38e6b") if locked else Color("#d8c39a"))
+		draw_rect(art.grow(-3), Color("#806342"), false, 1.0)
+		var texture: Texture2D = SKILL_CARD_ART[id]
+		draw_texture_rect(texture, art.grow(-7), false, Color(1, 1, 1, 0.55) if locked else Color.WHITE)
+		text_fit_center(String(item.name), rect.position.x + 132, rect.position.y + 28, 17, 112, Color("#f1dfbd"))
+		for i in range(int(item.max)):
+			var dot := rect.position + Vector2(88 + i * 15, 46)
+			draw_circle(dot, 4, ink if i < lv else Color("#594534"))
+			draw_arc(dot, 4, 0, TAU, 16, ink, 1.0, true)
+		var status := "满级" if full else ("锁定" if locked else "◆ " + str(cost))
+		text_at(status, rect.position + Vector2(85, 69), 14, ink if full or (not locked and meta_shards >= cost) else Color("#a28b73"))
+		if skill_flash_id == id and Time.get_ticks_msec() < skill_feedback_until:
+			var alpha := clampf(float(skill_feedback_until - Time.get_ticks_msec()) / 1800.0, 0.0, 1.0)
+			draw_rect(face.grow(3), Color(1.0, 0.82, 0.42, alpha), false, 3.0)
+	panel(Rect2(960, 184, 224, 376), Color("#18110d"), 9)
+	if hovered == "":
+		text_center("传承档案", 1072, 247, 23, Color("#d8bd8a"))
+		text_center("悬停查看技能", 1072, 290, 16, Color("#a58e72"))
+	else:
+		for item in LEGACY_ITEMS:
+			if String(item.id) != hovered:
+				continue
+			var edge: Color = colors[SkillTreeV2.route(hovered)]
+			draw_rect(Rect2(1036, 201, 72, 72), Color("#d8c39a"))
+			var texture: Texture2D = SKILL_CARD_ART[hovered]
+			draw_texture_rect(texture, Rect2(1044, 209, 56, 56), false)
+			text_fit_center(String(item.name), 1072, 303, 22, 204, edge)
+			text_wrap_center(String(item.desc), 1072, 334, 16, 196, Color("#f1dfbd"))
+			var y := 397
+			for req in SKILL_PREREQUISITES.get(hovered, []):
+				for parent in LEGACY_ITEMS:
+					if String(parent.id) == String(req.id):
+						var met := legacy_level(String(req.id)) >= int(req.level)
+						text_fit_center(String(parent.name) + " " + str(legacy_level(String(req.id))) + "/" + str(req.level), 1072, y, 14, 196, Color("#9cbd83") if met else Color("#d78b68"))
+						y += 24
+			text_center("下一局生效" if hovered in ["watch", "capital"] else "即时生效", 1072, 487, 14, Color("#a58e72"))
+			var cost := legacy_next_cost(hovered)
+			var full := legacy_level(hovered) >= int(item.max)
+			text_center("已满级" if full else ("前置未满足" if cost < 0 else ("点击升级" if meta_shards >= cost else "碎片不足")), 1072, 529, 17, edge)
 	if Time.get_ticks_msec() < skill_feedback_until:
 		text_center(skill_feedback, 640, 580, 17, Color("#ffe092"))
 	else:
-		text_center("悬停查看前置 · 点击升级 · 永久保留", 640, 580, 15, Color("#c9a789"))
+		text_center("悬停查看 · 点击升级", 640, 580, 15, Color("#c9a789"))
 	button(LEGACY_CLOSE_RECT, "关闭")
-	text_center("K / B / Esc 关闭 · 单局卡牌与永久技能独立", 640, 642, 13, Color("#b59a7c"))
 
 
 func legacy_shop_click(p: Vector2) -> void:
@@ -5516,7 +5556,9 @@ func legacy_shop_click(p: Vector2) -> void:
 		var id := String(item.id)
 		if _skill_node_rect(id).has_point(p):
 			var cost := legacy_next_cost(id)
+			skill_flash_id = ""
 			if legacy_buy(id):
+				skill_flash_id = id
 				skill_feedback = "已升级：" + String(item.name) + " Lv." + str(legacy_level(id))
 			elif legacy_level(id) >= int(item.max):
 				skill_feedback = "该技能已满级"
