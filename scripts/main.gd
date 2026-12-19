@@ -4981,8 +4981,20 @@ func draw_hammer() -> void:
 	var anchor := hammer_position + AIM_OFFSET
 	if over:
 		anchor += Vector2(58, 46)
+	# 锤头/拳头真实位置：影子绑这两个点，抬锤时跟着锤头走，而不是钉在命中点 anchor。
+	const HS := 380.0
+	const FACE_KEYS := [
+		Vector2(0.385, 0.345), Vector2(0.305, 0.455),
+		Vector2(0.305, 0.585), Vector2(0.410, 0.665),
+	]
+	const FIST_UP := Vector2(0.426, 0.583)
+	var seg := clampf(punch * 3.0, 0.0, 2.999)
+	var fi := int(seg)
+	var face_uv: Vector2 = FACE_KEYS[fi].lerp(FACE_KEYS[fi + 1], seg - float(fi))
+	var face := anchor + SHOULDER_OFFSET.rotated(arc) - SHOULDER_OFFSET
+	var grip_pivot := face - (face_uv - FIST_UP).rotated(angle) * HS * k
 	if not over:
-		draw_hammer_shadow(anchor, arc) # 手+锤投在桌面上的柔和接触阴影：让锤子像悬在桌面上方，不是贴在屏幕上
+		draw_hammer_shadow(face, grip_pivot, arc) # 影子绑锤头/拳头真实位置，抬锤跟着走
 	if impact_timer > 0.0:
 		var progress := 1.0 - impact_timer / 0.18
 		var radius := lerpf(9.0, 48.0 if impact_broken else 30.0, progress)
@@ -4996,20 +5008,7 @@ func draw_hammer() -> void:
 		hammer3d.grip_pitch_deg = -20.0
 		hammer3d.grip_roll_deg = 0.0
 		hammer3d.grip_yaw_deg = lerpf(-25.0, 100.0, punch)
-		const HS := 380.0
-		# 圆打击面 UV 随 yaw 走圆弧：4 个 yaw 关键帧分段线性插值（pitch=-20 实测）
-		const FACE_KEYS := [
-			Vector2(0.385, 0.345), Vector2(0.305, 0.455),
-			Vector2(0.305, 0.585), Vector2(0.410, 0.665),
-		]
-		const FIST_UP := Vector2(0.426, 0.583) # 拳头在锤模型上的固定 UV（握点）
-		var seg := clampf(punch * 3.0, 0.0, 2.999)
-		var fi := int(seg)
-		var face_uv: Vector2 = FACE_KEYS[fi].lerp(FACE_KEYS[fi + 1], seg - float(fi))
-		# 锤头绕肩走圆弧：arc=0 时 face 精确落在 anchor（命中不穿模、不偏移）
-		var face := anchor + SHOULDER_OFFSET.rotated(arc) - SHOULDER_OFFSET
-		# 手握点由锤头位置 + 当前锤身姿态反算：手锤同一刚体变换，永不脱开
-		var grip_pivot := face - (face_uv - FIST_UP).rotated(angle) * HS * k
+		# face/grip_pivot/face_uv 已在外层算好，影子与锤本体共用同一组坐标
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
 			Rect2(-FIST_UP.x * HS, -FIST_UP.y * HS, HS, HS), false)
@@ -5018,8 +5017,7 @@ func draw_hammer() -> void:
 			draw_shadow_arm(grip_pivot + Vector2(19, 74).rotated(angle))
 			draw_shadow_fist(grip_pivot, angle)
 		return
-	# 贴图锤备用路径（hammer3d 缺失时）：同样按绕肩圆弧摆位
-	var face := anchor + SHOULDER_OFFSET.rotated(arc) - SHOULDER_OFFSET
+	# 贴图锤备用路径（hammer3d 缺失时）：face 已在外层算好，同样按绕肩圆弧摆位
 	var pivot := face - Vector2(-60.0, -48.0).rotated(angle)
 	if SHOW_HAND:
 		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
@@ -5034,20 +5032,26 @@ func draw_hammer() -> void:
 		draw_shadow_fist(pivot + Vector2(19, 74).rotated(angle), angle) # 拳头画在锤子之上，才像真的攥着柄
 
 
-## 手+锤投在桌面上的柔和阴影：锤头一团接触影 + 小臂一条压扁暗带，都从光源方向轻微下移。
-## 抬锤(arc)时影子变大变淡、落锤时收紧，跟猪/硬币的接触阴影一个逻辑。画在锤本体之前(桌面层)。
-func draw_hammer_shadow(anchor: Vector2, arc: float) -> void:
-	var lift := clampf(absf(arc) / 0.42, 0.0, 1.0) * 60.0 # 抬锤越高影子越散
-	# 锤头接触影：台灯在画面上方偏左，影子往右下投；中心下移足够多，才能从锤身下露出
-	draw_soft_contact_shadow(anchor + Vector2(14, 72), 50.0, lift, 0.28, 0.9)
-	# 小臂暗带：从右下画外接向拳头，以中点为中心压扁贴桌（不能用全局原点，否则整条跑到画面外）
-	var wrist := anchor + Vector2(24, 66)
-	var elbow := Vector2(1180, 940)
-	var mid := (elbow + wrist) * 0.5
-	var shadow_a: float = lerpf(0.18, 0.07, clampf(lift / 60.0, 0.0, 1.0))
-	draw_set_transform(mid, 0.0, Vector2(1.0, 0.30))
-	draw_limb(elbow - mid, wrist - mid, 72, 40, Color(0.04, 0.026, 0.015, shadow_a))
+## 手+锤投在桌面上的影子：统一光源=画面正上方吊灯(俯视)，影子落在物体正下方、不横偏。
+## 由锤头真实位置(face)和拳头位置(grip)驱动——抬锤时锤头走到哪影子就跟到哪，不是钉在命中点。
+## 形状按锤子的真实轮廓拆三段：锤头椭圆影 + 锤柄带 + 拳头椭圆影，都贴桌、顺锤身朝向。
+## 抬锤越高影子越淡越大越散，落锤收紧。画在锤本体之前(桌面层)。
+func draw_hammer_shadow(face: Vector2, grip: Vector2, arc: float) -> void:
+	var lift := clampf(absf(arc) / 0.42, 0.0, 1.0) * 70.0 # 抬锤越高影子越散
+	var fade := clampf(lift / 70.0, 0.0, 1.0)
+	var grow := 1.0 + fade * 0.28
+	var a: float = lerp(0.26, 0.10, fade)
+	# 俯视光源：影子只在物体正下方一点点，不往右下拖（之前往右下偏是用了侧光的逻辑）
+	var drop := Vector2(0.0, lerp(9.0, 20.0, fade))
+	# 锤柄带：从锤头到拳头的一条压扁暗带，顺着两者连线（锤身朝向）
+	var mid := (face + grip) * 0.5 + drop
+	draw_set_transform(mid, 0.0, Vector2(1.0, 0.34))
+	draw_limb(face - mid, grip - mid, 30.0 * grow, 44.0 * grow, Color(0.04, 0.026, 0.015, a * 0.72))
 	draw_set_transform(Vector2.ZERO)
+	# 锤头椭圆影 + 拳头椭圆影：绑真实位置，抬锤跟着走；拳头影略小、略淡
+	# 内部 draw_soft_contact_shadow 已自带正下方 drop，这里不再额外叠加，保持三段对齐
+	draw_soft_contact_shadow(face, 42.0 * grow, lift, 0.30, 1.0)
+	draw_soft_contact_shadow(grip, 30.0 * grow, lift, 0.30, 0.85)
 
 
 ## 一段肢体：从 a 到 b 的锥形胶囊（起点粗 → 终点细），两端补圆当关节
