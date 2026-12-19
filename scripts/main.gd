@@ -2701,6 +2701,7 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 				if add_pig_xp(kind):
 					pig_level_up_popup(kind, pig.position)
 				spawn_particles(pig.position, kind, gain)
+				spawn_pig_shell_shards(pig.position, kind) # 整只崩成大块猪壳弹开，不只是撒小陶片
 				var pcolor := Color("#ffe092")
 				# 任何一只猪碎掉都必须有碎裂声（暴击/催债猪这几条支路之前漏了，才出现"有些猪没有碎裂声"）
 				if kind == "gold":
@@ -2837,6 +2838,7 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 		tutorial_gain = gain
 	build.progress("hunter", self) # 连锁击碎同样计入猎猪执照
 	spawn_particles(pig.position, kind, gain)
+	spawn_pig_shell_shards(pig.position, kind) # 连锁碎也一样崩成大块猪壳弹开
 	var pcolor := Color("#ffe092")
 	if gain < 0:
 		pcolor = Color("#e06c5c")
@@ -3461,6 +3463,26 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			"spin": randf_range(-1.2, 1.2) if is_coin else randf_range(0.0, TAU), # 撒币初相覆盖左右两侧倾角的帧
 			"spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
 		particles[particles.size() - 1].merge(shard_data)
+
+
+## 整只猪碎裂：崩成几块大猪壳向外弹开，而不是只撒小陶片。
+## 大块用猪种体色 + 断口高光，尺寸明显大于命中撒的小碎屑，看起来就是"整只裂开"。
+func spawn_pig_shell_shards(center: Vector2, kind: String) -> void:
+	var palette := _shard_palette(kind)
+	var style := String(palette["style"])
+	var count := 8
+	for i in range(count):
+		if particles.size() >= MAX_PARTICLES:
+			break
+		var ang := TAU * float(i) / float(count) + randf_range(-0.26, 0.26)
+		var speed := randf_range(150.0, 290.0)
+		var vel := Vector2(cos(ang), sin(ang) * 0.85 - 0.35) * speed
+		var data := _make_shard_data(kind)
+		particles.append({"position": center + Vector2(0, -10), "velocity": vel,
+			"life": randf_range(0.9, 1.45), "coin": false, "tint": kind,
+			"size": randf_range(2.4, 3.6) if style != "wood" else randf_range(1.8, 2.6),
+			"spin": randf_range(0.0, TAU), "spin_speed": randf_range(-5.0, 5.0)})
+		particles[particles.size() - 1].merge(data)
 
 
 ## 命中未碎猪时的少量陶瓷碎屑：普通命中也要有打到东西的粒子反馈
@@ -4782,31 +4804,57 @@ func draw_pig_sprite(pig: Dictionary, tex: Texture2D) -> void:
 func _draw_pig_cracks(dmg: int, s: float, body: Color) -> void:
 	if dmg < 1:
 		return
-	# 低对比、细线：像瓷釉表面浅浅开了一道缝，不是画在脸上的粗折线。
-	# 位置放在两侧脸颊（避开眼睛/鼻子/投币口），裂纹短而带小分叉。
+	# 全身蛛网裂纹：第一锤就从冲击中心向整只猪放射（额头/两侧/下巴/肚子都有缝），
+	# 不再只在脸颊画两道。挨第二锤补上环向连接、线更深更粗，最后才整只碎裂。
+	# 坐标按 190 基准设计，覆盖猪身 ±70，s 把它缩到实际绘制尺寸。
 	var dark := body.darkened(0.42)
 	dark.a = 0.60
 	var light := body.lightened(0.26)
 	light.a = 0.38
-	var main_crack := PackedVector2Array([
-		Vector2(-44, -18), Vector2(-37, -8), Vector2(-42, 3), Vector2(-31, 14)])
-	var branch_a := PackedVector2Array([Vector2(-37, -8), Vector2(-27, -12)])
-	var branch_b := PackedVector2Array([Vector2(-42, 3), Vector2(-49, 10)])
-	var second := PackedVector2Array([
-		Vector2(31, -20), Vector2(24, -9), Vector2(33, 1), Vector2(25, 15)])
-	var branch_c := PackedVector2Array([Vector2(24, -9), Vector2(16, -14)])
-	var lines: Array = [main_crack, branch_a, branch_b]
+	# 放射主裂纹：从身体中心 (0,-6) 裂向四周
+	var rays: Array = [
+		[Vector2(0,-6), Vector2(-18,-28), Vector2(-30,-50), Vector2(-26,-68)],
+		[Vector2(0,-6), Vector2(16,-26), Vector2(28,-48), Vector2(24,-66)],
+		[Vector2(0,-6), Vector2(2,-32), Vector2(-4,-56)],
+		[Vector2(0,-6), Vector2(-28,-12), Vector2(-52,-18), Vector2(-68,-12)],
+		[Vector2(0,-6), Vector2(26,-10), Vector2(50,-16), Vector2(66,-8)],
+		[Vector2(0,-6), Vector2(-26,12), Vector2(-46,30), Vector2(-50,50)],
+		[Vector2(0,-6), Vector2(24,12), Vector2(44,32), Vector2(48,50)],
+		[Vector2(0,-6), Vector2(-2,22), Vector2(4,48)],
+	]
+	# 分叉：主裂纹中段再岔开，蛛网才自然
+	var forks: Array = [
+		[Vector2(-18,-28), Vector2(-40,-32)],
+		[Vector2(16,-26), Vector2(38,-30)],
+		[Vector2(-28,-12), Vector2(-36,-36)],
+		[Vector2(26,-10), Vector2(34,-36)],
+		[Vector2(-26,12), Vector2(-48,8)],
+		[Vector2(24,12), Vector2(46,8)],
+	]
+	var lines: Array = []
+	lines.append_array(rays)
+	lines.append_array(forks)
 	if dmg >= 2:
-		lines.append(second)
-		lines.append(branch_c)
+		# 第二锤：环向连接把裂纹串成网，线更深更粗（一锤的猪就靠第一套全身网）
+		lines.append_array([
+			[Vector2(-30,-50), Vector2(0,-40), Vector2(28,-48)],
+			[Vector2(-52,-18), Vector2(-30,-50)],
+			[Vector2(50,-16), Vector2(28,-48)],
+			[Vector2(-46,30), Vector2(-52,-18)],
+			[Vector2(44,32), Vector2(50,-16)],
+			[Vector2(-50,50), Vector2(-2,22), Vector2(48,50)],
+		])
+		dark.a = 0.78
+		light.a = 0.50
+	var w := (1.5 + 0.5 * float(dmg - 1)) * s
 	for raw in lines:
 		var pts := PackedVector2Array()
 		for p in raw:
 			pts.append(p * s)
-		draw_polyline(pts, dark, 1.8 * s, true)
+		draw_polyline(pts, dark, w, true)
 		var hi := PackedVector2Array()
 		for p in pts:
-			hi.append(p + Vector2(-1.2, -1.2) * s)
+			hi.append(p + Vector2(-1.0, -1.0) * s)
 		draw_polyline(hi, light, 0.8 * s, true)
 
 
