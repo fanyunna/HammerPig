@@ -4211,8 +4211,8 @@ func _make_spotlight() -> ImageTexture:
 			var dx := nx / 1.05
 			var dy := (ny + 0.03) / 1.00
 			var d := sqrt(dx * dx + dy * dy)
-			var t := clampf((d - 0.30) / 0.72, 0.0, 1.0)
-			var a := t * t * (3.0 - 2.0 * t) * 0.72 # 中心全透、边缘压暗但保留三成可见度
+			var t := clampf((d - 0.42) / 0.64, 0.0, 1.0)
+			var a := t * t * (3.0 - 2.0 * t) * 0.46 # 光池扩大、边缘只压到约一半：桌面整体更亮，猪和影子都看得清
 			img.set_pixel(x, y, Color(ink.r, ink.g, ink.b, a))
 	return ImageTexture.create_from_image(img)
 
@@ -4471,7 +4471,7 @@ func _draw() -> void:
 	draw_set_transform(_cam_parallax + cam_center * (1.0 - cam_zoom), 0.0, Vector2.ONE * cam_zoom)
 	if bg_tex != null: # 西部酒馆全景：多画一圈边距，视差偏移时不露边
 		draw_texture_rect(bg_tex, Rect2(-40.0, -40.0, 1360.0, 880.0), false)
-		draw_rect(Rect2(-40.0, -40.0, 1360.0, 880.0), Color(0.0, 0.0, 0.0, 0.35))
+		draw_rect(Rect2(-40.0, -40.0, 1360.0, 880.0), Color(0.0, 0.0, 0.0, 0.20)) # 背景压暗减弱：提亮整体层次
 	else:
 		draw_rect(Rect2(0, 0, 1280, 800), Color("#241610")) # 背景图没读到时用回纯色底
 		draw_circle(Vector2(1050, 180), 380, Color("#312012"))
@@ -4598,8 +4598,8 @@ func _draw() -> void:
 	if spotlight_tex != null:
 		draw_texture_rect(spotlight_tex, Rect2(0, 0, 1280, 800), false)
 	if glow_tex != null:
-		draw_texture_rect(glow_tex, Rect2(640 - 500, 400 - 380, 1000, 760), false,
-			Color(1.0, 0.82, 0.50, 0.20 * bulb_brightness()))
+		draw_texture_rect(glow_tex, Rect2(640 - 560, 400 - 430, 1120, 860), false,
+			Color(1.0, 0.84, 0.56, 0.28 * bulb_brightness())) # 暖光池扩大提亮：桌面中央层次更清楚
 	draw_bill_interaction()
 	draw_stamina_plate(Rect2(18, 18, 214, 56), stamina_max, bar_color)
 	draw_shop_button() # 技能树/商店/存钱罐/GAME FOR MONEY/重新开始 五项统一导航条
@@ -4713,9 +4713,10 @@ func draw_pig(pig: Dictionary, index: int) -> void:
 			pos.x += sin(pig.flash * 90) * 8 * s
 		if pig.hop > 0.0:
 			pos.y -= sin(pig.hop / 0.24 * PI) * 26 * s # 受击向上跳起
-		draw_set_transform(pig.position + Vector2(0, 43 * s), 0, Vector2(1, 0.25))
-		draw_circle(Vector2.ZERO, 62 * s, Color(0.12, 0.1, 0.08, 0.27)) # 桌面投影
-		draw_set_transform(Vector2.ZERO)
+		var pig_lift := 0.0 # 受击跳起时影子变淡变大，落地收紧
+		if pig.hop > 0.0:
+			pig_lift = sin(pig.hop / 0.24 * PI) * 26.0 * s
+		draw_soft_contact_shadow(pig.position + Vector2(0, 43 * s), 62 * s, pig_lift, 0.25)
 		if bool(pig.get("wheel_gold", false)): # 金猪：压扁回弹形变 + 暖黄描边，走专属分支
 			var sq := _gold_squash_scale(pig)
 			draw_set_transform(pos, 0.0, sq)
@@ -4758,9 +4759,10 @@ func draw_pig_sprite(pig: Dictionary, tex: Texture2D) -> void:
 			squash = Vector2(1.0, 1.0 + 0.05 * bounce)
 	if pig.hop > 0.0:
 		pos.y -= sin(pig.hop / 0.24 * PI) * 26 * k # 受击向上跳起（大跳，沿用原参数）
-	draw_set_transform(pig.position + Vector2(0, 43 * k), 0, Vector2(1, 0.25))
-	draw_circle(Vector2.ZERO, 62 * k, Color(0.12, 0.1, 0.08, 0.27)) # 桌面投影：画在脚下，不跟着跳
-	draw_set_transform(Vector2.ZERO)
+	var pig_lift := 0.0 # 受击跳起时影子变淡变大，落地收紧
+	if pig.hop > 0.0:
+		pig_lift = sin(pig.hop / 0.24 * PI) * 26.0 * k
+	draw_soft_contact_shadow(pig.position + Vector2(0, 43 * k), 62 * k, pig_lift, 0.25)
 	var ts := tex.get_size()
 	var fit := side / maxf(ts.x, ts.y) # 最长边对齐 side，等比缩放，不拉坏素材比例
 	var flip := 1.0 if bool(pig.get("left", true)) else -1.0 # 素材朝左画；往右走时镜像
@@ -4826,8 +4828,10 @@ func draw_pig_flat(pig: Dictionary) -> void:
 		pos.y -= sin(pig.hop / 0.24 * PI) * 26 # 受击向上跳起
 	var scale_y := 1.0 - 0.08 * sin(elapsed * 2 + pig.seed)
 	draw_set_transform(pos, 0, Vector2(sc, sc * scale_y))
-	draw_set_transform(pos + Vector2(0, 43 * sc), 0, Vector2(sc, sc * 0.25))
-	draw_circle(Vector2.ZERO, 75, Color(0.12, 0.1, 0.08, 0.27))
+	var flat_lift := 0.0
+	if pig.hop > 0.0:
+		flat_lift = sin(pig.hop / 0.24 * PI) * 26.0
+	draw_soft_contact_shadow(pos + Vector2(0, 43 * sc), 75 * sc, flat_lift, 0.25)
 	draw_set_transform(pos, 0, Vector2(sc, sc * scale_y))
 	draw_line(Vector2(-64, -5), Vector2(-88, -16), dark.lightened(0.25), 8)
 	draw_arc(Vector2(-88, -24), 9, 0.0, PI * 1.6, 16, dark.lightened(0.25), 5)
@@ -4977,6 +4981,8 @@ func draw_hammer() -> void:
 	var anchor := hammer_position + AIM_OFFSET
 	if over:
 		anchor += Vector2(58, 46)
+	if not over:
+		draw_hammer_shadow(anchor, arc) # 手+锤投在桌面上的柔和接触阴影：让锤子像悬在桌面上方，不是贴在屏幕上
 	if impact_timer > 0.0:
 		var progress := 1.0 - impact_timer / 0.18
 		var radius := lerpf(9.0, 48.0 if impact_broken else 30.0, progress)
@@ -5026,6 +5032,22 @@ func draw_hammer() -> void:
 	draw_set_transform(Vector2.ZERO)
 	if SHOW_HAND:
 		draw_shadow_fist(pivot + Vector2(19, 74).rotated(angle), angle) # 拳头画在锤子之上，才像真的攥着柄
+
+
+## 手+锤投在桌面上的柔和阴影：锤头一团接触影 + 小臂一条压扁暗带，都从光源方向轻微下移。
+## 抬锤(arc)时影子变大变淡、落锤时收紧，跟猪/硬币的接触阴影一个逻辑。画在锤本体之前(桌面层)。
+func draw_hammer_shadow(anchor: Vector2, arc: float) -> void:
+	var lift := clampf(absf(arc) / 0.42, 0.0, 1.0) * 60.0 # 抬锤越高影子越散
+	# 锤头接触影：台灯在画面上方偏左，影子往右下投；中心下移足够多，才能从锤身下露出
+	draw_soft_contact_shadow(anchor + Vector2(14, 72), 50.0, lift, 0.28, 0.9)
+	# 小臂暗带：从右下画外接向拳头，以中点为中心压扁贴桌（不能用全局原点，否则整条跑到画面外）
+	var wrist := anchor + Vector2(24, 66)
+	var elbow := Vector2(1180, 940)
+	var mid := (elbow + wrist) * 0.5
+	var shadow_a: float = lerpf(0.18, 0.07, clampf(lift / 60.0, 0.0, 1.0))
+	draw_set_transform(mid, 0.0, Vector2(1.0, 0.30))
+	draw_limb(elbow - mid, wrist - mid, 72, 40, Color(0.04, 0.026, 0.015, shadow_a))
+	draw_set_transform(Vector2.ZERO)
 
 
 ## 一段肢体：从 a 到 b 的锥形胶囊（起点粗 → 终点细），两端补圆当关节
@@ -5406,6 +5428,21 @@ func draw_coin_flights() -> void:
 		draw_coin_shadow(v["ground"], 19.0, float(v["lift"]))
 	for v in visuals:
 		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, 19.0, String(v["variant"]), bool(v["back"]), float(v["flatness"]))
+
+
+## 通用柔和接触阴影：三层同心椭圆（外淡内深），贴桌、跟着物体走、边缘不硬。
+## 供猪脚 / 手+锤 / 道具共用，比单层 draw_circle(0.27) 更有重量感、又不像一团死黑。
+## ground=桌面落点，radius=基准半径，lift=离桌高度(0 贴桌→越大影子越淡越散)，squash=纵向压扁比。
+func draw_soft_contact_shadow(ground: Vector2, radius: float, lift: float, squash: float, strength := 1.0) -> void:
+	var fade := clampf(lift / 70.0, 0.0, 1.0)
+	var grow := 1.0 + fade * 0.30
+	var drop: float = lerp(6.0, 20.0, fade)
+	var a: float = lerp(0.30, 0.09, fade) * clampf(strength, 0.0, 1.0)
+	draw_set_transform(ground + Vector2(0.0, drop), 0.0, Vector2(1.0, squash))
+	draw_circle(Vector2.ZERO, radius * grow * 1.20, Color(0.05, 0.035, 0.02, a * 0.30)) # 外层柔和散开
+	draw_circle(Vector2.ZERO, radius * grow, Color(0.04, 0.026, 0.015, a * 0.62)) # 中层
+	draw_circle(Vector2.ZERO, radius * grow * 0.70, Color(0.03, 0.02, 0.012, a)) # 接触核心最深
+	draw_set_transform(Vector2.ZERO)
 
 
 func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float, alpha_scale := 1.0) -> void:
