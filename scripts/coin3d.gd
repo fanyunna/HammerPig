@@ -61,4 +61,4 @@ func _ready() -> void:
 				m.roughness = 0.38
 				m.metallic_specular = 0.55
 				if variant == "gold":
-					m.albedo_color = Color(0.96, 0.70, 0.14) # 提饱和：小尺寸下也要一眼看出是金币
+					m.albedo_color = Color(1.00, 0.85, 0.50) # 浅金：蓝通道从 0.14 提到 0.50，浮雕明暗层次可见，仍是金币色
