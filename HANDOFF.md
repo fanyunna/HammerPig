@@ -58,9 +58,9 @@ cd "E:\game\qiaozhu-main\qiaozhu-main\03-工程项目\HammerPig" && \
 - **开局破产（¥0）**，通过敲猪一点点赚回来。
 - 攒够 `card_first_at`（160）弹出**第一张**奖励卡，之后每攒 `card_interval`（135）再弹一张。
   - ⚠️ 达到阈值**不当场弹卡**：先记 `card_delay = card_pop_delay`（0.45s），由 `_process()` 递减到 0 才真正 `open_card()`。原因见 §3.6 的「半秒缓冲」。
-  - ⚠️ 调整卡片阈值时要一起考虑 `round_target`，避免玩家还没看到构筑卡就已通关。当前配置在一局内安排了多次奖励卡选择。
-- 攒够 `round_target`（950）分 → **摆脱破产（赢）**；余额被扣到 0 → **破产（输）**。体力耗尽也会结束本局。
-  - ⚠️ 这个目标**不显示在 HUD 上**。`round_target` 达成后进入胜利结算。
+  - 通关条件现在是结清全部 24 张有限账单；卡片阈值只影响构筑节奏，不触发胜利。
+- 单局固定生成 24 张账单序列；从游戏内第 2 天开始每日送达 1 张，每张账单有 4–16 天宽限期。账单金额按 `campaign_amount_multiplier` 缩放，避免总债务超过本局可赚收入。**全部 24 张账单（含附加费用）结清才通关**；余额达到数值不再触发胜利。余额归零仍会破产。体力耗尽只结束当天，可继续下一天。
+  - 账单总数和金额倍率由 `data/bills.json` 的 `campaign_bill_count` / `campaign_amount_multiplier` 配置；未来账单逐日送达，避免开局堆满桌面。
 
 ### 3.2 卡片系统（奖励构筑 + 保留的小游戏入口）
 
@@ -77,7 +77,7 @@ cd "E:\game\qiaozhu-main\qiaozhu-main\03-工程项目\HammerPig" && \
 - **弹卡的半秒缓冲**（`card_delay` / `card_pop_delay`）：卡片从来不在得分的那一帧弹。越过 `next_card` 时只把 `next_card += card_interval`、`card_delay = card_pop_delay`（0.45s），由 `_process()` 递减到 0 才 `open_card()`。三个理由：
   1. **别糊掉爆钱的反馈**：猪碎的那一刻，钱票刚飘起来、`+¥13` 刚弹出、粒子刚炸开、`pop` + `cash` 两段音效还没响完。这一帧糊一张全屏卡片上去，玩家最爽的那 0.4 秒被吃掉了 —— 反馈没播完就打断，是所有"弹窗式"设计最容易犯的错。
   2. **这半秒还能继续砸**：`card_delay` 期间 `_process()` 只 `queue_redraw()` 后 `return`，但玩家可以照常挥锤。于是这 0.45 秒里往往会多出一锤，钱又多攒一点 —— 正好是"多砸一点钱再弹卡"。
-  3. **达标优先**：`phase == "playing"` 时才弹。玩家在缓冲里凑够 `round_target`，那就直接进结算，不许再糊一张卡到通关画面上。
+  3. **结算优先**：只有账单序列全部结清才进入胜利结算；卡片选择完成后检查最终账单状态。
   - ⚠️ `card_delay` 的递减必须排在 `update_gamble(delta)` **之后**：抛硬币时整局是暂停的，缓冲也该跟着停，否则卡片会在硬币落地动画里冒出来。
   - ⚠️ 但它要排在 `cooldown` / `swing` / `double_timer` **之后**：缓冲分支是 `return` 结尾的，排在这些计时器之前会把挥锤冷却一起冻住 —— 那这半秒就只能干等，第二锤挥不出去，白留了。
 - 考核卡通关 → 余额不变 + `bill_reward`；失败/超时 → 余额扣 `bill_amount`。
@@ -103,7 +103,7 @@ cd "E:\game\qiaozhu-main\qiaozhu-main\03-工程项目\HammerPig" && \
   - **摊开账本时整局暂停**：`_process()` 开头 `if bill_open or bill_detail >= 0: queue_redraw(); return` —— 猪不游走、账单卡不计时，可以慢慢看。键位：`B` 开关、`Esc` 逐层退出（大账单 → 账本 → 桌面）、`←/→` 翻页，点账本外面也收起。
   - 还款走 `pay_bill(index)`：扣钱、移除、回 `pay_stamina_bonus`（18）体力、`clamp_bill_page()`。
   - **考核卡通关**不是凭空"付清"，而是 `clear_cheapest_bill()` 真的付掉最便宜的一张；**逾期**则 `add_overdue_bill()` 追加「滞纳金 ¥30」—— 越输账单越多。
-  - **核心张力**：还债会减少冲 `round_target`（950）的余额，"先还一张，还是继续砸猪冲目标"是本局的核心选择。账单规模与目标金额以当前数据文件为准。
+  - **核心张力**：玩家要决定先还已送达账单，还是继续敲猪攒钱；债务清零是最终目标。
   - ⚠️ `draw_bill_paper()` 改成**比例排版**（`r.size.y * 0.40 / 0.44 / 0.86`），因为纸沓、账本格（236×74）、大账单三种尺寸共用它。曾经写成 `-half + Vector2(13, -half.y + ...)`，y 多减了一个 `half.y`，文字全跑到纸外面。
   - ⚠️ 纸片用 `draw_set_transform(纸心 + 抬起偏移, tilt, ONE)` 绕纸心旋转，画完必须 `draw_set_transform(Vector2.ZERO)`，否则后面的东西全跟着歪。
   - ⚠️ 账单画在 `_draw()` 最末（锤子、结算弹窗之后），否则鼠标停在纸沓上时锤子会盖住它；还款飘字固定在 `(780,300)`。
@@ -163,16 +163,16 @@ cd "E:\game\qiaozhu-main\qiaozhu-main\03-工程项目\HammerPig" && \
 
 攒到一定数额，桌边会滚来一枚硬币 —— **正面存款翻倍，反面一分不剩**。玩家可以不用，但一旦推到一边，本局它就不会再出现。这是整局最直白的赌徒时刻。
 
-- **触发**：`balance.json` 的 `gamble_threshold`（475），`score >= 阈值` 且 `phase == "playing"` 且 `gamble_used == false` 时，`update_gamble()` 把 `gamble_state` 置为 `"ready"`，桌边左下角**滚进来**一枚金币，并飘一句「一枚硬币滚过来」。
+- **触发**：`balance.json` 的 `gamble_threshold`（当前临时测试值 10），`score >= 阈值` 且 `phase == "playing"` 且 `gamble_used == false` 时，`update_gamble()` 开启下注选择，然后将特殊金币滚到桌面中央。
   - **没攒够的时候，画面上根本没有这枚硬币。** 早期版本在那里画了个灰影 + 「还差 ¥X」，等于开局就把阈值剧透了，惊喜全没了；底部说明里那行常驻的规则解释一并删掉，只在硬币滚到位后才给「正面翻倍 / 反面清零」。`draw_gamble_coin()` 只画 `ready` 这一态，其余状态直接 `return`。
   - 滚入途中不接点击（要 `gamble_t >= GAMBLE_ROLL_TIME`），免得手滑点到一枚还在路上的硬币。
-  - ⚠️ 阈值必须**小于** `round_target`（950），否则胜利前不会触发。当前阈值 ¥475 与卡片节奏分开，避免刚弹卡就立即进入抛硬币流程。
+  - 阈值只控制赌徒硬币何时出现，与通关状态无关；最终胜利仍由账单是否全部结清决定。
 - **状态机**：`gamble_state` = `none`（还没攒够/已用过） → `ready`（可以抛） → `flip`（空中翻） → `result`（已落定，2.2 秒后回 `none`）。`gamble_used` 表示本局是否用掉。
 - **两种选择**：
   - 点硬币本身或「抛一次」→ `start_gamble()`：正反面在出手那一刻就定了（`randf() < 0.5`），但玩家要等它落下来才知道。
   - 点「不要」→ `skip_gamble()`：飘「你把它推到一边」，`gamble_used = true`，本局不再出现（错过的机会也是叙事的一部分）。
 - **结算 `resolve_gamble()`**：
-  - **正面**：`score *= 2`；若因此达到 `round_target`，则 `end_reason = "coin"`、`phase = "finished"`，胜利面板换成「正面。」+ `win_coin_line`（"你不会觉得这是运气，你会觉得自己有手感"）。
+  - **正面**：`score *= 2`；赌币结果不会直接结束游戏或代替还清账单。
   - **反面**：`score = 0` + 屏幕震动，**游戏继续**（不是破产 —— 玩家还能接着敲，只是白干一场）。
   - 无论正反，硬币都算用掉了。
 - **暂停**：`flip` / `result` 期间 `_process()` 走到 `update_gamble()` 就 `return`（猪不走、卡不计时），和翻账本一样。
@@ -408,7 +408,7 @@ desk3d / use_desk_3d   # 3D 赌桌 SubViewport / 是否启用 3D 桌面（可单
 "card_first_at": 160,     // 第一张奖励构筑卡出现的余额阈值
 "card_interval": 135,     // 后续奖励构筑卡的余额间隔
 "card_pop_delay": 0.45,   // 达标后半秒才弹卡：等爆钱的反馈播完（见 §3.6）
-"round_target": 950,      // 胜利目标（摆脱破产）
+"round_target": 950,      // 旧存档兼容字段；已不参与胜负判定
 "max_challenge_streak": 2,// 连续考核卡上限（保底）
 // —— 账单 / 考核通用 ——
 "bill_amount": 50,        // 账单金额（失败扣这么多）
@@ -449,7 +449,7 @@ desk3d / use_desk_3d   # 3D 赌桌 SubViewport / 是否启用 3D 桌面（可单
 "pig_3d": true,           // 小猪用 3D 渲染；false 回退 2D 自绘（headless 下自动 false）
 "desk_3d": true,          // 桌面用 3D 赌桌；false 回退 2D 的绿绒桌面 + 金线
 "watchers": 8,            // 桌后那群黑影的人数（0 = 全都没有，1~12 比较合适）
-"gamble_threshold": 475,  // 攒到这个数，桌边滚来一枚硬币：正面翻倍 / 反面清零（必须 < round_target）
+"gamble_threshold": 10,   // 临时测试值：攒到 ¥10 即可进入下注流程
 
 "pig_types": [            // 猪的种类表（见 §3.8）。清空 = 回退到 pig_hp / points_per_pig 的老行为（测试用）
   { "id": "piggy",  "label": "白猪",   "weight": 50, "hp": 2, "value": 14, "speed": 1.0,  "scale": 1.0 },
@@ -527,7 +527,7 @@ game.apply_card()
 4. **测试**：从 33 断言扩到 **39 断言**（新增 2 条游走、4 条体力断言）。
 5. **数值取舍**：第一轮原 `stamina_cost` 为 10（只够挥 10 锤 ≈ ¥50），与现有 ¥120 目标冲突，已改为 **4**（25 锤 ≈ ¥120，恰好卡住通关线）。想放松就调小 `stamina_cost` 或调大 `stamina_max`。
 
-> ⚠️ 游走与体力都会改变手感：猪会跑、锤数有上限。后续做 3D 化（§9）或改经济数值时，要重新评估 `points_per_pig / round_target / stamina_cost` 三者的平衡。
+> ⚠️ 游走与体力都会改变手感：猪会跑、锤数有上限。后续做 3D 化（§9）或改经济数值时，要重新评估猪收益、账单金额、宽限天数与体力消耗。
 
 ### 8.4 第四轮：三处手感修补（旧版记录）
 

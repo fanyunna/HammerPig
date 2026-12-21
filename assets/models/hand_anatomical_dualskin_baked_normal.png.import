@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ddqs035er6mbp"
 path.s3tc="res://.godot/imported/hand_anatomical_dualskin_baked_normal.png-debf23fea004cfb64bf1b064b9337491.s3tc.ctex"
+path.etc2="res://.godot/imported/hand_anatomical_dualskin_baked_normal.png-debf23fea004cfb64bf1b064b9337491.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/hand_anatomical_dualskin_baked_normal.png"
-dest_files=["res://.godot/imported/hand_anatomical_dualskin_baked_normal.png-debf23fea004cfb64bf1b064b9337491.s3tc.ctex"]
+dest_files=["res://.godot/imported/hand_anatomical_dualskin_baked_normal.png-debf23fea004cfb64bf1b064b9337491.s3tc.ctex", "res://.godot/imported/hand_anatomical_dualskin_baked_normal.png-debf23fea004cfb64bf1b064b9337491.etc2.ctex"]
 
 [params]
 

@@ -1,0 +1,33 @@
+	
+
+	Casino Audio (1.1)
+
+	by  Kenney Vleugels (Kenney.nl)
+
+			------------------------------
+
+	License (Creative Commons Zero, CC0)
+	http://creativecommons.org/publicdomain/zero/1.0/
+
+	You may use these assets in personal and commercial projects.
+	Credit (Kenney or www.kenney.nl) would be nice but is not mandatory.
+
+			------------------------------
+
+	Donate:   http://support.kenney.nl
+	Request:  http://request.kenney.nl
+
+	Follow on Twitter for updates:
+	@KenneyNL
+------------------------------------------------------------------
+本目录 wav 由以下两个 CC0 包（Kenney.nl）采样离线混音生成：
+  * Casino Audio 1.1   — chip-lay / chips-collide / chips-stack / card-slide / card-place
+  * Impact Sounds      — impactPlate(瓷) / impactWood(木) / impactMetal(金属)
+生成脚本：tools/blend_audio.py（可用 --impact/--casino 重跑）
+
+== Mixkit（miss/flip/heads/win/page 及部分变体）==
+来源: https://mixkit.co/free-sound-effects/ （coin/hit/whoosh/pop/transition/break）
+许可: Mixkit Stock Sound Effects Free License —— 免费商用、无需署名
+      https://mixkit.co/license/#sfxFree
+用到的素材 id: 759 833 1489 1939 1992 1993 1999 2039 2182 2356 2357 166 175
+处理: tools/blend_mixkit.py（单声道化、剪长、RMS 配平，未改音高）

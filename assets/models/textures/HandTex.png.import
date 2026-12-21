@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ctt5ulolmbbvb"
 path.s3tc="res://.godot/imported/HandTex.png-845f05f46cbc8057d405f8f2e00ad6da.s3tc.ctex"
+path.etc2="res://.godot/imported/HandTex.png-845f05f46cbc8057d405f8f2e00ad6da.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/models/textures/HandTex.png"
-dest_files=["res://.godot/imported/HandTex.png-845f05f46cbc8057d405f8f2e00ad6da.s3tc.ctex"]
+dest_files=["res://.godot/imported/HandTex.png-845f05f46cbc8057d405f8f2e00ad6da.s3tc.ctex", "res://.godot/imported/HandTex.png-845f05f46cbc8057d405f8f2e00ad6da.etc2.ctex"]
 
 [params]
 

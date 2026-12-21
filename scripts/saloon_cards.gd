@@ -124,8 +124,8 @@ static func category(card: Dictionary) -> String:
 func draw_choices(game, rects: Array) -> void:
 	game.draw_rect(Rect2(0,0,1280,800), Color(0.055,0.025,0.012,0.88))
 	panel(game, Rect2(415,113,450,58), Color("#3e291c"), 9, GOLD)
-	text(game, game.font, "酒馆的下一手", Rect2(435,123,410,40), 29, Color("#f5dfac"))
-	text(game, game.font, "三张底牌 · 选一张带走", Rect2(400,186,480,30), 17, Color("#c5ac83"))
+	text(game, game.font, "还债回报", Rect2(435,123,410,40), 29, Color("#f5dfac"))
+	text(game, game.font, "账单已清 · 三选一强化本局", Rect2(400,186,480,30), 17, Color("#c5ac83"))
 	for i in range(game.card_offers.size()):
 		var card: Dictionary = game.card_offers[i]
 		var rect := choice_rect(rects[i], i, game.card_pop)
