@@ -1,0 +1,269 @@
+extends CanvasLayer
+## 右上角悬浮 Shop 按钮 + 全屏商店总面板（ShopPanel）。
+## 顶部标签固定顺序：存钱罐、道具商店，默认选中「道具商店」，选中标签黄色高亮。
+## 两个完全独立的页面，各自持有独立的 PropShop 实例（SubViewport + 独立 3D 世界）：
+## 样式相同的货架 + 相同黑色背景；道具仅在道具商店页，存钱罐页货架为空。
+## 关闭方式：悬浮按钮切换、右下角「继续」按钮、Esc / T 键。
+## 暂不实现购买与货币逻辑。
+
+enum Tab { PIGGY_BANK, PROP_SHOP }
+
+# ---- 配色（深色外围背景 + 黄色选中高亮） ----
+const COLOR_PANEL_BG := Color(0.07, 0.06, 0.05)
+const COLOR_TAB_NORMAL := Color(0.17, 0.14, 0.1)
+const COLOR_TAB_HOVER := Color(0.26, 0.21, 0.15)
+const COLOR_TAB_SELECTED := Color(0.96, 0.78, 0.25) # 黄色高亮
+const COLOR_BUTTON_BG := Color(0.16, 0.12, 0.09, 0.94)
+const COLOR_BUTTON_HOVER := Color(0.26, 0.2, 0.14, 0.96)
+const COLOR_BUTTON_PRESSED := Color(0.1, 0.08, 0.06, 0.96)
+const COLOR_BORDER := Color(0.55, 0.42, 0.25)
+const COLOR_TEXT_LIGHT := Color(0.92, 0.88, 0.82)
+const COLOR_TEXT_DARK := Color(0.18, 0.13, 0.07) # 黄底上的深色文字
+
+# 提示卡片配色（与商店风格统一：深棕底 + 金边）
+const COLOR_TIP_BG := Color(0.12, 0.09, 0.07, 0.97)
+const COLOR_TIP_BORDER := Color(0.72, 0.55, 0.12)
+const COLOR_TIP_TITLE := Color(0.96, 0.78, 0.25)
+
+var _current_tab: Tab = Tab.PROP_SHOP
+var _item_rects: Array = [] # [{rect: Rect2, item_name: String, desc: String}]
+var _tooltip: PanelContainer
+var _tip_title: Label
+var _tip_desc: Label
+
+var _tab_normal: StyleBoxFlat
+var _tab_hover: StyleBoxFlat
+var _tab_selected: StyleBoxFlat
+var _btn_normal: StyleBoxFlat
+var _btn_hover: StyleBoxFlat
+var _btn_pressed: StyleBoxFlat
+
+@onready var shop_button: Button = $ShopButton
+@onready var shop_panel: Control = $ShopPanel
+@onready var tab_piggy_bank: Button = $ShopPanel/TabBar/TabPiggyBank
+@onready var tab_prop_shop: Button = $ShopPanel/TabBar/TabPropShop
+@onready var piggy_bank_page: Control = $ShopPanel/Pages/PiggyBankPage
+@onready var prop_shop_page: Control = $ShopPanel/Pages/PropShopPage
+@onready var continue_button: Button = $ShopPanel/ContinueButton
+
+
+func _ready() -> void:
+	_build_styles()
+	_apply_round_button_styles()
+
+	shop_button.pressed.connect(toggle_panel)
+	continue_button.pressed.connect(close_panel)
+	tab_piggy_bank.pressed.connect(_select_tab.bind(Tab.PIGGY_BANK))
+	tab_prop_shop.pressed.connect(_select_tab.bind(Tab.PROP_SHOP))
+
+	# 页面道具分工：道具商店页只留右侧技能道具（ShelfRight），存钱罐页只留左侧存钱罐（ShelfLeft）
+	var piggy_shelf_right: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/ShelfRight")
+	if piggy_shelf_right:
+		piggy_shelf_right.queue_free()
+	var props_shelf_left: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfLeft")
+	if props_shelf_left:
+		props_shelf_left.queue_free()
+
+	_select_tab(Tab.PROP_SHOP) # 默认选中「道具商店」
+	_build_tooltip()
+
+
+func _process(_delta: float) -> void:
+	if _tooltip == null:
+		return
+	if not shop_panel.visible or not prop_shop_page.visible:
+		_tooltip.visible = false
+		return
+	if _item_rects.is_empty():
+		_build_item_rects()
+	var mouse := shop_panel.get_local_mouse_position()
+	var hit: Dictionary = {}
+	for entry: Dictionary in _item_rects:
+		if (entry["rect"] as Rect2).has_point(mouse):
+			hit = entry
+			break
+	if hit.is_empty():
+		_tooltip.visible = false
+		return
+	_show_tooltip(hit)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not shop_panel.visible:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_T:
+			close_panel()
+			get_viewport().set_input_as_handled()
+
+
+func toggle_panel() -> void:
+	if shop_panel.visible:
+		close_panel()
+	else:
+		open_panel()
+
+
+func open_panel() -> void:
+	shop_panel.visible = true
+
+
+func close_panel() -> void:
+	shop_panel.visible = false
+
+
+func _select_tab(tab: Tab) -> void:
+	_current_tab = tab
+	# 两个完全独立的页面：各自的 SubViewport 各自显示/隐藏。
+	piggy_bank_page.visible = tab == Tab.PIGGY_BANK
+	prop_shop_page.visible = tab == Tab.PROP_SHOP
+	_refresh_tab_styles()
+
+
+# ---- 样式 ----
+
+func _build_styles() -> void:
+	_tab_normal = _make_style(COLOR_TAB_NORMAL, 10, COLOR_BORDER, 1)
+	_tab_hover = _make_style(COLOR_TAB_HOVER, 10, COLOR_BORDER, 1)
+	_tab_selected = _make_style(COLOR_TAB_SELECTED, 10, Color(0.72, 0.55, 0.12), 2)
+	_btn_normal = _make_style(COLOR_BUTTON_BG, 12, COLOR_BORDER, 2)
+	_btn_hover = _make_style(COLOR_BUTTON_HOVER, 12, COLOR_BORDER, 2)
+	_btn_pressed = _make_style(COLOR_BUTTON_PRESSED, 12, COLOR_BORDER, 2)
+
+
+func _make_style(bg: Color, corner: int, border_color: Color, border_width: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(corner)
+	sb.set_border_width_all(border_width)
+	sb.border_color = border_color
+	sb.content_margin_left = 20.0
+	sb.content_margin_right = 20.0
+	sb.content_margin_top = 8.0
+	sb.content_margin_bottom = 8.0
+	return sb
+
+
+func _apply_round_button_styles() -> void:
+	# Shop 按钮：圆角正方形图标按钮，小内边距让图标尽量占满；继续按钮保留文字边距
+	_apply_button_styles(shop_button, 4.0, 4.0, 16)
+	_apply_button_styles(continue_button, 20.0, 8.0, 12)
+
+
+func _apply_button_styles(btn: Button, margin_h: float, margin_v: float, corner: int) -> void:
+	var styles: Array = [_btn_normal, _btn_hover, _btn_pressed]
+	var states: Array = ["normal", "hover", "pressed"]
+	for i: int in styles.size():
+		var sb: StyleBoxFlat = styles[i].duplicate()
+		sb.set_corner_radius_all(corner)
+		sb.content_margin_left = margin_h
+		sb.content_margin_right = margin_h
+		sb.content_margin_top = margin_v
+		sb.content_margin_bottom = margin_v
+		btn.add_theme_stylebox_override(states[i], sb)
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	btn.add_theme_color_override("font_color", COLOR_TEXT_LIGHT)
+	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	btn.add_theme_color_override("font_pressed_color", COLOR_TEXT_LIGHT)
+
+
+func _refresh_tab_styles() -> void:
+	var tabs: Array = [[tab_piggy_bank, Tab.PIGGY_BANK], [tab_prop_shop, Tab.PROP_SHOP]]
+	for pair: Array in tabs:
+		var btn: Button = pair[0]
+		var selected: bool = pair[1] == _current_tab
+		btn.add_theme_stylebox_override("normal", _tab_selected if selected else _tab_normal)
+		btn.add_theme_stylebox_override("hover", _tab_selected if selected else _tab_hover)
+		btn.add_theme_stylebox_override("pressed", _tab_selected if selected else _tab_hover)
+		btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		var font_color := COLOR_TEXT_DARK if selected else COLOR_TEXT_LIGHT
+		btn.add_theme_color_override("font_color", font_color)
+		btn.add_theme_color_override("font_hover_color", font_color)
+		btn.add_theme_color_override("font_pressed_color", font_color)
+
+
+# ---- 道具悬浮提示卡片 ----
+
+func _build_tooltip() -> void:
+	_tooltip = PanelContainer.new()
+	_tooltip.name = "ItemTooltip"
+	_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE # 不挡住悬停检测
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = COLOR_TIP_BG
+	sb.set_corner_radius_all(10)
+	sb.set_border_width_all(2)
+	sb.border_color = COLOR_TIP_BORDER
+	sb.content_margin_left = 16.0
+	sb.content_margin_right = 16.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 10.0
+	_tooltip.add_theme_stylebox_override("panel", sb)
+	var vbox := VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 6)
+	_tip_title = Label.new()
+	_tip_title.add_theme_font_size_override("font_size", 20)
+	_tip_title.add_theme_color_override("font_color", COLOR_TIP_TITLE)
+	_tip_desc = Label.new()
+	_tip_desc.add_theme_font_size_override("font_size", 16)
+	_tip_desc.add_theme_color_override("font_color", COLOR_TEXT_LIGHT)
+	_tip_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tip_desc.custom_minimum_size = Vector2(300, 0)
+	vbox.add_child(_tip_title)
+	vbox.add_child(_tip_desc)
+	_tooltip.add_child(vbox)
+	_tooltip.visible = false
+	shop_panel.add_child(_tooltip) # 最后加入 → 绘制在最上层
+
+
+func _build_item_rects() -> void:
+	var shelf: Node3D = get_node_or_null("ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfRight")
+	var cam: Camera3D = get_node_or_null("ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShopCamera")
+	if shelf == null or cam == null:
+		return
+	for item: Node3D in shelf.get_children():
+		if not item.has_meta("display_name"):
+			continue
+		_item_rects.append({
+			"rect": _screen_rect_of(item, cam).grow(6.0),
+			"item_name": item.get_meta("display_name"),
+			"desc": item.get_meta("description"),
+		})
+
+
+# 把道具的世界包围盒 8 个角反投影到屏幕，取外接矩形作为悬停区域
+func _screen_rect_of(item: Node3D, cam: Camera3D) -> Rect2:
+	var world_aabb: AABB
+	var first := true
+	for mi: MeshInstance3D in item.find_children("*", "MeshInstance3D", true, false):
+		var b: AABB = mi.global_transform * mi.get_aabb()
+		world_aabb = b if first else world_aabb.merge(b)
+		first = false
+	var rect := Rect2()
+	first = true
+	for i in 8:
+		var corner := Vector3(
+			world_aabb.position.x + world_aabb.size.x * float(i & 1),
+			world_aabb.position.y + world_aabb.size.y * float((i >> 1) & 1),
+			world_aabb.position.z + world_aabb.size.z * float((i >> 2) & 1))
+		var sp := cam.unproject_position(corner)
+		if first:
+			rect = Rect2(sp, Vector2.ZERO)
+			first = false
+		else:
+			rect = rect.expand(sp)
+	return rect
+
+
+func _show_tooltip(entry: Dictionary) -> void:
+	if _tip_title.text != entry["item_name"]:
+		_tip_title.text = entry["item_name"]
+		_tip_desc.text = entry["desc"]
+		_tooltip.reset_size()
+	var pos: Vector2 = shop_panel.get_local_mouse_position() + Vector2(18, 18)
+	pos.x = clampf(pos.x, 8.0, shop_panel.size.x - _tooltip.size.x - 8.0)
+	pos.y = clampf(pos.y, 8.0, shop_panel.size.y - _tooltip.size.y - 8.0)
+	_tooltip.position = pos
+	_tooltip.visible = true
