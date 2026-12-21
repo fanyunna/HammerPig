@@ -207,6 +207,7 @@ var combo_bonus_per_hit := 0
 var hammer_reach_multiplier := 1.0
 var hammer_cooldown_reduction := 0.0
 var stamina_regen_bonus := 0.0
+var run_crit_bonus := 0.0 # 卡片提供的本局暴击率
 # --- 代价型构筑卡：改变打法，而不是只把数字调大 ---
 var stamina_max_multiplier := 1.0 # 孤注一掷：体力上限倍率（0.6）
 var type_value_bonus: Dictionary = {} # 玻璃猎人：猪种 id → 收益倍率（{"glass": 3.0}）
@@ -264,7 +265,7 @@ var meta_shards := 0
 var meta_runs := 0
 var meta_unlocked: Array[String] = []
 var meta_rewarded := false
-## 技能树：碎片是可花货币（原版 Bills Must Be Paid 的传承点思路）。
+## 技能树使用本局金币购买，已购买的属性跨局保留。
 ## 里程碑解锁（steady_start 等）保留自动发放，商店是在其之上“玩家自己选成长方向”的一层。
 const SkillTreeV2 = preload("res://scripts/skill_tree_v2.gd")
 const LEGACY_ITEMS = SkillTreeV2.LEGACY_ITEMS
@@ -289,13 +290,17 @@ const SKILL_CARD_ART := {
 	"reserve": preload("res://assets/skill_cards/reserve.svg"),
 	"breath": preload("res://assets/skill_cards/breath.svg"),
 }
+const SKILL_BRANCH_ICON_SHEET := preload("res://assets/skill_cards/branch_icon_sheet.svg")
 var skill_feedback := ""
+var selected_skill := ""
 var skill_flash_id := ""
 var skill_feedback_until := 0
 var meta_shop: Dictionary = {} # 饰品 id → 已买等级
 var shop_open := false # 技能树面板开着时：整局暂停、输入只认商店
 var shop # 局内道具商店（锤子/技能/背包/快捷栏）：独立子节点，挂在最上层自绘
 var base_stamina_max := 100.0
+var deferred_grip_bonus := 0.0
+var base_stamina_decay := 5.0
 var stamina := 100.0
 var stamina_flash := 0.0
 var end_reason := "" # "exhausted"（体力耗尽收工）；通关态已移除
@@ -321,9 +326,10 @@ func _ready() -> void:
 	else:
 		font.font_names = PackedStringArray(["PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC"])
 	settings = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_PATH))
-	base_stamina_max = 100.0
-	settings["stamina_max"] = 100 + legacy_level("grip") * 12
-	settings["stamina_decay_per_second"] = 1.0
+	base_stamina_max = float(settings.get("stamina_max", 100))
+	settings["stamina_max"] = base_stamina_max
+	base_stamina_decay = float(settings.get("stamina_decay_per_second", 5.0))
+	_refresh_stamina_decay()
 	settings["stamina_regen_per_second"] = 0.0
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(STORY_PATH))
 	story = parsed if parsed is Dictionary else {}
@@ -676,7 +682,7 @@ func meta_starting_cash() -> int:
 	return 10 if meta_unlocked.has("steady_start") else 0
 
 
-## —— 技能树：碎片买永久饰品，下一局开局生效 ——
+## —— 技能树：使用当前持有的金币购买永久属性 ——
 func legacy_level(id: String) -> int:
 	return SkillTreeV2.level(meta_shop, id)
 
@@ -687,9 +693,9 @@ func legacy_next_cost(id: String) -> int:
 
 func legacy_buy(id: String) -> bool:
 	var cost := legacy_next_cost(id)
-	if cost < 0 or meta_shards < cost:
-		return false # 满级或碎片不够：钱和等级都不动
-	meta_shards -= cost
+	if cost < 0 or score < cost:
+		return false # 满级或金币不足时不扣款
+	score -= cost
 	meta_shop[id] = legacy_level(id) + 1
 	# 技能树允许游玩中访问：能即时生效的节点当场应用，开局型加成从下一局生效。
 	if id == "grip":
@@ -700,9 +706,11 @@ func legacy_buy(id: String) -> bool:
 	elif id == "flask":
 		settings["stamina_regen_per_second"] = float(settings.get("stamina_regen_per_second", 0.0)) + 0.12
 	elif id == "caffeine":
-		settings["stamina_decay_per_second"] = maxf(0.65, float(settings.get("stamina_decay_per_second", 1.0)) - 0.05)
+		_refresh_stamina_decay()
 	elif id == "force":
 		hammer_damage_bonus += 1
+	elif id == "reach":
+		hammer_reach_multiplier += 0.05
 	save_meta()
 	Sound.play("cash")
 	return true
@@ -722,7 +730,7 @@ func meta_unlock_summary() -> String:
 		parts.append("体力上限 +10")
 	if meta_unlocked.has("combo_school"):
 		parts.append("连击卡 +1")
-	return " · ".join(parts) if not parts.is_empty() else "继续积累碎片解锁永久能力"
+	return " · ".join(parts) if not parts.is_empty() else "购买技能树属性可获得永久加成"
 
 
 ## 主动还掉第 index 张：钱够才扣；还完回一点体力（"手头松快些，能多挥几锤"）
@@ -1184,16 +1192,26 @@ func pick_pig_type() -> Dictionary:
 	var types: Array = settings.get("pig_types", [])
 	if types.is_empty():
 		return {} # 配置没写就用老默认值：pig_hp / points_per_pig
-	var pool: Array = []
+	var pool: Array[Dictionary] = []
+	var weights: Array[float] = []
+	var total := 0.0
 	for t in types:
 		if not unlocked_pig_ids.has(String(t.get("id", "piggy"))):
 			continue
-		var w := int(t.get("weight", 1))
-		if w <= 0 or score < int(t.get("min_score", 0)):
+		var w := float(t.get("weight", 1))
+		if w <= 0.0 or score < int(t.get("min_score", 0)):
 			continue
-		for i in range(w):
-			pool.append(t)
-	return Dictionary(pool[randi() % pool.size()]) if not pool.is_empty() else Dictionary(types[0])
+		if int(t.get("value", 0)) > int(Dictionary(types[0]).get("value", 0)):
+			w *= 1.0 + 0.10 * legacy_level("rarity")
+		pool.append(t)
+		weights.append(w)
+		total += w
+	var roll := randf() * total
+	for i in range(pool.size()):
+		roll -= weights[i]
+		if roll <= 0.0:
+			return pool[i]
+	return Dictionary(types[0]) if pool.is_empty() else pool.back()
 
 
 func pig_max_hp(t: Dictionary) -> int:
@@ -1544,9 +1562,11 @@ func reset_game() -> void:
 	light_hammer_off = false
 	heavy_hammer_multiplier = 1.0
 	pay_greed_per_pay = 0.0
-	settings["stamina_max"] = 100 + legacy_level("grip") * 12
+	# 首日从基础体力开始，旧存档的训练加成在第一次休息时恢复一次。
+	deferred_grip_bonus = legacy_level("grip") * 12.0
+	settings["stamina_max"] = base_stamina_max
 	settings["stamina_regen_per_second"] = legacy_level("flask") * 0.12
-	settings["stamina_decay_per_second"] = maxf(0.65, 1.0 - 0.05 * legacy_level("caffeine"))
+	_refresh_stamina_decay()
 	# 第一张卡要来得晚一点（card_first_at）：开局这段必须是"砸 → 爆钱 → 砸"的连续反馈，
 	# 把对外服务的教学/抉择留到玩家已经上手之后。之后每张按 card_interval 间隔。
 	phase = "playing"
@@ -1568,9 +1588,10 @@ func reset_game() -> void:
 	stamina_cost_reduction = 0.0
 	earnings_multiplier = 1.0 + 0.06 * legacy_level("abacus") # 商人算盘：永久收益加成，与对局内卡牌乘区叠乘
 	combo_bonus_per_hit = 0
-	hammer_reach_multiplier = 1.0
+	hammer_reach_multiplier = 1.0 + 0.05 * legacy_level("reach")
 	hammer_cooldown_reduction = 0.0
-	stamina_regen_bonus = 0.0 # 体力按规则每秒自然下降 1 点，恢复只来自明确的临时奖励
+	stamina_regen_bonus = 0.0
+	run_crit_bonus = 0.0
 	pig_size_multiplier = 1.0
 	pig_population_doubled = false
 	if meta_unlocked.has("combo_school"):
@@ -2267,6 +2288,8 @@ func start_next_day() -> void:
 	if phase != "day_end":
 		return
 	phase = "playing"
+	settings["stamina_max"] = float(settings["stamina_max"]) + deferred_grip_bonus
+	deferred_grip_bonus = 0.0
 	stamina = float(settings.get("stamina_max", 100))
 	day_start_broken = broken
 	day_start_hits = hits
@@ -2441,8 +2464,16 @@ func strike_target(point: Vector2) -> Dictionary:
 			target = pig
 	return target
 
+func _refresh_stamina_decay() -> void:
+	settings["stamina_decay_per_second"] = base_stamina_decay * (1.0 - 0.05 * legacy_level("caffeine"))
+
 func swing_stamina_cost() -> float:
 	return build.cost(self) # 卡片2.0：稳手学徒减耗 / 过载引擎加耗 / 狂战士暴走七折
+
+func skill_lucky_gain(gain: int) -> int:
+	if gain > 0 and randf() < 0.04 * legacy_level("fortune"):
+		return gain + maxi(1, roundi(float(gain) * 0.5))
+	return gain
 
 
 ## 立即结算的一锤：校验 → 起手 → 当帧就砸下去。
@@ -2596,8 +2627,10 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 				combo_count += 1
 			else:
 				combo_count = 1
-			combo_timer = float(settings.get("combo_window", 1.5))
+			combo_timer = float(settings.get("combo_window", 1.5)) + 0.2 * legacy_level("combo_window")
 			var hit_damage := 1 + hammer_damage_bonus
+			if hit_offset(point, pig) <= 0.4:
+				hit_damage += legacy_level("aim")
 			if power >= 1.30:
 				hit_damage += 1 + legacy_level("heavy") # 蓄满的重锤多打一血：这是它值得慢半秒的理由
 			if hammer_damage_bonus > 0 and combo_count >= 3:
@@ -2666,6 +2699,7 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 					gain = roundi(float(gain) * earnings_multiplier * power * type_mul * build.income_multiplier() * pig_level_mul(kind))
 					if combo_count > 1:
 						gain += (combo_count - 1) * combo_bonus_per_hit
+						gain += (combo_count - 1) * legacy_level("combo_income")
 						if earnings_multiplier > 1.0:
 							gain += (combo_count - 1) * 2 # 贪婪 + 连击：连击层数继续放大收益
 				if combo_count >= int(settings.get("combo_threshold_fever", 5)):
@@ -2678,7 +2712,9 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 				else:
 					if double_timer > 0.0:
 						gain *= 2
-					crit = roll_crit(combo_count)
+					# 初始粉猪只给基础掉落，获得暴击属性后才开放额外收益。
+					var allow_crit := kind != "piggy" or legacy_level("ring") > 0 or run_crit_bonus > 0.0 or (combo_count >= 5 and legacy_level("precision") > 0)
+					crit = allow_crit and roll_crit(combo_count)
 					if crit:
 						gain *= 2 # 暴击和三连以上叠加时能滚出很高的数字，这正是"手气来了"的时刻
 					gain = roundi(float(gain) * wheel_score_mul()) # 转盘得分×2：与卡片双倍相互独立，可叠乘
@@ -2690,6 +2726,7 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 							shop.consume_kill()
 					if gain > 0:
 						gain += 2 * legacy_level("salvage")
+						gain = skill_lucky_gain(gain)
 					score += gain
 					pig_income_total += maxi(0, gain)
 					if gain > best_gain:
@@ -2744,6 +2781,7 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 	if not landed: # 挥空的“风声”要比命中轻，否则每次空挥都像打到了东西
 		build.register_miss(self) # 卡片2.0：校准锤上膛 / 破罐保险计次
 		stamina = maxf(0.0, stamina - float(settings.get("stamina_miss_extra", 0.0)))
+		stamina = minf(float(settings.get("stamina_max", 100)), stamina + minf(swing_stamina_cost(), 0.25 * legacy_level("steady")))
 		Sound.play("miss", 1.0, 0.7)
 		if power >= 1.30:
 			# 重锤砸在桌面上：手会震、桌子会响。轻锤打偏不罚（那是正常瞄偏），
@@ -2808,6 +2846,7 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 			gain += build.secondary_reward(self)
 		if combo_count > 1:
 			gain += (combo_count - 1) * combo_bonus_per_hit
+			gain += (combo_count - 1) * legacy_level("combo_income")
 			if earnings_multiplier > 1.0:
 				gain += (combo_count - 1) * 2 # 贪婪 + 连击：连击层数继续放大收益
 	if combo_count >= int(settings.get("combo_threshold_fever", 5)):
@@ -2824,6 +2863,7 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 			gain = roundi(float(gain) * shop.score_mul())
 		if gain > 0:
 			gain += 2 * legacy_level("salvage")
+			gain = skill_lucky_gain(gain)
 		score += gain
 		if gain > 0:
 			pig_income_total += gain
@@ -2899,7 +2939,7 @@ func strike_release(point: Vector2, power: float) -> void:
 
 ## 暴击：连击越高越容易出，封顶 30%。只放大正收益（调用处保证）。
 func crit_chance(combo: int) -> float:
-	var base := float(settings.get("crit_base_chance", 0.06)) + 0.015 * legacy_level("ring") # 幸运戒指：永久暴击
+	var base := float(settings.get("crit_base_chance", 0.06)) + 0.015 * legacy_level("ring") + run_crit_bonus
 	if combo >= 5:
 		base += 0.03 * legacy_level("precision")
 	var per := float(settings.get("crit_per_combo", 0.015))
@@ -4362,7 +4402,6 @@ func draw_intro() -> void:
 		var y := -52.0 + row * 25.0
 		draw_line(Vector2(-76, y), Vector2(75 - row * 9, y), Color("#a58a68"), 2.0, true)
 	draw_set_transform(Vector2.ZERO)
-
 	# 猪：呼吸起伏；锤子蓄力时吓得缩一下，砸落瞬间抖两下
 	var pig_scale := 1.0 + 0.012 * sin(t * 2.6) - 0.028 * wind
 	var pig_shake := Vector2(sin(t * 61.0) * 1.8 * slam, 0.0)
@@ -4383,6 +4422,7 @@ func draw_intro() -> void:
 	draw_coin_3d(Vector2(823, 588 - hop + sin(t * 1.7) * 1.4), 24.0, 0.94, true, Color(glint, glint, glint, 1.0))
 	draw_coin_3d(Vector2(882, 609 - hop * 1.3 + sin(t * 1.7 + 1.9) * 1.4), 20.0, 0.88, false, Color(glint, glint, glint, 1.0))
 	draw_coin_3d(Vector2(1039, 588 - hop * 0.8 + sin(t * 1.7 + 3.6) * 1.4), 22.0, 0.92, true, Color(glint, glint, glint, 1.0))
+
 
 
 func draw_cover_texture(texture: Texture2D, center: Vector2, longest_side: float) -> void:
@@ -4727,12 +4767,12 @@ func draw_pig(pig: Dictionary, index: int) -> void:
 			draw_set_transform(Vector2.ZERO)
 			return
 		var rect := Rect2(pos - Vector2(pig_size() / 2.0, pig_size() / 2.0), Vector2(pig_size(), pig_size()))
-		draw_texture_rect(pig3d[index].get_texture(), rect, false)
 		var dmg: int = int(pig.get("max_hp", 2)) - int(pig.hp) # 挨了几锤就画几道裂：金猪能裂两道
 		var body_col := Color(String(pig.get("type", {}).get("color", "#f2999b")))
 		draw_set_transform(pos)
 		_draw_pig_cracks(dmg, s, body_col)
 		draw_set_transform(Vector2.ZERO)
+		draw_texture_rect(pig3d[index].get_texture(), rect, false)
 		return
 	draw_pig_flat(pig)
 
@@ -4969,8 +5009,8 @@ func draw_hammer() -> void:
 		elif t < SWING_CONTACT + SWING_HOLD:
 			# ③ 命中钉住：圆弧归零，锤头正压命中点不穿过
 			punch = 1.0
-		else:
 			# ④ 阻尼回弹：沿圆弧小幅上摆，指数衰减后停住，不悬浮
+		else:
 			var r := clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
 			arc = WIND_ANGLE * REBOUND_K * exp(-4.2 * r) * cos(r * PI * 1.8)
 			rot_arc = arc
@@ -4980,8 +5020,8 @@ func draw_hammer() -> void:
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
 	var anchor := hammer_position + AIM_OFFSET
 	if over:
-		anchor += Vector2(58, 46)
 	# 锤头/拳头真实位置：影子绑这两个点，抬锤时跟着锤头走，而不是钉在命中点 anchor。
+		anchor += Vector2(58, 46)
 	const HS := 380.0
 	const FACE_KEYS := [
 		Vector2(0.385, 0.345), Vector2(0.305, 0.455),
@@ -5003,12 +5043,12 @@ func draw_hammer() -> void:
 		for i in range(6):
 			var direction := Vector2.RIGHT.rotated(float(i) * TAU / 6.0 + 0.2)
 			draw_line(impact_position + direction * radius * 0.6, impact_position + direction * (radius + 9.0), color, 2.0, true)
-	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
 		# 第一人称俯视：手背朝上从右下伸进来握锤（pitch=-20，不是侧立握拳的 -55）
 		hammer3d.grip_pitch_deg = -20.0
 		hammer3d.grip_roll_deg = 0.0
 		hammer3d.grip_yaw_deg = lerpf(-25.0, 100.0, punch)
 		# face/grip_pivot/face_uv 已在外层算好，影子与锤本体共用同一组坐标
+	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
 			Rect2(-FIST_UP.x * HS, -FIST_UP.y * HS, HS, HS), false)
@@ -5816,123 +5856,220 @@ func highlight_line() -> String:
 
 ## —— 技能树：节点坐标同时用于绘制、连线和鼠标命中 ——
 func _skill_node_rect(id: String) -> Rect2:
-	return Rect2(Vector2(SKILL_NODE_POS.get(id, Vector2.ZERO)), Vector2(198, 82))
+	var center := SkillTreeV2.node_position(id)
+	return Rect2(center - Vector2(27, 27), Vector2(54, 54))
+
+func _skill_art(id: String) -> Texture2D:
+	var aliases := {"fortune":"ring", "rarity":"ring", "reach":"heavy",
+		"combo_income":"abacus", "combo_window":"rhythm", "steady":"wrist", "aim":"precision"}
+	return SKILL_CARD_ART.get(String(aliases.get(id, id)), SKILL_CARD_ART["grip"])
 
 
 func _draw_skill_link(parent_id: String, child_id: String, required_level := 1) -> void:
 	var parent_rect := _skill_node_rect(parent_id)
 	var child_rect := _skill_node_rect(child_id)
 	var active := legacy_level(parent_id) >= required_level
-	var color := Color("#d6a557", 0.88) if active else Color("#76634b", 0.58)
+	var color := Color("#e7a34f", 0.9) if active else Color("#a76d37", 0.55)
 	var start := parent_rect.get_center()
 	var finish := child_rect.get_center()
-	draw_line(start, finish, color, 3.0, true)
+	draw_line(start, finish, Color("#17100c"), 7.0, true)
+	draw_line(start, finish, color, 2.5, true)
 
+
+func _skill_shape(id: String, center: Vector2, scale_factor := 1.0) -> PackedVector2Array:
+	var diamond := id in ["grip", "ring", "force", "watch", "combo_window", "reserve", "rarity", "reach", "combo_income", "aim"]
+	var points := PackedVector2Array()
+	var offsets: Array = [Vector2(0,-27), Vector2(27,0), Vector2(0,27), Vector2(-27,0)] if diamond else [
+		Vector2(-22,-22), Vector2(22,-22), Vector2(22,22), Vector2(-22,22)]
+	for offset in offsets:
+		points.append(center + Vector2(offset) * scale_factor)
+	return points
+
+func _skill_center(id: String) -> Vector2:
+	return _skill_node_rect(id).get_center()
+
+func _skill_hit(id: String, point: Vector2) -> bool:
+	return Geometry2D.is_point_in_polygon(point, _skill_shape(id, _skill_center(id)))
+
+func _skill_popup_rect(id: String) -> Rect2:
+	var center := _skill_center(id)
+	var x := center.x + 52.0
+	if x + 280.0 > 942.0:
+		x = center.x - 332.0
+	return Rect2(clampf(x, 100.0, 662.0), clampf(center.y - 90.0, 233.0, 344.0), 280, 210)
+
+func _skill_buy_rect(id: String) -> Rect2:
+	var box := _skill_popup_rect(id)
+	return Rect2(box.position + Vector2(14, 164), Vector2(252, 34))
+
+func _draw_skill_shape(id: String, center: Vector2, fill: Color, edge: Color, glow: float) -> void:
+	if glow > 0.0:
+		for i in range(4, 0, -1):
+			var halo := _skill_shape(id, center, 1.0 + float(i) * 0.045)
+			halo.append(halo[0])
+			draw_polyline(halo, Color(1.0, 0.70, 0.27, glow * (0.16 - float(i) * 0.025)), 3.0, true)
+	var shape := _skill_shape(id, center)
+	draw_colored_polygon(_skill_shape(id, center + Vector2(0, 4)), Color("#130e0b"))
+	draw_colored_polygon(shape, fill)
+	shape.append(shape[0])
+	draw_polyline(shape, edge, 2.0, true)
+
+func _draw_skill_icon(id: String, center: Vector2, locked: bool) -> void:
+	var c := center + Vector2(0, -5)
+	var opacity := 0.5 if locked else 1.0
+	if id in ["ring", "fortune", "rarity"]:
+		var green := Color(0.58, 0.76, 0.45, opacity)
+		for offset in [Vector2(-8,-3), Vector2(8,-3), Vector2(0,-11)]:
+			draw_circle(c + Vector2(offset), 7.0, Color("#3c5534"))
+			draw_circle(c + Vector2(offset), 5.5, green)
+		draw_line(c, c + Vector2(5, 14), green, 2.5, true)
+	elif id in ["flask", "breath"]:
+		var flame := PackedVector2Array([c + Vector2(0,-18), c + Vector2(4,-7),
+			c + Vector2(11,-11), c + Vector2(14,2), c + Vector2(8,12),
+			c + Vector2(-5,14), c + Vector2(-13,5), c + Vector2(-10,-6), c + Vector2(-4,0)])
+		draw_colored_polygon(flame, Color(0.88, 0.52, 0.24, opacity))
+		draw_circle(c + Vector2(0, 6), 5, Color(0.98, 0.78, 0.39, opacity))
+	elif id in ["watch", "capital", "abacus", "rebate", "salvage", "combo_income"]:
+		for i in range(3):
+			var coin := c + Vector2(0, 9 - i * 7)
+			draw_circle(coin, 10, Color("#76502b"))
+			draw_circle(coin, 8, Color(0.91, 0.69, 0.34, opacity))
+			draw_arc(coin, 5.5, 0, TAU, 20, Color("#9f7034"), 1.2, true)
+	else:
+		draw_circle(c, 20, Color(0.83, 0.70, 0.49, opacity))
+		draw_texture_rect(_skill_art(id), Rect2(c - Vector2(16, 16), Vector2(32, 32)), false,
+			Color(1, 1, 1, opacity))
 
 func draw_legacy_shop() -> void:
 	panel(LEGACY_PANEL, Color("#211710"), 22)
 	draw_rect(LEGACY_PANEL.grow(-5), Color("#9e7446"), false, 2.0)
-	var total := 0
-	var maximum := 0
-	for item in LEGACY_ITEMS:
-		total += mini(legacy_level(String(item.id)), int(item.max))
-		maximum += int(item.max)
-	text_at("西部传承", Vector2(94, 133), 30, Color("#f5dfac"))
-	text_at("碎片  " + str(meta_shards), Vector2(970, 125), 22, Color("#ffe092"))
-	text_at(str(total) + " / " + str(maximum), Vector2(970, 151), 15, Color("#c9b08a"))
-	draw_rect(Rect2(970, 159, 196, 5), Color("#493526"))
-	draw_rect(Rect2(970, 159, 196.0 * float(total) / maxf(1.0, float(maximum)), 5), Color("#d9ad64"))
-	var colors := [Color("#d78b68"), Color("#e1b763"), Color("#79b98e")]
-	var labels := ["战斗", "经济", "生存"]
-	for i in range(3):
-		var x := 430.0 + i * 104.0
-		draw_circle(Vector2(x, 145), 4, colors[i])
-		text_at(labels[i], Vector2(x + 12, 150), 15, colors[i])
-	for item in LEGACY_ITEMS:
-		for req in SKILL_PREREQUISITES.get(String(item.id), []):
-			_draw_skill_link(String(req.id), String(item.id), int(req.level))
-	var hovered := ""
+	text_at("技能树", Vector2(94, 125), 30, Color("#f5dfac"))
+	text_at("金币购买永久属性", Vector2(96, 151), 14, Color("#c9b08a"))
+	panel(Rect2(430, 96, 454, 76), Color("#18110d"), 10)
+	draw_rect(Rect2(430, 96, 454, 76).grow(-2), Color("#795a38"), false, 1.0)
+	draw_texture_rect(SKILL_BRANCH_ICON_SHEET, Rect2(444, 101, 250, 66), false)
+	text_center("锤子　幸运　金币　火焰", 786, 141, 16, Color("#e3c18c"))
+	text_at("金币  ¥" + str(score), Vector2(970, 125), 22, Color("#ffe092"))
+	text_at("属性跨局保留", Vector2(970, 151), 15, Color("#c9b08a"))
+	draw_line(Vector2(94, 169), Vector2(1184, 169), Color("#795a38"), 1.0)
+	var colors := [Color("#79b98e"), Color("#e5bc63"), Color("#d78b68"), Color("#73afc9"), Color("#b49adb")]
+	for x in range(100, 944, 20):
+		for y in range(185, 560, 20):
+			draw_circle(Vector2(x, y), 1.0, Color("#725338", 0.35))
+	var origin := Vector2(510, 365)
+	for branch in range(SkillTreeV2.BRANCH_NODES.size()):
+		var root := String(SkillTreeV2.BRANCH_NODES[branch][0])
+		var end := _skill_center(root)
+		draw_line(origin, end, Color("#17100c"), 8.0, true)
+		draw_line(origin, end, Color("#d69a4a", 0.85), 3.0, true)
 	for item in LEGACY_ITEMS:
 		var id := String(item.id)
-		var rect := _skill_node_rect(id)
+		for req in SKILL_PREREQUISITES.get(id, []):
+			_draw_skill_link(String(req.id), id, int(req.level))
+	_draw_skill_shape("force", origin, Color("#775022"), Color("#ffcc72"), 1.0)
+	text_center("核心", origin.x, origin.y + 5, 14, Color("#ffe0a1"))
+	var mouse := get_local_mouse_position()
+	for item in LEGACY_ITEMS:
+		var id := String(item.id)
+		var center := _skill_center(id)
 		var lv := legacy_level(id)
 		var cost := legacy_next_cost(id)
-		var full := lv >= int(item.max)
-		var locked := cost < 0 and not full
-		var edge: Color = colors[SkillTreeV2.route(id)]
-		var hover := rect.has_point(get_local_mouse_position())
-		if hover:
-			hovered = id
-		var ink := edge.darkened(0.45) if locked else edge
-		var face := rect.grow(2) if hover else rect
-		panel(face, Color("#4a3322") if hover else Color("#30231a"), 7)
-		draw_rect(face.grow(-2), ink, false, 2.0)
-		draw_rect(face.grow(-5), ink.darkened(0.45), false, 1.0)
-		var art := Rect2(rect.position + Vector2(9, 9), Vector2(62, 64))
-		draw_rect(art, Color("#a38e6b") if locked else Color("#d8c39a"))
-		draw_rect(art.grow(-3), Color("#806342"), false, 1.0)
-		var texture: Texture2D = SKILL_CARD_ART[id]
-		draw_texture_rect(texture, art.grow(-7), false, Color(1, 1, 1, 0.55) if locked else Color.WHITE)
-		text_fit_center(String(item.name), rect.position.x + 132, rect.position.y + 28, 17, 112, Color("#f1dfbd"))
+		var locked := lv == 0 and cost < 0
+		var owned := lv > 0
+		var hover := _skill_hit(id, mouse)
+		var fill := Color("#251c16") if locked else Color("#53371f")
+		var edge := Color("#574435") if locked else Color("#d89349")
+		if owned:
+			fill = Color("#79501f")
+			edge = Color("#ffcf6b")
+		if hover or selected_skill == id:
+			edge = edge.lightened(0.18)
+		_draw_skill_shape(id, center, fill, edge, 0.0 if locked else (1.0 if owned else 0.45))
+		draw_set_transform(center, 0.0, Vector2.ONE * 0.68)
+		_draw_skill_icon(id, Vector2.ZERO, locked)
+		draw_set_transform(Vector2.ZERO)
 		for i in range(int(item.max)):
-			var dot := rect.position + Vector2(88 + i * 15, 46)
-			draw_circle(dot, 4, ink if i < lv else Color("#594534"))
-			draw_arc(dot, 4, 0, TAU, 16, ink, 1.0, true)
-		var status := "满级" if full else ("锁定" if locked else "◆ " + str(cost))
-		text_at(status, rect.position + Vector2(85, 69), 14, ink if full or (not locked and meta_shards >= cost) else Color("#a28b73"))
-		if skill_flash_id == id and Time.get_ticks_msec() < skill_feedback_until:
-			var alpha := clampf(float(skill_feedback_until - Time.get_ticks_msec()) / 1800.0, 0.0, 1.0)
-			draw_rect(face.grow(3), Color(1.0, 0.82, 0.42, alpha), false, 3.0)
+			var dot := center + Vector2((float(i) - (float(item.max) - 1.0) * 0.5) * 7.0, 18)
+			draw_circle(dot, 2.1, Color("#ffd076") if i < lv else Color("#6c5137"))
+		text_fit_center(String(item.name), center.x, center.y + 36, 13, 100, Color("#927e69") if locked else Color("#ead4b2"))
+		var branch := SkillTreeV2.route(id)
+		if id == String(SkillTreeV2.BRANCH_NODES[branch][0]):
+			text_center(String(SkillTreeV2.BRANCH_NAMES[branch]), center.x, center.y - 33, 15, colors[branch])
 	panel(Rect2(960, 184, 224, 376), Color("#18110d"), 9)
-	if hovered == "":
-		text_center("传承档案", 1072, 247, 23, Color("#d8bd8a"))
-		text_center("悬停查看技能", 1072, 290, 16, Color("#a58e72"))
-	else:
-		for item in LEGACY_ITEMS:
-			if String(item.id) != hovered:
-				continue
-			var edge: Color = colors[SkillTreeV2.route(hovered)]
-			draw_rect(Rect2(1036, 201, 72, 72), Color("#d8c39a"))
-			var texture: Texture2D = SKILL_CARD_ART[hovered]
-			draw_texture_rect(texture, Rect2(1044, 209, 56, 56), false)
-			text_fit_center(String(item.name), 1072, 303, 22, 204, edge)
-			text_wrap_center(String(item.desc), 1072, 334, 16, 196, Color("#f1dfbd"))
-			var y := 397
-			for req in SKILL_PREREQUISITES.get(hovered, []):
-				for parent in LEGACY_ITEMS:
-					if String(parent.id) == String(req.id):
-						var met := legacy_level(String(req.id)) >= int(req.level)
-						text_fit_center(String(parent.name) + " " + str(legacy_level(String(req.id))) + "/" + str(req.level), 1072, y, 14, 196, Color("#9cbd83") if met else Color("#d78b68"))
-						y += 24
-			text_center("下一局生效" if hovered in ["watch", "capital"] else "即时生效", 1072, 487, 14, Color("#a58e72"))
-			var cost := legacy_next_cost(hovered)
-			var full := legacy_level(hovered) >= int(item.max)
-			text_center("已满级" if full else ("前置未满足" if cost < 0 else ("点击升级" if meta_shards >= cost else "碎片不足")), 1072, 529, 17, edge)
+	text_center("技能详情", 1072, 236, 22, Color("#e5bc63"))
+	text_wrap_center("中央向五系展开", 1072, 275, 16, 190, Color("#c9b08a"))
+	for i in range(SkillTreeV2.BRANCH_NAMES.size()):
+		var col := i % 2
+		var row := int(i / 2)
+		var p := Vector2(982 + col * 92, 301 + row * 20)
+		draw_circle(p, 4, colors[i])
+		text_at(String(SkillTreeV2.BRANCH_NAMES[i]), p + Vector2(10, 5), 14, colors[i])
+	draw_circle(Vector2(986, 369), 5, Color("#574435"))
+	text_at("未解锁", Vector2(1000, 375), 15, Color("#a28b73"))
+	draw_circle(Vector2(986, 406), 5, Color("#d89349"))
+	text_at("可购买", Vector2(1000, 412), 15, Color("#e5b579"))
+	draw_circle(Vector2(986, 443), 5, Color("#ffcf6b"))
+	text_at("已购买", Vector2(1000, 449), 15, Color("#ffcf6b"))
+	if selected_skill != "":
+		_draw_skill_popup(selected_skill)
 	if Time.get_ticks_msec() < skill_feedback_until:
 		text_center(skill_feedback, 640, 580, 17, Color("#ffe092"))
 	else:
-		text_center("悬停查看 · 点击升级", 640, 580, 15, Color("#c9a789"))
+		text_center("点击节点查看详情", 640, 580, 15, Color("#c9a789"))
 	button(LEGACY_CLOSE_RECT, "关闭")
 
+func _draw_skill_popup(id: String) -> void:
+	for item in LEGACY_ITEMS:
+		if String(item.id) != id:
+			continue
+		var box := _skill_popup_rect(id)
+		panel(Rect2(box.position + Vector2(0, 5), box.size), Color(0.03, 0.02, 0.01, 0.65), 12)
+		panel(box, Color(0.12, 0.08, 0.05, 0.97), 12)
+		draw_rect(box.grow(-2), Color("#ad7940"), false, 1.5)
+		var p := box.position
+		text_at(String(item.name), p + Vector2(15, 29), 20, Color("#f5d49b"))
+		text_at("×", p + Vector2(252, 28), 20, Color("#c9a789"))
+		text_wrap_center(String(item.desc), box.get_center().x, p.y + 58, 15, 250, Color("#e8d5b7"))
+		var lv := legacy_level(id)
+		var cost := legacy_next_cost(id)
+		var full := lv >= int(item.max)
+		text_at("属性加成  " + SkillTreeV2.bonus_preview(id, lv, full),
+			p + Vector2(15, 112), 15, Color("#d9bd8c"))
+		var price := "已满级" if full else ("前置未满足" if cost < 0 else "购买价格  ¥" + str(cost))
+		text_at(price, p + Vector2(15, 141), 16, Color("#ffd17c"))
+		var buy := _skill_buy_rect(id)
+		if cost >= 0 and score >= cost:
+			button(buy, "购买属性")
+		else:
+			panel(buy, Color("#38291e"), 6)
+			text_center("已满级" if full else ("未解锁" if cost < 0 else "金币不足"), buy.get_center().x, buy.position.y + 23, 15, Color("#a28b73"))
+		return
 
 func legacy_shop_click(p: Vector2) -> void:
-	for item in LEGACY_ITEMS:
-		var id := String(item.id)
-		if _skill_node_rect(id).has_point(p):
-			var cost := legacy_next_cost(id)
-			skill_flash_id = ""
-			if legacy_buy(id):
-				skill_flash_id = id
-				skill_feedback = "已升级：" + String(item.name) + " Lv." + str(legacy_level(id))
-			elif legacy_level(id) >= int(item.max):
-				skill_feedback = "该技能已满级"
-			elif cost < 0:
-				skill_feedback = "尚未满足前置条件"
-			else:
-				skill_feedback = "碎片不足，还差 " + str(cost - meta_shards)
-			skill_feedback_until = Time.get_ticks_msec() + 1800
+	if selected_skill != "":
+		var box := _skill_popup_rect(selected_skill)
+		if box.has_point(p):
+			if p.x >= box.end.x - 36 and p.y <= box.position.y + 38:
+				selected_skill = ""
+			elif _skill_buy_rect(selected_skill).has_point(p):
+				var id := selected_skill
+				var cost := legacy_next_cost(id)
+				if legacy_buy(id):
+					skill_flash_id = id
+					skill_feedback = "属性已购买 · Lv." + str(legacy_level(id))
+					skill_feedback_until = Time.get_ticks_msec() + 1800
+				elif cost >= 0:
+					skill_feedback = "金币不足，还差 ¥" + str(cost - score)
+					skill_feedback_until = Time.get_ticks_msec() + 1800
 			queue_redraw()
 			return
+	for item in LEGACY_ITEMS:
+		var id := String(item.id)
+		if _skill_hit(id, p):
+			selected_skill = id
+			queue_redraw()
+			return
+	selected_skill = ""
 	if LEGACY_CLOSE_RECT.has_point(p):
 		shop_open = false
 		sync_cursor()
