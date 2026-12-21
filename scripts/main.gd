@@ -126,6 +126,10 @@ var cooldown := 0.0
 var impact_timer := 0.0
 var impact_position := Vector2.ZERO
 var impact_broken := false
+var impact_style := "" # 命中专属特效：shock 蓝白电光 / golden 金色爆发（空 = 普通铁圈）
+var impact_style_t := 0.0 # 专属特效剩余寿命
+var impact_style_life := 0.0 # 专属特效总寿命：用来算进度
+var fx_particles: Array[Dictionary] = [] # 命中迸射的火花/碎光
 var charging := false # 左键按住中
 var charge_t := 0.0 # 已经蓄了多久
 var charge_time := 1.0 # 重力锤：蓄满所需时间（锤子数据注入）
@@ -270,6 +274,7 @@ var skill_feedback_until := 0
 var meta_shop: Dictionary = {} # 饰品 id → 已买等级
 var shop_open := false # 技能树面板开着时：整局暂停、输入只认商店
 var shop # 局内道具商店（锤子/技能/背包/快捷栏）：独立子节点，挂在最上层自绘
+var item_system # 道具背包与限时效果全局管理器（ItemSystem 节点）
 var base_stamina_max := 100.0
 var stamina := 100.0
 var stamina_flash := 0.0
@@ -316,6 +321,7 @@ func _ready() -> void:
 	shop = ItemShopScript.new()
 	add_child(shop) # 最后挂上：商店/背包/快捷栏 HUD 要画在其他界面之上
 	shop.setup(self)
+	item_system = get_node_or_null("ItemSystem") # 道具背包与限时效果：独立于商店界面常驻
 	load_meta()
 	bills_fx.setup(bill_data)
 	bills_fx.collection_triggered.connect(_on_collection_triggered)
@@ -1131,6 +1137,9 @@ func sync_cursor() -> void:
 	hide = hide and not (wheel != null and wheel.is_open()) # 转盘弹窗里得看得见箭头
 	hide = hide and not (day_events != null and day_events.is_open()) # 小游戏弹窗同理：全靠点击，藏箭头就没法玩了
 	hide = hide and not (shop != null and shop.is_open()) # 道具商店/背包也一样：拖拽全靠箭头
+	hide = hide and not (item_system != null and item_system.is_modal()) # 延期印章选账单：要看得见箭头才点得到
+	var shop_ui := get_node_or_null("ShopLayer")
+	hide = hide and not (shop_ui != null and shop_ui.has_method("is_panel_open") and bool(shop_ui.call("is_panel_open"))) # 道具商店/我的背包面板：鼠标要能点货架与格子
 	hide = hide and not shop_open # 技能树也能在游玩中打开，别藏箭头（否则面板盖住锤子就没指针了）
 	hide = hide and gamble_state != "bet" # 下注面板要普通箭头拖滑条：锤子画在面板下方会被盖住
 	if hide == cursor_hidden:
@@ -1276,7 +1285,7 @@ func update_pig_motion(pig: Dictionary, delta: float, hammer_at: Vector2) -> voi
 		if pig.wander_t <= 0.0: # 随机换向：快猪换得勤（更活蹦乱跳），慢猪懒得动
 			pig.wander_t = randf_range(0.8, 2.4) / maxf(float(pig.type.get("speed", 1.0)), 0.4)
 			pig.velocity = random_pig_velocity(pig.type)
-	pig.position += pig.velocity * delta * wheel_speed_mul() * (shop.speed_mul() if shop != null else 1.0)
+	pig.position += pig.velocity * delta * wheel_speed_mul() * (shop.speed_mul() if shop != null else 1.0) * (item_system.speed_mul() if item_system != null else 1.0)
 	# 走路弹跳：相位随位移推进（每 40px 一步、蹦一下），速度越快蹦得越快
 	pig.hop_phase = fmod(float(pig.get("hop_phase", 0.0)) + pig.velocity.length() * delta / 40.0 * PI, TAU)
 	if absf(pig.velocity.x) > 4.0: # 近乎竖直走时别乱翻朝向
@@ -1519,6 +1528,10 @@ func reset_game() -> void:
 	hit_stop = 0.0
 	shake = 0.0
 	impact_timer = 0.0
+	impact_style = ""
+	impact_style_t = 0.0
+	impact_style_life = 0.0
+	fx_particles.clear()
 	shake_x = 0.0
 	shake_y = 0.0
 	dodgers.clear()
@@ -1570,6 +1583,9 @@ func reset_game() -> void:
 	build.reset() # 新局：本局构筑卡全部清空
 	if shop != null:
 		shop.reset_run() # 新局：已买锤子/技能/快捷栏全部清回初始（商店是局内资源）
+	var shop_layer := get_node_or_null("ShopLayer")
+	if shop_layer != null and shop_layer.has_method("reset_purchases"):
+		shop_layer.reset_purchases() # 新局：道具商店介绍卡里已购的技能锤一并清空
 	day_events.reset_run() # 新局：里程碑日程重排，排队事件清空
 	escape.reset_run() # 逃跑场面复位（防结算瞬间残留在 intro/run 态）
 	queue_redraw()
@@ -1588,6 +1604,8 @@ func _process(delta: float) -> void:
 		# 编辑器热重载不会重跑 _ready()；运行中的窗口也要能补建新加入的 3D 锤子视口。
 		hammer3d = Hammer3DScript.new()
 		add_child(hammer3d)
+		if item_system != null:
+			item_system.apply_equipped_hand() # 已装备的锤子要在补建后补换模型
 	if coin3d_gold == null and not DisplayServer.get_name().contains("headless"):
 		coin3d_gold = Coin3DScript.new()
 		coin3d_gold.variant = "gold"
@@ -1626,7 +1644,7 @@ func _process(delta: float) -> void:
 		update_coin_flights(delta) # 最后一锤的金币仍要飞完并落到账堆
 		queue_redraw()
 		return
-	if bill_open or bill_notice_open or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()): # 账单/构筑/小游戏/商店都是模态界面
+	if bill_open or bill_notice_open or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()) or (item_system != null and item_system.is_modal()): # 账单/构筑/小游戏/商店/延期选账单都是模态界面
 		queue_redraw()
 		return
 	if shop != null:
@@ -1684,6 +1702,7 @@ func _process(delta: float) -> void:
 		charge_t = minf(CHARGE_MAX * 1.4, charge_t + delta)
 	swing = maxf(0.0, swing - delta)
 	impact_timer = maxf(0.0, impact_timer - delta)
+	_update_strike_fx(delta)
 	bonus_timer = maxf(0.0, bonus_timer - delta)
 	collection_flash = maxf(0.0, collection_flash - delta)
 	# 停电暗化渐入渐出（0.6 秒），不要闪
@@ -1810,6 +1829,8 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if paid_stamp_elapsed >= 0.0:
 		return # 印章落下期间锁住输入，避免跳过缴费反馈
+	if item_system != null and item_system.is_modal():
+		return # 延期印章正在选账单：点击/按键由 ItemSystem 自己处理
 	# 序幕期间一切游戏内模态都不许抢输入：否则开局资金恰好够赌局门槛时，
 	# bet 态会吞掉序幕页的点击，玩家点「敲开第一只」毫无反应（F5 复现过）。
 	# 加 not intro_open 守卫，让点击落到下面的 intro_open 分支。
@@ -2413,7 +2434,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 		return
 	hammer_position = point - AIM_OFFSET # 锤头悬在命中点的右上（AIM_OFFSET 的反方向）
 	swing = 0.48
-	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 本局卡牌与永久腕力训练相乘
+	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) * (shop.hammer_cooldown_mul() if shop != null else 1.0) # 本局卡牌与永久腕力训练相乘；背包装备的锤子再乘自身挥锤间隔
 	stamina -= cost
 	if fate:
 		start_gamble() # 特殊金币是可砸目标：正常扣体力并播放真实挥锤动作
@@ -2484,6 +2505,7 @@ func strike(point: Vector2, power := 1.0) -> void:
 			impact_position = point
 			impact_timer = 0.18
 			impact_broken = pig.hp <= 0
+			_begin_strike_fx(hammer_id, point)
 			shake = maxf(shake, 0.22) # 命中震动增强：0.065 → 0.22
 			hit_stop = maxf(hit_stop, float(settings.get("hit_stop_hit", 0.06))) # 顿帧：不管碎没碎，手感都在
 			if not impact_broken:
@@ -3322,6 +3344,58 @@ func spawn_hit_shards(center: Vector2, tint := "") -> void:
 			"life": randf_range(0.5, 0.8), "coin": false, "tint": tint,
 			"size": shard_size, "spin": randf_range(0.0, TAU), "spin_speed": randf_range(3.0, 7.0)})
 		particles[particles.size() - 1].merge(shard_data)
+
+
+## 锤子专属命中特效：电击锤走蓝白电弧，黄金锤走金色爆发闪光。
+## 特效只在命中那一刻启动，普通锤保持原来的金色扩散圈。
+func _begin_strike_fx(hammer_id: String, point: Vector2) -> void:
+	impact_style = ""
+	impact_style_t = 0.0
+	impact_style_life = 0.0
+	fx_particles.clear()
+	if hammer_id == "shock":
+		impact_style = "shock"
+		impact_style_life = 0.46
+		impact_style_t = impact_style_life
+		shake = maxf(shake, 0.26) # 电流抽搐般的短促震动
+		for i in range(16):
+			var dir := Vector2.RIGHT.rotated(randf() * TAU)
+			var speed := randf_range(130.0, 330.0)
+			fx_particles.append({"position": point + dir * randf_range(0.0, 10.0),
+				"velocity": dir * speed, "life": randf_range(0.16, 0.34), "life0": 0.34,
+				"color": Color("#cdeeff") if i % 3 else Color("#f2fbff"),
+				"size": randf_range(1.2, 2.3), "gravity": 0.0})
+	elif hammer_id == "golden":
+		impact_style = "golden"
+		impact_style_life = 0.55
+		impact_style_t = impact_style_life
+		shake = maxf(shake, 0.3) # 重击感：抖得比电击锤更狠
+		hit_stop = maxf(hit_stop, 0.08)
+		for i in range(28):
+			var dir := Vector2.RIGHT.rotated(randf() * TAU + 0.2)
+			var speed := randf_range(150.0, 470.0)
+			fx_particles.append({"position": point,
+				"velocity": dir * speed, "life": randf_range(0.3, 0.62), "life0": 0.62,
+				"color": Color("#ffd76a") if i % 3 else Color("#fff6c9"),
+				"size": randf_range(1.6, 3.2), "gravity": 640.0})
+
+
+func _update_strike_fx(delta: float) -> void:
+	if impact_style_t > 0.0:
+		impact_style_t = maxf(0.0, impact_style_t - delta)
+		if impact_style_t <= 0.0:
+			impact_style = ""
+	for i in range(fx_particles.size() - 1, -1, -1):
+		var p: Dictionary = fx_particles[i]
+		p.life = float(p.life) - delta
+		if float(p.life) <= 0.0:
+			fx_particles.remove_at(i)
+			continue
+		var vel: Vector2 = p.velocity
+		vel.y += float(p.get("gravity", 0.0)) * delta
+		vel *= 1.0 - minf(0.9, 2.6 * delta) # 空气阻力：火花先炸开再慢下来
+		p.velocity = vel
+		p.position = Vector2(p.position) + vel * delta
 
 
 func text_at(value: String, pos: Vector2, size: int, color := Color("#f4e0b8")) -> void:
@@ -4666,6 +4740,94 @@ func update_hammer_lean(delta: float) -> void:
 	hammer_lean = lerpf(hammer_lean, clampf(mvx * 0.0006, -0.35, 0.35), minf(1.0, delta * 10.0))
 	hammer_lean_prev = hammer_position
 
+## 锤子专属命中特效绘制：电击锤的蓝白电弧 / 黄金锤的金色爆发。
+## 电弧每帧重新随机折线 —— 不缓存路径，抖动本身就是"电流"的观感。
+func _draw_strike_fx() -> void:
+	if impact_style_t <= 0.0:
+		return
+	var t: float = clampf(1.0 - impact_style_t / maxf(0.001, impact_style_life), 0.0, 1.0)
+	if impact_style == "shock":
+		_draw_shock_fx(impact_position, t)
+	elif impact_style == "golden":
+		_draw_gold_fx(impact_position, t)
+	for p in fx_particles:
+		var k: float = clampf(float(p.life) / maxf(0.001, float(p.get("life0", 0.4))), 0.0, 1.0)
+		var col: Color = p.color
+		col.a = k
+		var pos: Vector2 = p.position
+		var vel: Vector2 = p.velocity
+		var size := float(p.get("size", 2.0)) * (0.55 + 0.45 * k)
+		if vel.length() > 8.0: # 顺着速度拖一条短尾，火花才像"迸"出去的
+			draw_line(pos, pos - vel.normalized() * size * 3.0, col, maxf(1.0, size * 0.7), true)
+		draw_circle(pos, size, col)
+
+
+func _draw_shock_fx(center: Vector2, t: float) -> void:
+	# 淡蓝辉光：命中瞬间最亮，随后快速收掉，避免变成一团糊
+	var fade := 1.0 - t
+	var ea := pow(fade, 0.6) # 电弧衰减比辉光慢：电流的"刺"要留到最后
+	if glow_tex != null:
+		var gs := 120.0 + 130.0 * t
+		draw_texture_rect(glow_tex, Rect2(center.x - gs * 0.5, center.y - gs * 0.5, gs, gs), false,
+			Color(0.42, 0.76, 1.0, 0.6 * fade * fade))
+	# 内圈电光：蓝白核心
+	draw_circle(center, 8.0 + 16.0 * t, Color(0.55, 0.85, 1.0, 0.35 * fade))
+	draw_circle(center, 4.0 + 7.0 * t, Color(0.92, 0.98, 1.0, 0.85 * fade))
+	# 电弧：7 条主弧从落点向外劈，带分叉；每帧抖动
+	for i in range(7):
+		var dir := Vector2.RIGHT.rotated(TAU * float(i) / 7.0 + randf_range(-0.18, 0.18))
+		var length := randf_range(34.0, 64.0) * (0.75 + 0.5 * fade)
+		var pts: Array[Vector2] = [center + dir * 3.0]
+		var steps := 4
+		for s in range(steps):
+			var k := float(s + 1) / float(steps)
+			var perp := dir.orthogonal()
+			pts.append(center + dir * length * k + perp * randf_range(-10.0, 10.0))
+		pts.append(center + dir * length)
+		for s in range(pts.size() - 1):
+			draw_line(pts[s], pts[s + 1], Color(0.32, 0.68, 1.0, 0.45 * ea), 5.0) # 外层蓝晕
+			draw_line(pts[s], pts[s + 1], Color(0.88, 0.97, 1.0, 0.95 * ea), 2.0) # 内层白芯
+		if i % 2 == 0: # 分叉小弧
+			var tip: Vector2 = pts[pts.size() - 2]
+			var fork := tip + dir.orthogonal() * randf_range(-22.0, 22.0) + dir * randf_range(8.0, 24.0)
+			draw_line(tip, fork, Color(0.8, 0.94, 1.0, 0.7 * ea), 1.6, true)
+	# 冲击波环：淡蓝一圈扩散
+	draw_arc(center, 10.0 + 56.0 * t, 0.0, TAU, 40,
+		Color(0.6, 0.88, 1.0, 0.75 * fade), 2.5 * fade + 0.8, true)
+
+
+func _draw_gold_fx(center: Vector2, t: float) -> void:
+	# 强光：只占前 1/3 寿命，短促刺眼，重击的"亮度"全靠这一下
+	var flash := maxf(0.0, 1.0 - t * 2.6)
+	if glow_tex != null:
+		var gs := 220.0 + 280.0 * t
+		draw_texture_rect(glow_tex, Rect2(center.x - gs * 0.5, center.y - gs * 0.5, gs, gs), false,
+			Color(1.0, 0.8, 0.34, 0.95 * flash * flash + 0.22 * (1.0 - t)))
+	if flash > 0.0:
+		# 整屏极短的暖金压光：这一帧"晃眼"才是重击的实感
+		draw_rect(Rect2(0.0, 0.0, 1280.0, 800.0), Color(1.0, 0.86, 0.46, 0.14 * flash * flash))
+		draw_circle(center, 32.0 + 56.0 * (1.0 - flash), Color(1.0, 0.92, 0.55, 0.55 * flash))
+		draw_circle(center, 15.0 + 26.0 * (1.0 - flash), Color(1.0, 1.0, 0.9, 0.9 * flash))
+	var fade := pow(1.0 - t, 0.75)
+	# 四芒星束：命中瞬间的锐利高光，比粒子更早退场
+	var star := maxf(0.0, 1.0 - t * 4.0)
+	if star > 0.0:
+		for i in range(4):
+			var dir := Vector2.RIGHT.rotated(TAU * float(i) / 4.0 + 0.4)
+			draw_line(center, center + dir * (46.0 + 62.0 * star),
+				Color(1.0, 0.98, 0.86, 0.9 * star), 4.0 * star + 1.0)
+	# 放射金星：从锤头边缘往外炸，长短交错；内半径递增避免缩成一圈齿轮
+	var inner := 22.0 + 46.0 * t
+	for i in range(12):
+		var dir := Vector2.RIGHT.rotated(TAU * float(i) / 12.0 + 0.2)
+		var outer := inner + (58.0 if i % 2 == 0 else 30.0) * (0.45 + 0.9 * (1.0 - t))
+		draw_line(center + dir * inner, center + dir * outer,
+			Color(1.0, 0.86, 0.4, fade), 3.6 if i % 2 == 0 else 1.8)
+	# 金色冲击波环
+	var r := 18.0 + 76.0 * t
+	draw_arc(center, r, 0.0, TAU, 44, Color(1.0, 0.84, 0.42, 0.85 * (1.0 - t)), 3.2 * (1.0 - t) + 1.0, true)
+
+
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
 	var swing_progress := clampf(1.0 - swing / 0.48, 0.0, 1.0)
@@ -4684,7 +4846,7 @@ func draw_hammer() -> void:
 	var angle := hammer_lean - 0.36 * sin(rebound * PI)
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
 	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch
-	if impact_timer > 0.0:
+	if impact_timer > 0.0 and impact_style == "":
 		var progress := 1.0 - impact_timer / 0.18
 		var radius := lerpf(9.0, 48.0 if impact_broken else 30.0, progress)
 		var color := Color(1.0, 0.85, 0.48, (1.0 - progress) * 0.85)
@@ -4692,6 +4854,7 @@ func draw_hammer() -> void:
 		for i in range(6):
 			var direction := Vector2.RIGHT.rotated(float(i) * TAU / 6.0 + 0.2)
 			draw_line(impact_position + direction * radius * 0.6, impact_position + direction * (radius + 9.0), color, 2.0, true)
+	_draw_strike_fx()
 	if over:
 		pivot += Vector2(58, 46)
 	if SHOW_HAND:

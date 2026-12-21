@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dllnvtx8enaso"
 path.s3tc="res://.godot/imported/energy_drink_metallic_roughness.webp-91f13e5ebb51ae75ae65a947514eda55.s3tc.ctex"
+path.etc2="res://.godot/imported/energy_drink_metallic_roughness.webp-91f13e5ebb51ae75ae65a947514eda55.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://models/skill_items/energy_drink_metallic_roughness.webp"
-dest_files=["res://.godot/imported/energy_drink_metallic_roughness.webp-91f13e5ebb51ae75ae65a947514eda55.s3tc.ctex"]
+dest_files=["res://.godot/imported/energy_drink_metallic_roughness.webp-91f13e5ebb51ae75ae65a947514eda55.s3tc.ctex", "res://.godot/imported/energy_drink_metallic_roughness.webp-91f13e5ebb51ae75ae65a947514eda55.etc2.ctex"]
 
 [params]
 

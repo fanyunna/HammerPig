@@ -16,6 +16,13 @@ static var grip_yaw_deg := -25.0 # 头在右上、臂伸左下，对齐原作构
 static var grip_pitch_deg := -55.0 # 待机：锤头翘起在上方（3/4 视角）；砸击时由 main.gd 驱动 yaw/roll 完成挥砸
 static var grip_roll_deg := 0.0 # 屏面内绕纵轴的旋转：砸击末端把圆打击面转到贴桌朝向
 
+## 背包里装备不同锤子时切换的「手 + 锤」一体模型（与 hammer_grip.glb 同一套朝向/尺度约定）
+const GOLDEN_ALBEDO := Color(0.85, 0.65, 0.3)
+const GOLDEN_METALLIC := 0.3
+const GOLDEN_ROUGHNESS := 0.4
+var _grip_model: Node3D
+var _grip_path := ""
+
 
 func _pose_fist(skel: Skeleton3D) -> void:
 	## 把解剖手骨架掰成攥柄拳：掌指→近节→中节→远节 逐节递增弯。
@@ -140,22 +147,65 @@ func _build() -> void:
 	_build_human_hand(hammer)
 
 
-func _build_grip_asset() -> void:
-	## 一体资产：Blender 建的"羊角锤+握拳"，已在模型空间摆成俯视朝向，贴图为烘焙 AO。
-	var scene: PackedScene = load(GRIP_ASSET)
+func _build_grip_asset(path := GRIP_ASSET) -> void:
+	## 一体资产：Blender 建的"手 + 锤"，已在模型空间摆成俯视朝向。
+	## 同一套 holder 变换下可换装不同锤子的 hand.glb（背包装备时调用 set_hand_model）。
+	if _holder == null:
+		_holder = Node3D.new()
+		_holder.name = "GripHolder"
+		_holder.scale = Vector3.ONE * grip_scale
+		# Blender 俯视平面（XY）导出为 glTF 的 XZ 平面，正好与游戏俯视相机（屏幕右=+X，屏幕上=-Z）对齐
+		_holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, grip_roll_deg)
+		add_child(_holder)
+	var scene: PackedScene = load(path)
 	if scene == null:
-		push_warning("握锤资产缺失：" + GRIP_ASSET)
+		push_warning("握锤资产缺失：" + path)
 		return
+	if is_instance_valid(_grip_model):
+		_grip_model.visible = false
+		_grip_model.queue_free()
+		_grip_model = null
 	var grip := scene.instantiate() as Node3D
+	if grip == null:
+		return
 	grip.name = "GripAsset"
-	var holder := Node3D.new()
-	_holder = holder
-	holder.name = "GripHolder"
-	holder.scale = Vector3.ONE * grip_scale
-	# Blender 俯视平面（XY）导出为 glTF 的 XZ 平面，正好与游戏俯视相机（屏幕右=+X，屏幕上=-Z）对齐
-	holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, grip_roll_deg)
-	add_child(holder)
-	holder.add_child(grip)
+	_holder.add_child(grip)
+	_grip_model = grip
+	_grip_path = path
+	if path.contains("golden"):
+		_tune_golden(grip)
+
+
+## 切换手持锤模型：path 传空字符串则恢复默认握锤资产
+func set_hand_model(path: String) -> void:
+	var target := path if path != "" else GRIP_ASSET
+	if target == _grip_path and is_instance_valid(_grip_model):
+		return
+	if not ResourceLoader.exists(target):
+		push_warning("握锤资产不存在：" + target)
+		return
+	if _holder == null and not use_grip_asset:
+		return
+	_build_grip_asset(target)
+
+
+## 黄金锤模型本身是无贴图白模：直接给金色底色 + 适中金属度，避免在无反射场景里发灰发黑
+func _tune_golden(root: Node) -> void:
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(i)
+			var tuned: StandardMaterial3D
+			if mat is StandardMaterial3D:
+				tuned = (mat as StandardMaterial3D).duplicate()
+			else:
+				tuned = StandardMaterial3D.new()
+			tuned.albedo_color = GOLDEN_ALBEDO
+			tuned.metallic = GOLDEN_METALLIC
+			tuned.roughness = GOLDEN_ROUGHNESS
+			mi.set_surface_override_material(i, tuned)
 
 var _holder: Node3D
 
