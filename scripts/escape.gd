@@ -162,22 +162,30 @@ func _spawn_obstacle() -> void:
 ## ---------- 输入：main._unhandled_input 的 challenge 分支转发 ----------
 func handle_click(point: Vector2) -> void:
 	if state == "intro":
+		Sound.play("click") # 跳过开场演出
 		intro_t = INTRO_TIME # 点一下跳过演出
 		return
 	if state != "run":
 		return
+	Sound.play("click", 0.9, 0.35) # 点到哪就跑到哪：轻响表示换了高度
 	target_y = clampf(point.y, _y_min(), _y_max()) # 点到哪就跑到哪一级高度
 
 func handle_key(keycode: int) -> void:
-	if state == "intro" and (keycode == KEY_SPACE or keycode == KEY_ENTER):
-		intro_t = INTRO_TIME
+	if state == "intro":
+		if keycode == KEY_SPACE or keycode == KEY_ENTER:
+			Sound.play("click", 0.95, 0.6)
+			intro_t = INTRO_TIME
+		else:
+			Sound.play("click", 0.85, 0.3) # 开场演出里其余按键：轻响
 		return
 	if state != "run":
 		return
 	if keycode == KEY_UP or keycode == KEY_W:
 		target_y = clampf(target_y - KEY_STEP, _y_min(), _y_max())
+		Sound.play("click", 0.95, 0.4)
 	elif keycode == KEY_DOWN or keycode == KEY_S:
 		target_y = clampf(target_y + KEY_STEP, _y_min(), _y_max())
+		Sound.play("click", 0.95, 0.4)
 
 ## 鼠标自由上下跑：鼠标"真的动了"才抢控制权（否则按键挪一格会被下一帧的鼠标位置盖回去）
 ## 鼠标停在界面按钮/账本上时不接管：人不会因为点了个按钮就往上飞

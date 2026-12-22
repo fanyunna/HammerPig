@@ -82,6 +82,7 @@ func _on_panel_input(event: InputEvent) -> void:
 			if (entry["rect"] as Rect2).has_point(mp):
 				_open_detail(String(entry["id"]))
 				return
+		Sound.play("click", 0.85, 0.3) # 点在货架空白处：轻响
 
 
 func _open_detail(id: String) -> void:
@@ -91,6 +92,7 @@ func _open_detail(id: String) -> void:
 	if layer != null and layer.has_method("open_detail"):
 		if _tooltip != null:
 			_tooltip.visible = false
+		Sound.play("card", 1.06, 0.85) # 介绍卡弹出
 		layer.call("open_detail", id)
 
 
@@ -589,17 +591,21 @@ func _process(_delta: float) -> void:
 
 func open_panel() -> void:
 	panel.visible = true
+	Sound.play("page", 1.2, 0.6) # 图鉴翻开
 	_refresh_states() # 解锁状态可能在商店里变过，每次打开重新同步
 	_sync_main_cursor()
 
 
 func close_panel() -> void:
+	var was_open: bool = panel.visible
 	panel.visible = false
 	if _tooltip != null:
 		_tooltip.visible = false
 	# 主场景的 pigdex_open 也要跟着落下去，否则 G/Esc 会被判成「图鉴还开着」
 	if _main != null and bool(_main.get("pigdex_open")):
 		_main.set("pigdex_open", false)
+	if was_open:
+		Sound.play("click")
 	_sync_main_cursor()
 
 

@@ -344,6 +344,7 @@ func _rebuild_stamp_rows() -> void:
 
 func _apply_stamp(bill: Dictionary) -> void:
 	if find_skill_item("rubber_stamp").is_empty():
+		Sound.play("click", 0.9, 0.5)
 		_close_stamp_mode()
 		return
 	bill["due_day"] = int(bill.get("due_day", int(host.get("game_day")))) + STAMP_DAYS
@@ -362,6 +363,7 @@ func _gui_input(event: InputEvent) -> void:
 	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if STAMP_CANCEL.has_point(mb.position):
+		Sound.play("click") # 取消延期
 		_close_stamp_mode()
 		accept_event()
 		return
@@ -370,6 +372,7 @@ func _gui_input(event: InputEvent) -> void:
 			_apply_stamp(row["bill"] as Dictionary)
 			accept_event()
 			return
+	Sound.play("click", 0.85, 0.3) # 点在面板空白处：轻响表示点到了空处
 
 
 func _input(event: InputEvent) -> void:
@@ -377,6 +380,7 @@ func _input(event: InputEvent) -> void:
 	if not stamp_mode:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		Sound.play("click")
 		_close_stamp_mode()
 		get_viewport().set_input_as_handled()
 
@@ -496,6 +500,7 @@ func _balance() -> int:
 
 
 func _fail(reason: String) -> Dictionary:
+	Sound.play("deny") # 购买/使用失败统一一声否定音（同帧重复调用由 8ms 去重兜住）
 	return {"ok": false, "reason": reason}
 
 

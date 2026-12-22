@@ -107,8 +107,8 @@ func _ready() -> void:
 
 	shop_button.pressed.connect(toggle_panel)
 	close_button.pressed.connect(close_panel)
-	tab_piggy_bank.pressed.connect(_select_tab.bind(Tab.PIGGY_BANK))
-	tab_prop_shop.pressed.connect(_select_tab.bind(Tab.PROP_SHOP))
+	tab_piggy_bank.pressed.connect(_on_tab_pressed.bind(Tab.PIGGY_BANK))
+	tab_prop_shop.pressed.connect(_on_tab_pressed.bind(Tab.PROP_SHOP))
 
 	# 存钱罐页：撤掉货架自带的锤子/道具陈列，只摆 6 只可买的猪
 	for node_path in [
@@ -140,6 +140,12 @@ func _input(event: InputEvent) -> void:
 	if item == null:
 		item = _item_at(point)
 	if item == null:
+		# 标签/关闭按钮自己有声，这里只给货架空白处补轻响，别抢掉按钮的正常音量
+		var over_button: bool = close_button.get_global_rect().has_point(mb.position) \
+			or tab_piggy_bank.get_global_rect().has_point(mb.position) \
+			or tab_prop_shop.get_global_rect().has_point(mb.position)
+		if not over_button:
+			Sound.play("click", 0.85, 0.35)
 		return
 	_open_item_card(item)
 	get_viewport().set_input_as_handled()
@@ -175,12 +181,21 @@ func is_panel_open() -> bool:
 
 func open_panel() -> void:
 	shop_panel.visible = true
+	Sound.play("page", 1.25, 0.6) # 摊位展开：一记翻页/抖纸
 	_refresh_pig_tags() # 可能在别处解锁过猪，打开时同步价格牌
 
 
 func close_panel() -> void:
+	var was_open: bool = shop_panel.visible
 	_close_item_card()
 	shop_panel.visible = false
+	if was_open:
+		Sound.play("click")
+
+
+func _on_tab_pressed(tab: Tab) -> void:
+	Sound.play("page", 1.1, 0.6) # 换页：翻纸声
+	_select_tab(tab)
 
 
 func _select_tab(tab: Tab) -> void:
@@ -351,6 +366,7 @@ func _build_item_card() -> void:
 	_card_buy.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_style_card_button(_card_buy)
 	_card_buy.pressed.connect(_on_card_buy_pressed)
+	_card_buy.gui_input.connect(_on_card_buy_gui_input)
 	vbox.add_child(_card_buy)
 
 	_card_notice = _make_card_label("", 21, Color("#a9d98f"), _card_font_bold, HORIZONTAL_ALIGNMENT_CENTER)
@@ -441,18 +457,26 @@ func _open_item_card(item: Node3D) -> void:
 	_refresh_card_buy_state()
 	if _block_reason(item) == "金币不足": # 买不起时先把原因写在卡内，按钮同步置灰
 		_set_notice("金币不足，还差 ¥" + str(_meta_price(item) - _balance()), Color("#e7a6a4"))
+	Sound.play("card", 1.08, 0.85) # 介绍卡弹出：和抽卡同一套纸张弹出音
 	_card_layer.visible = true
 
 
 func _close_item_card() -> void:
-	if _card_layer != null:
+	if _card_layer != null and _card_layer.visible:
 		_card_layer.visible = false
+		Sound.play("page", 1.2, 0.55) # 收起介绍卡
 
 
 func _on_card_layer_input(event: InputEvent) -> void:
 	# 只有点在卡片外的遮罩上才关闭（卡片本体 mouse_filter = STOP，会自己吃掉点击）
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		_close_item_card()
+
+
+## 灰掉的购买按钮（已拥有 / 金币不足）点了不触发 pressed：补一声否定音，别让点击静音
+func _on_card_buy_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and _card_buy != null and _card_buy.disabled:
+		Sound.play("deny")
 
 
 ## 购买：依次判断已拥有 / 金币 / 背包位置，成功后按类型入包（锤子区 / 技能道具区）
@@ -470,6 +494,7 @@ func _on_card_buy_pressed() -> void:
 	}
 	var result: Dictionary = item_system.purchase(info)
 	if not bool(result.get("ok", false)):
+		Sound.play("deny") # 购买失败：否定音 + 卡内原因（与 ItemSystem 的 _fail 同帧会被去重）
 		_set_notice(String(result.get("reason", "无法购买")), Color("#e7a6a4"))
 		_refresh_card_buy_state()
 		return
@@ -733,12 +758,15 @@ func buy_pig(id: String) -> void:
 	var price: int = int(_pig_prices.get(id, 0))
 	var name := String(_pig_names.get(id, id))
 	if _host.unlocked_pig_ids.has(id):
+		Sound.play("click", 0.95, 0.6) # 已解锁：点到了但不用买
 		_show_toast("「" + name + "」已解锁，会在猪群刷新时出现")
 		return
 	if price <= 0:
+		Sound.play("click", 0.95, 0.6)
 		_show_toast("「" + name + "」默认拥有")
 		return
 	if int(_host.score) < price:
+		Sound.play("deny") # 钱不够：否定音
 		_show_toast("解锁「" + name + "」需要 ¥" + str(price) + " · 当前 ¥" + str(int(_host.score)))
 		return
 	_host.score -= price

@@ -250,6 +250,7 @@ var pig_population_doubled := false
 const SaloonCards = preload("res://scripts/saloon_cards.gd")
 var card_ui = SaloonCards.new()
 var card_pop := 0.0 # 卡片弹出动画的计时（0 → 0.16 秒内放大到位）
+var card_flip_sfx := 0 # 三张奖励牌依次翻面：已播到第几张的翻牌声（弹出过程里逐张响）
 var challenge_streak := 0
 var bill_amount := 30
 var bill_time := 10.0
@@ -613,6 +614,7 @@ func advance_calendar(force_new_day := false) -> void:
 			bill_notice_open = true
 			bill_notice_tag = bill_tag
 			gave_notice = true
+			Sound.play("card", 1.05) # 到期催缴通知弹出：一记纸张拍桌声
 		# 这一天没送通知、也没被通知挡住：剩下的到期票按原规则盖章。
 		if not bill_notice_open and not gave_notice:
 			for i in range(bills.size()):
@@ -800,6 +802,7 @@ func pay_bill(index: int, receipt_rect: Rect2 = DETAIL_RECT) -> void:
 	var due_amount := bill_pay_amount(index)
 	if score < due_amount:
 		popups.append({"position": Vector2(780, 300), "life": 0.9, "text": "还差 ¥" + str(due_amount - score)})
+		Sound.play("deny")
 		return
 	paid_stamp_bill = b.duplicate(true)
 	paid_stamp_rect = receipt_rect
@@ -1048,6 +1051,7 @@ func resolve_bill_notice(pay_now: bool) -> void:
 		if score < amount:
 			popups.append({"position": Vector2(640, 566), "life": 1.4,
 				"text": "余额不足，还差 ¥" + str(amount - score)})
+			Sound.play("deny") # 点支付但钱不够：给一声低沉否定音，别让点击没反馈
 			queue_redraw()
 			return
 		bill_notice_open = false
@@ -1093,6 +1097,7 @@ func start_bill_review() -> void:
 		return
 	if bills.is_empty():
 		popups.append({"position": Vector2(640, 300), "life": 1.4, "text": "当前没有待还账单，可以放心休息"})
+		Sound.play("click")
 		queue_redraw()
 		return
 	var order: Array = []
@@ -1143,6 +1148,7 @@ func resolve_bill_review(pay_now: bool) -> void:
 		if score < amount:
 			popups.append({"position": Vector2(640, 566), "life": 1.4,
 				"text": "余额不足，还差 ¥" + str(amount - score)})
+			Sound.play("deny") # 点支付但钱不够：给一声低沉否定音，别让点击没反馈
 			queue_redraw()
 			return
 		pay_bill(index) # 结清后弹奖励卡；选完卡会自动回到收工画面继续警示下一张
@@ -1585,6 +1591,7 @@ func open_pigdex() -> void:
 		return
 	pigdex_open = true
 	layer.call("open_panel")
+	Sound.play("click") # 图鉴打开（与调用方点击撞在同一帧时由 8ms 去重兜住）
 	sync_cursor()
 	queue_redraw()
 
@@ -1596,6 +1603,7 @@ func close_pigdex() -> void:
 	pigdex_reveal.clear()
 	if layer != null:
 		layer.call("close_panel")
+	Sound.play("click")
 	sync_cursor()
 	queue_redraw()
 
@@ -1851,6 +1859,11 @@ func _process(delta: float) -> void:
 		# 抽卡是纯演出模态：翻牌动画自己走表，不被账单通知/小游戏弹窗这些桌面模态挡住。
 		# （旧代码把它挂在 _process 末尾：若此时刚好弹了账单通知，card_pop 不涨，卡片会定格在半路）
 		card_pop += delta
+		if card_type == "reward" and card_offers.size() == 3:
+			# 三张牌依次翻面：每翻一张给一声纸牌响，弹卡这一段才有听得见的节奏
+			while card_flip_sfx < 3 and card_pop >= card_ui.FLIP_START + float(card_flip_sfx) * card_ui.FLIP_STAGGER:
+				Sound.play("card", 1.0 + 0.07 * float(card_flip_sfx), 0.62, false)
+				card_flip_sfx += 1
 		queue_redraw()
 		return
 	if phase in ["finished", "bankrupt"]: # 结算阶段停住桌面，只播放金币入库演出
@@ -2127,6 +2140,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if shop_open: # 技能树：输入只认商店。B / Esc 关闭，点击交给购买/关闭按钮
 		if event is InputEventKey and event.pressed and not event.echo and (event.keycode in [KEY_B, KEY_K, KEY_ESCAPE]):
 			shop_open = false
+			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -2152,6 +2166,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_story_advance()
 		elif event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_ESCAPE:
+				Sound.play("click") # 跳过剧情
 				_story_finish()
 			elif event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
 				_story_advance()
@@ -2167,6 +2182,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if build.panel_open: # 构筑面板期间：C / Esc 关闭，其余输入一律吞掉（整局已暂停）
 		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_C or event.keycode == KEY_ESCAPE):
 			build.panel_open = false
+			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
 		return
@@ -2204,6 +2220,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_H or (help_open and event.keycode == KEY_ESCAPE)):
 		help_open = not help_open
+		Sound.play("click")
 		sync_cursor()
 		queue_redraw()
 		return
@@ -2220,6 +2237,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if HELP_BUTTON.has_point(get_global_mouse_position()) or help_open:
 			help_open = not help_open
+			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
 			return
@@ -2227,10 +2245,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			open_pigdex()
 			return
 	if help_open:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			Sound.play("click", 0.85, 0.35) # 帮助面板内其他位置：轻响，别把点击吞成静默
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_K and phase in ["playing", "day_end", "finished", "bankrupt"] and not bill_open and bill_detail < 0:
 			shop_open = true
+			Sound.play("click")
 			_guide_clear("skill") # 玩家照引导按 K 打开了技能树，收起提示
 			sync_cursor()
 			queue_redraw()
@@ -2238,6 +2259,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if tutorial_step in [1, 2, 3] and event.keycode == KEY_ESCAPE: # 教学随时可跳：不把老玩家按在教程里
 			tutorial_step = 4
 			tutorial_done = true
+			Sound.play("click")
 			save_meta()
 			queue_redraw()
 			return
@@ -2277,47 +2299,66 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_B: # 账本：开 / 收起
 			if bill_detail >= 0:
 				bill_detail = -1
+				Sound.play("click")
 			else:
 				bill_open = not bill_open
+				Sound.play("page", 1.05 if bill_open else 1.25, 0.8)
 			clamp_bill_page()
 			queue_redraw()
 			return
 		if event.keycode == KEY_ESCAPE: # 逐层退出：大账单 → 账本 → 桌面
 			if bill_detail >= 0:
 				bill_detail = -1
+				Sound.play("click")
 			elif bill_open:
 				bill_open = false
+				Sound.play("page", 1.25, 0.7)
 			queue_redraw()
 			return
 		if bill_open and bill_detail < 0:
 			if event.keycode == KEY_LEFT:
 				bill_page -= 1
+				Sound.play("page", 1.3, 0.55)
 			elif event.keycode == KEY_RIGHT:
 				bill_page += 1
+				Sound.play("page", 1.3, 0.55)
 			clamp_bill_page()
 			queue_redraw()
 			return
 		if event.keycode == KEY_M: # 静音
 			Sound.toggle()
+			if not Sound.muted:
+				Sound.play("click")
+			return
 		if event.keycode == KEY_J: # BGM 单独开关：不爱听音乐的人不用把音效一起关掉
 			Sound.set_music(not Sound.music_on)
+			Sound.play("click")
+			return
 		if event.keycode == KEY_C and phase == "playing" and not bill_open: # 构筑面板：查看本局成长
 			build.panel_open = not build.panel_open
+			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
 			return
 		if event.keycode == KEY_R:
+			Sound.play("click")
 			reset_game()
-		elif phase == "card" and card_offers.size() == 3 and event.keycode in [KEY_1, KEY_2, KEY_3]:
-			if card_ui.cards_ready(card_pop): # 翻牌动画没播完不结算，免得玩家盲选
-				apply_card(int(event.keycode - KEY_1))
-		elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
-			if phase == "card":
+	elif phase == "card" and card_offers.size() == 3 and event.keycode in [KEY_1, KEY_2, KEY_3]:
+		if card_ui.cards_ready(card_pop): # 翻牌动画没播完不结算，免得玩家盲选
+			apply_card(int(event.keycode - KEY_1))
+		else:
+			Sound.play("click", 0.85, 0.3) # 牌还没翻完：按了也算收到
+	elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
+		if phase == "card":
+			if card_type == "reward" and card_offers.size() == 3 and not card_ui.cards_ready(card_pop):
+				Sound.play("click", 0.85, 0.3)
+			else:
 				apply_card()
-			elif phase == "day_end":
-				start_next_day()
-			elif phase == "finished" or phase == "bankrupt":
-				reset_game()
+		elif phase == "day_end":
+			start_next_day()
+		elif phase == "finished" or phase == "bankrupt":
+			Sound.play("click")
+			reset_game()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		# 松开鼠标：这一锤落下去。轻点 = 快锤（和以前一模一样），按住 = 重锤。
 		if charging:
@@ -2416,14 +2457,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif phase == "card":
 			if card_type == "reward" and card_offers.size() == 3:
 				if card_ui.cards_ready(card_pop): # 卡片翻到正面之后才认点击
+					var picked := false
 					for i in range(UPGRADE_CARD_RECTS.size()):
 						if card_ui.choice_rect(UPGRADE_CARD_RECTS[i], i, card_pop).has_point(point):
 							Sound.play("click")
 							apply_card(i)
+							picked = true
 							break
+					if not picked:
+						Sound.play("click", 0.85, 0.3) # 点在牌外
+				else:
+					Sound.play("click", 0.85, 0.3) # 牌还没翻完
 			elif CONTINUE_RECT.has_point(point) or CARD_RECT.has_point(point):
 				Sound.play("click")
 				apply_card()
+			else:
+				Sound.play("click", 0.85, 0.3) # 点在弹卡空白处
 		elif phase == "challenge":
 			if card_type == "collect":
 				click_collect(point) # 摆钱凑整：点哪张路子就选哪张
@@ -2437,7 +2486,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif CONTINUE_RECT.has_point(point):
 				Sound.play("click")
 				reset_game()
+			else:
+				Sound.play("click", 0.85, 0.3)
 		elif phase == "day_end":
+			Sound.play("click", 0.85, 0.3) # 收工画面点空白：给一声轻响
 			return # 日终选择期间不挥锤
 		else: # playing：桌边那枚硬币的按钮在前面已经处理过，这里就只剩挥锤了
 			if wheel != null and wheel.handle_click(point): # 抽奖按钮：点到了就不挥锤
@@ -3161,6 +3213,7 @@ func open_card() -> void:
 	card_offers.clear()
 	card_offers = make_card_offers()
 	card_pop = 0.0
+	card_flip_sfx = 0
 	bill_open = false
 	bill_detail = -1
 	phase = "card"
@@ -3605,6 +3658,7 @@ func click_collect(point: Vector2) -> void:
 		if rects[i].has_point(point):
 			collect_pick(i)
 			return
+	Sound.play("click", 0.85, 0.3) # 点在卡外：轻响一声表示点到了空处，不是没反应
 
 ## 每种猪碎出来的东西不一样：粉猪是粉色瓷片、木纹猪是细长木屑、波点猪是带斑点的奶白瓷片。
 ## 颜色直接读 pig_types 配置（改猪的颜色，碎片会跟着变）；老 id 保留兼容色。
@@ -4671,6 +4725,7 @@ func draw_cover_texture_xform(texture: Texture2D, center: Vector2, longest_side:
 ## 存档 story_done：只首次播放；headless / 截图脚本（story_page=99）一律跳过，不挡测试。
 
 func _begin_game() -> void:
+	Sound.play("click") # 点封面/按任意键开工
 	intro_open = false
 	var pages: Array = story.get("intro_pages", [])
 	if story_done or pages.is_empty() or DisplayServer.get_name().contains("headless"):
@@ -4697,6 +4752,7 @@ func _story_advance() -> void:
 	if pages.is_empty():
 		_story_finish()
 		return
+	Sound.play("click", 0.95, 0.5) # 剧情翻页/补完一行字：给一点轻响，别让点击像点空
 	var page: Dictionary = pages[clampi(story_page, 0, pages.size() - 1)]
 	var full: String = String(page.get("text", ""))
 	if story_t < float(full.length()) * 0.022: # 本页还没打完字：这一下先把字补齐

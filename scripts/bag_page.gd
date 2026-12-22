@@ -190,6 +190,7 @@ func _build_detail() -> void:
 
 	if _detail_button != null:
 		_detail_button.pressed.connect(_on_detail_button_pressed)
+		_detail_button.gui_input.connect(_on_detail_button_gui_input)
 
 	_detail_notice = _make_label("", 18, COLOR_BAD, HORIZONTAL_ALIGNMENT_CENTER)
 	_detail_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -364,6 +365,12 @@ func _entry_at(kind: String, index: int) -> Dictionary:
 	return {}
 
 
+func _on_detail_button_gui_input(event: InputEvent) -> void:
+	# 灰掉的按钮（已装备 / 数量为 0）不触发 pressed：点它时补一声否定音
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and _detail_button != null and _detail_button.disabled:
+		Sound.play("deny")
+
+
 func _on_detail_button_pressed() -> void:
 	if item_system == null:
 		return
@@ -373,6 +380,7 @@ func _on_detail_button_pressed() -> void:
 	var id := String(info.get("id", ""))
 	if _selected_kind == "hammer":
 		if String(item_system.equipped_hammer) == id:
+			Sound.play("click", 0.95, 0.6)
 			return
 		if item_system.equip_hammer(id):
 			Sound.play("click")
@@ -381,6 +389,7 @@ func _on_detail_button_pressed() -> void:
 		return
 	var result: Dictionary = item_system.use_item(id)
 	if not bool(result.get("ok", false)):
+		Sound.play("deny") # 使用失败（与 ItemSystem._fail 同帧去重）
 		if _detail_notice != null:
 			_detail_notice.text = String(result.get("reason", "无法使用"))
 			_detail_notice.add_theme_color_override("font_color", COLOR_BAD)

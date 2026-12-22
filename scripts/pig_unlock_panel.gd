@@ -92,6 +92,7 @@ func _build_ui() -> void:
 	_dim.color = Color(0.0, 0.0, 0.0, 0.0)
 	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_dim.gui_input.connect(_on_dim_gui_input)
 	_panel.add_child(_dim)
 
 	_holder = Control.new()
@@ -535,3 +536,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				or event.keycode == KEY_KP_ENTER or event.keycode == KEY_SPACE:
 			close_panel()
 			get_viewport().set_input_as_handled()
+
+
+## 点弹窗外面的压暗遮罩：遮罩会吞掉点击（不让点穿到后面的图鉴/商店），补一声轻响别让点击无声
+func _on_dim_gui_input(event: InputEvent) -> void:
+	if _panel == null or not _panel.visible or _closing:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		Sound.play("click", 0.85, 0.35)

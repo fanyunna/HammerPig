@@ -92,7 +92,10 @@ func open_wheel(force_result := -1) -> bool:
 
 
 func confirm_result() -> void:
-	if not popup_open or state != "result":
+	if not popup_open:
+		return
+	if state != "result":
+		Sound.play("click", 0.85, 0.3) # 还在转：按键被吞掉但给一声轻响
 		return
 	popup_open = false
 	state = "closed"
@@ -105,6 +108,8 @@ func handle_click(point: Vector2) -> bool:
 	if popup_open:
 		if state == "result" and CONFIRM_RECT.has_point(point):
 			confirm_result()
+		else:
+			Sound.play("click", 0.85, 0.3) # 弹窗内非确认区/转动中点击：轻响
 		return true
 	if main == null or not _hud_visible():
 		return false

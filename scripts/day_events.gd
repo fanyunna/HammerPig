@@ -334,6 +334,7 @@ func pawn_mul_now() -> float:
 func _close() -> void:
 	active = ""
 	gap_t = GAP_SECONDS
+	Sound.play("click") # 收桌/关闭：给一声明确的点击反馈
 	_shuffle_set_viewport_active(false) # 洗牌关掉视口渲染，别让四只 3D 猪空转
 	main.queue_redraw()
 
@@ -391,6 +392,7 @@ func handle_key(keycode: int) -> bool:
 		if active == "calls" and calls_state == "result":
 			_close()
 			return true
+	Sound.play("click", 0.85, 0.3) # 其余按键在弹窗里虽无效，也给一声轻响表示收到了
 	return true # 弹窗开着时其余按键一律吞掉
 
 # ---------------------------------------------------------------- 当铺砍价
@@ -405,9 +407,12 @@ func _pawn_click(point: Vector2) -> void:
 	if pawn_state == "ready": # 待命态：只有「开砍」按钮有效，其余点击一律不算
 		if CONFIRM_RECT.has_point(point):
 			_pawn_begin()
+		else:
+			Sound.play("click", 0.85, 0.3)
 		return
 	if pawn_state == "swing":
 		if not PANEL_RECT.grow(-10).has_point(point):
+			Sound.play("click", 0.85, 0.3) # 点面板外不算：给一声轻响但不落刀
 			return # 点面板外不算：防止误触把刀砍下去
 		var mul := pawn_mul_now()
 		if pawn_final: # 第二刀：锁定即成交
@@ -428,8 +433,13 @@ func _pawn_click(point: Vector2) -> void:
 			pawn_t = -pawn_period * 0.25
 			pawn_state = "swing"
 			Sound.play("click")
-	elif pawn_state == "result" and CONFIRM_RECT.has_point(point):
-		_close()
+		else:
+			Sound.play("click", 0.85, 0.3)
+	elif pawn_state == "result":
+		if CONFIRM_RECT.has_point(point):
+			_close()
+		else:
+			Sound.play("click", 0.85, 0.3)
 
 func _pawn_accept() -> void:
 	_pawn_apply(pawn_locked_mul)
@@ -473,6 +483,8 @@ func _dice_click(point: Vector2) -> void:
 		if dice_poor:
 			if CONFIRM_RECT.has_point(point):
 				_dice_deal(0)
+			else:
+				Sound.play("click", 0.85, 0.3)
 			return
 		for i in range(BET_RECTS.size()):
 			if BET_RECTS[i].has_point(point):
@@ -483,6 +495,7 @@ func _dice_click(point: Vector2) -> void:
 					2: bet = clampi(int(main.score) * 3 / 10, 50, int(main.score) * 35 / 100) # 30% 余额，硬上限 35%
 				_dice_deal(bet)
 				return
+		Sound.play("click", 0.85, 0.3) # 点到下注区之外
 	elif dice_state == "player":
 		if HIT_RECT.has_point(point):
 			dice_hand.append(_draw_card())
@@ -493,8 +506,13 @@ func _dice_click(point: Vector2) -> void:
 				_dice_stand()
 		elif STAND_RECT.has_point(point):
 			_dice_stand()
-	elif dice_state == "result" and CONFIRM_RECT.has_point(point):
-		_close()
+		else:
+			Sound.play("click", 0.85, 0.3)
+	elif dice_state == "result":
+		if CONFIRM_RECT.has_point(point):
+			_close()
+		else:
+			Sound.play("click", 0.85, 0.3)
 
 func _dice_deal(bet: int) -> void:
 	dice_bet = bet
@@ -561,8 +579,11 @@ func _calls_click(point: Vector2) -> void:
 		# 结果态的「收下/认了」按钮：当铺和赌桌各自处理了自己的结果点击，电话这里此前漏了
 		if CONFIRM_RECT.has_point(point):
 			_close()
+		else:
+			Sound.play("click", 0.85, 0.3)
 		return
 	if calls_state != "play":
+		Sound.play("click", 0.85, 0.3)
 		return
 	for i in range(mini(calls_seq.size(), CALL_SLOTS.size())):
 		var c: Vector2 = CALL_SLOTS[i]
@@ -570,9 +591,11 @@ func _calls_click(point: Vector2) -> void:
 		if (c + _call_offset(i, not calls_done[i])).distance_to(point) <= CALL_RADIUS + 10.0 and not calls_done[i]:
 			_calls_pick(i)
 			return
+	Sound.play("click", 0.85, 0.3) # 点到没电话的地方
 
 func _calls_pick(i: int) -> void:
-	if i >= calls_seq.size() or calls_done[i]:
+	if i < 0 or i >= calls_seq.size() or calls_done[i]:
+		Sound.play("click", 0.85, 0.3)
 		return
 	if i == calls_seq[calls_next]: # 顺序对：挂掉一个
 		calls_done[i] = true
@@ -668,6 +691,7 @@ func _shuffle_apply_types() -> void:
 
 func _shuffle_bet(index: int) -> void:
 	if index < 0 or index >= SHUFFLE_BETS.size():
+		Sound.play("click", 0.85, 0.3)
 		return
 	var amount := int(SHUFFLE_BETS[index])
 	if int(main.score) < amount:
@@ -692,6 +716,7 @@ func _shuffle_slot_at(point: Vector2) -> int:
 
 func _shuffle_place(slot: int) -> void:
 	if slot < 0 or slot >= SHUFFLE_PIG_COUNT:
+		Sound.play("click", 0.85, 0.3) # 没点中猪
 		return
 	shuffle_target_pig = shuffle_slot_of_pig[slot]
 	_shuffle_apply_types() # 三只本来就是绿的；这里只同步状态，不靠外观泄露目标
@@ -800,6 +825,7 @@ func _shuffle_click(point: Vector2) -> void:
 				if SHUFFLE_BET_RECTS[i].has_point(point):
 					_shuffle_bet(i)
 					return
+			Sound.play("click", 0.85, 0.3)
 		"place":
 			_shuffle_place(_shuffle_slot_at(point))
 		"pick":
@@ -807,10 +833,13 @@ func _shuffle_click(point: Vector2) -> void:
 		"result":
 			if CONFIRM_RECT.has_point(point):
 				_close()
+			else:
+				Sound.play("click", 0.85, 0.3)
 
 
 func _shuffle_pick(slot: int) -> void:
 	if slot < 0 or slot >= SHUFFLE_PIG_COUNT:
+		Sound.play("click", 0.85, 0.3) # 没点中猪
 		return
 	# slot 是玩家点的位置，shuffle_target_pig 是猪 id；先找出此刻占着这个槽的是谁。
 	var picked_pig := -1

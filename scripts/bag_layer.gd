@@ -39,13 +39,17 @@ func toggle_panel() -> void:
 
 func open_panel() -> void:
 	bag_panel.visible = true
+	Sound.play("page", 1.25, 0.6) # 背包摊开
 	if bag_panel.has_method("refresh"):
 		bag_panel.refresh() # 按最新库存重填格子
 	_sync_main_cursor()
 
 
 func close_panel() -> void:
+	var was_open: bool = bag_panel.visible
 	bag_panel.visible = false
+	if was_open:
+		Sound.play("click")
 	_sync_main_cursor()
 
 
