@@ -176,6 +176,7 @@ var coin3d_gold_back # 金币背面：掉落币正反面混搭
 var coin3d_silver_back # 银币背面：掉落币正反面混搭
 ## 硬币 3D 倾角帧：模型真实旋转渲染（-75°..+75° 每 15°），能看到侧壁厚度，不再是压扁的平面贴图
 const COIN_TILTS := [-75.0, -60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0, 75.0]
+const COIN_TABLE_SQUASH := 0.68 # 落桌金币沿屏幕纵轴的透视压扁比：贴合斜视桌面的椭圆比例
 var coin_frames: Dictionary = {} # "gold"/"silver" -> Array[Texture2D]
 var coin_flat_frames: Dictionary = {} # "gold"/"silver" -> [正面, 背面]，平躺币：椭圆币面 + 侧壁厚度（真 3D 俯视渲染）
 var desk_grip: Node3D # 桌面 3D 模式实际手持的「手+锤」模型节点（draw_hammer 驱动）
@@ -4037,11 +4038,14 @@ func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0,
 			var col := Color(glint, glint, glint, alpha * (1.0 - flat_t)) * coin_tint
 			draw_set_transform(c, turn, Vector2.ONE)
 			draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, col)
-		# 落桌：平躺帧自带厚度与桌面透视，按各自的 turn 朝向旋转（不再所有币同一个角度），α 随 flat_t 淡入
+		# 落桌：平躺帧自带厚度，按各自的 turn 朝向旋转（不再所有币同一个角度），
+		# 再沿屏幕纵轴压扁成桌面透视椭圆——68° 俯角烘出的近圆币面直接贴在斜视桌面上会像浮着的圆片。
 		if flat_t > 0.001 and flat_frames.size() == 2 and flat_frames[0] != null:
 			var face_tex: Texture2D = flat_frames[1] if back_face else flat_frames[0]
 			var settle := 0.88 + 0.12 * absf(cos(spin)) # 轻微明暗差异，避免每枚币一模一样
-			draw_set_transform(c, turn, Vector2.ONE)
+			# 变换顺序：先绕币心转 turn，再沿屏幕纵轴压扁（桌面透视），最后平移到落点
+			var xf := Transform2D(0.0, Vector2(1.0, COIN_TABLE_SQUASH), 0.0, c) * Transform2D(turn, Vector2.ZERO)
+			draw_set_transform_matrix(xf)
 			draw_texture_rect(face_tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(settle, settle, settle, alpha * flat_t) * coin_tint)
 		draw_set_transform(Vector2.ZERO)
 		return
@@ -4788,7 +4792,7 @@ func _draw() -> void:
 		var gp := Vector2(p.position.x, float(p.get("ground_y", p.position.y)))
 		if shake > 0.0:
 			gp += Vector2(shake_x, shake_y)
-		draw_coin_shadow(gp, 14.0, maxf(0.0, gp.y - p.position.y), minf(1.0, p.life * 2.0))
+		draw_coin_shadow(gp, 14.0, maxf(0.0, gp.y - p.position.y), minf(1.0, p.life * 2.0), 0.56, 5.0)
 	for p in particles:
 		var pp: Vector2 = p.position
 		if shake > 0.0:
@@ -5701,7 +5705,7 @@ func draw_coin_flights() -> void:
 	# 先画所有贴桌投影再画币，避免后一枚的影子盖住前一枚币面
 	for v in visuals:
 		var vr := float(v["radius"])
-		draw_coin_shadow(v["ground"], vr, float(v["lift"]))
+		draw_coin_shadow(v["ground"], vr, float(v["lift"]), 1.0, 0.56, 5.0)
 	for v in visuals:
 		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, float(v["radius"]), String(v["variant"]), bool(v["back"]), float(v["flatness"]))
 
@@ -5721,12 +5725,13 @@ func draw_soft_contact_shadow(ground: Vector2, radius: float, lift: float, squas
 	draw_set_transform(Vector2.ZERO)
 
 
-func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float, alpha_scale := 1.0) -> void:
+func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float, alpha_scale := 1.0, rest_squash := 0.40, rest_drop := 8.0) -> void:
 	## 硬币贴桌接触阴影：停留时阴影紧贴币底（只露出一圈深弧），币像坐实在桌面上；
 	## 弹起/回飞时阴影下移、变大、变淡。之前中心下移 16px 会在币底和影子之间留一道亮缝，看着像悬浮。
+	## rest_squash/rest_drop 供落桌金币传入与压扁币面匹配的椭圆比例和贴合下移量。
 	var fade := clampf(lift / 70.0, 0.0, 1.0)
-	var drop: float = lerp(8.0, 20.0, fade) # 停留只下移 8px，让币压在阴影上
-	var y_squash: float = lerp(0.40, 0.26, fade)
+	var drop: float = lerp(rest_drop, 20.0, fade)
+	var y_squash: float = lerp(rest_squash, 0.26, fade)
 	var radius: float = coin_radius * (1.10 + fade * 0.30)
 	var a: float = lerp(0.34, 0.08, fade) * clampf(alpha_scale, 0.0, 1.0)
 	draw_set_transform(ground + Vector2(1.0, drop), 0.0, Vector2(1.0, y_squash))
