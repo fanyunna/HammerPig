@@ -605,6 +605,7 @@ func _build_western(parent: Node3D) -> void:
 ## 换一身皮：猪重生时会换种类，重建整只太贵（还要重新生成网格），这里只改材质与整体缩放。
 ## t 是 balance.json 里 pig_types 的一项（空字典 = 用默认的脏粉釉面陶猪）。
 func apply_type(t: Dictionary) -> void:
+	_clear_fracture()
 	var id := String(t.get("id", "piggy"))
 	# 独立雕塑：木纹猪→短圆木猪，默认粉猪→新粉猪，蓝猪/翅膀猪/黑金猪/红翅膀猪→各自自带网格（都自带 UV/五官、保留原色）；
 	# 绿猪洗牌用 asset_variant 走主雕塑不换。
@@ -796,6 +797,7 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 
 	var col := _base_color
 	var max_hp: float = float(pig.get("max_hp", 2))
+	_update_fracture(pig, max_hp)
 	if float(pig.hp) < max_hp: # 挨过锤就暗一号（不能写死 2：金猪是三锤的）
 		col = col.lerp(_hurt_color, 0.35)
 	var flash := float(pig.flash)
@@ -819,3 +821,49 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 
 	_root3d.rotation.y = clampf(vel.x / 160.0, -0.45, 0.45) + 0.12 * sin(elapsed * 1.6 + seed_v)
 	_root3d.rotation.x = -0.05 + clampf(vel.y / 260.0, -0.12, 0.12)
+
+var desk_anchor: Node3D
+
+func place_on_desk(desk: Desk3D, pixel: Vector2, unit: float, squash: Vector2, lift := 0.0) -> void:
+	if desk_anchor == null:
+		desk_anchor = Node3D.new()
+		desk.add_child(desk_anchor)
+		_root3d.reparent(desk_anchor, false)
+		render_target_update_mode = SubViewport.UPDATE_DISABLED
+		tree_exiting.connect(desk_anchor.queue_free)
+	desk_anchor.visible = true
+	desk_anchor.scale = Vector3(squash.x, squash.y, squash.y) * unit
+	var center_y := desk._surface_y() + 0.82 * unit * _root3d.scale.y * squash.y
+	desk_anchor.position = desk.at_height(pixel, center_y + lift)
+
+var _fractured_mesh: MeshInstance3D
+var _fracture: ShaderMaterial
+
+func _clear_fracture() -> void:
+	if _fractured_mesh != null:
+		_fractured_mesh.material_overlay = null
+		_fractured_mesh = null
+
+func _update_fracture(pig: Dictionary, maximum: float) -> void:
+	var hp := float(pig.hp)
+	if hp <= 0.0 or hp >= maximum:
+		_clear_fracture()
+		return
+	if _fractured_mesh == null:
+		# Only the visible sculpture, never its accessories or shop preview.
+		for mesh: MeshInstance3D in [_pink2_body, _shortlog_body, _blue_body, _winged_body, _blackgold_body, _redwing_body, _body]:
+			if mesh != null and mesh.get_parent().visible:
+				_fractured_mesh = mesh
+				break
+		if _fractured_mesh == null:
+			return
+		if _fracture == null:
+			_fracture = ShaderMaterial.new()
+			_fracture.shader = preload("res://scripts/pig_fracture.gdshader")
+		var bounds := _fractured_mesh.get_aabb()
+		_fracture.set_shader_parameter("center", bounds.get_center())
+		_fracture.set_shader_parameter("half_size", bounds.size * 0.5)
+		_fracture.set_shader_parameter("pattern", fposmod(float(pig.seed)*2.37, 17.0))
+		_fracture.set_shader_parameter("impact", pig.get("crack_origin", Vector2.ZERO))
+		_fractured_mesh.material_overlay = _fracture
+	_fracture.set_shader_parameter("damage", 1.0 - hp / maximum)

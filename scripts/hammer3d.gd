@@ -209,7 +209,27 @@ func _tune_golden(root: Node) -> void:
 
 var _holder: Node3D
 
+# 模型局部 -X 为圆形打击面，+Y 从握柄指向锤头。
+const FACE_CENTER := Vector3(-0.628, 0.835, -0.035)
+const GRIP_CENTER := Vector3(-0.155, -0.315, 0.02)
+var swing_driven := false
+
+func pose_strike(elevation: float) -> PackedVector2Array:
+	if _holder == null:
+		return PackedVector2Array([Vector2(0.385, 0.345), Vector2(0.426, 0.583)])
+	swing_driven = true
+	# 落地时打击面朝下，沿横轴抬起整件手锤模型。
+	var contact := Basis(Vector3.UP, Vector3.FORWARD, Vector3.LEFT)
+	_holder.basis = (Basis(Vector3.RIGHT, elevation) * contact).scaled(Vector3.ONE * grip_scale)
+	var camera := get_camera_3d()
+	return PackedVector2Array([
+		camera.unproject_position(_holder.to_global(FACE_CENTER)) / Vector2(size),
+		camera.unproject_position(_holder.to_global(GRIP_CENTER)) / Vector2(size)
+	])
+
 func _process(_delta: float) -> void:
+	if swing_driven:
+		return
 	## 每帧同步角度，main.gd 可以在挥锤时实时改 pitch/yaw/roll 做"抬锤-挥砸"
 	if _holder != null:
 		_holder.rotation_degrees = Vector3(grip_pitch_deg, grip_yaw_deg, grip_roll_deg)

@@ -1,12 +1,38 @@
 extends CanvasLayer
-## 右上角悬浮 Shop 按钮 + 全屏商店总面板（ShopPanel）。
-## 顶部标签固定顺序：我的背包、道具商店，默认选中「道具商店」，选中标签黄色高亮。
-## 两个完全独立的页面：道具商店页持有独立 PropShop（SubViewport + 独立 3D 世界）与货架陈列；
-## 我的背包页：锤子区 3 格 + 技能道具区 6 格 + 右侧详情面板（当前为静态外观）。
-## 关闭方式：悬浮按钮切换、右上角 ✕ 按钮、Esc / T 键。
-## 购买：点击任意货架商品弹介绍卡，卡内「购买」按 meta 价格从宿主 main.score 扣款（左货架锤子限购一次）。
+## 全屏商店总面板（ShopPanel）；入口已并入主场景顶栏「商店」（见 main.gd 的 SHOP_NAV_RECT）。
+## 顶部标签固定顺序：存钱罐、道具商店，默认选中「存钱罐」，选中标签黄色高亮。
+## 两个完全独立的页面，各自持有独立的 PropShop 实例（SubViewport + 独立 3D 世界）：
+## 样式相同的货架 + 相同黑色背景；买猪单独一个界面——6 只猪只在存钱罐页，道具只在道具商店页。
+## 关闭方式：顶栏「商店」再点一次、右下角「继续」按钮、Esc / T 键。
+## 存钱罐页左侧 6 只猪可点击购买解锁：扣 main.score、写 unlocked_pig_ids，
+## 解锁后加入猪群刷新；价格/提示用 balance.json 的 unlock_price，开局只有粉猪。
 
 enum Tab { PIGGY_BANK, PROP_SHOP }
+
+# ---- 存钱罐页货架：6 种新猪陈列，一只猪独占一个隔间（复用游戏里完整猪模型，自带原色贴图） ----
+const Pig3DScript := preload("res://scripts/pig3d.gd")
+# 货架左右各三层 = 共 6 个隔间，每层左右各放一只；id 取自 data/balance.json 的 pig_types
+const PIG_SHELF_LAYOUT := [
+	["piggy", "blue"],       # 顶层：左 / 右
+	["winged", "wood"],      # 中层：左 / 右
+	["blackgold", "redwing"],# 底层：左 / 右
+]
+# 左、右隔间的中心 x：射线实测竖板在 x=-2.26/-2.18（左侧外墙）和 -0.11/0.11（中柱），
+# 左隔间内部 ≈ -2.18 ~ -0.11、右隔间内部 ≈ 0.11 ~ 2.18，中心各取 ±1.145。
+const PIG_SHELF_X := [-1.145, 1.145]
+# 三层隔板的真实板面 y：用射线-三角形求交在猪所在 (x,z) 实测 market_stall_clean 得出，
+# 左右两侧货架完全对称（实测结果一致）。
+# 注意不能用 shelf_right.gd 的道具标定值（0.30/-0.315）：道具模型原点在中心、底面偏移不同，
+# 视觉上刚好贴合，但猪的 AABB 底面对不上，会整体悬空。道具层仍用原值，互不影响。
+const PIG_SHELF_BOARD_Y := [0.25, -0.46, -1.22]
+# 各隔间的上界（上方那块板的下表面）：射线实测同一条竖直线上 y=0.86 / 0.13 / -0.55。
+# 买猪按钮命中区按这个范围裁剪，避免包围盒偏大的模型压到相邻隔间。
+const PIG_CELL_TOP_Y := [0.86, 0.13, -0.55]
+const PIG_SHELF_Z := 0.12 # 靠近板面前区
+# 各猪模型包围盒高度不同（普通猪 1.93，翅膀猪 1.43），统一 scale 会让普通猪撞上层板面；
+# 改为按包围盒高度归一化到统一视觉高度，底部精确贴板面。
+# 一只猪独占一个隔间后可以放大些（隔间净高约 0.59）。
+const PIG_SHELF_TARGET_HEIGHT := 0.50
 
 # ---- 配色（深色外围背景 + 黄色选中高亮） ----
 const COLOR_PANEL_BG := Color(0.07, 0.06, 0.05)
@@ -20,40 +46,25 @@ const COLOR_BORDER := Color(0.55, 0.42, 0.25)
 const COLOR_TEXT_LIGHT := Color(0.92, 0.88, 0.82)
 const COLOR_TEXT_DARK := Color(0.18, 0.13, 0.07) # 黄底上的深色文字
 
-# ---- 左侧技能锤介绍卡 ----
-const HAMMER_CARD_BG := Color(0.11, 0.085, 0.06, 0.98)
-const HAMMER_CARD_BORDER := Color(0.72, 0.55, 0.12)
-const HAMMER_CARD_GOLD := Color(0.96, 0.78, 0.25)
-const HAMMER_CARD_DESC := Color(0.85, 0.79, 0.68)
-const HAMMER_CARD_FONT := "res://assets/fonts/NotoSansSC.ttf"
-const HAMMER_PREVIEW_SIZE := Vector2i(600, 340)
-# 黄金锤是纯金属材质，无环境反射时会发黑；预览视口沿用左货架那套金属度 / 粗糙度
-const GOLDEN_PREVIEW_METALLIC := 0.25
-const GOLDEN_PREVIEW_ROUGHNESS := 0.45
+# 提示卡片配色（与商店风格统一：深棕底 + 金边）
+const COLOR_TIP_BG := Color(0.12, 0.09, 0.07, 0.97)
+const COLOR_TIP_BORDER := Color(0.72, 0.55, 0.12)
+const COLOR_TIP_TITLE := Color(0.96, 0.78, 0.25)
 
 var _current_tab: Tab = Tab.PROP_SHOP
-
-# 左右货架商品的点击区域与技能介绍卡
-var _hammer_rects: Array = [] # 左货架锤子 [{rect: Rect2, node: Node3D}]
-var _item_rects: Array = [] # 右货架技能道具 [{rect: Rect2, node: Node3D}]
-var _card_layer: Control
-var _card_title: Label
-var _card_price: Label
-var _card_skill: Label
-var _card_desc: Label
-var _card_buy: Button
-var _card_notice: Label
-var _card_preview: TextureRect
-var _card_item: Node3D = null # 当前卡片对应的商品节点（购买时读 meta 定价）
-var item_system = null # 全局道具管理器：库存 / 购买校验 / 限时效果
-var _bag_page = null # 我的背包页（bag_page.gd）
-var _preview_vp: SubViewport
-var _preview_pivot: Node3D
-var _preview_cam: Camera3D
-var _preview_model: Node3D
-var _card_font_bold: Font
-var _card_font_semibold: Font # 介绍 / 提示等正文用：比常规略粗，但不至于像标题那样重
-var _host: Node = null # 宿主节点（main.gd），余额取 host.score
+var _item_rects: Array = [] # [{rect: Rect2, item_name: String, desc: String}]
+var _tooltip: PanelContainer
+var _tip_title: Label
+var _tip_desc: Label
+# 价格标签数据：猪的解锁价取自 balance.json，道具价取自 shop.json（skill_price）
+var _pig_prices: Dictionary = {}
+var _pig_names: Dictionary = {} # id -> label，用于购买提示
+var _prop_price: int = 180
+# 买猪：main 是根节点（main.gd 无 class_name，动态访问 score / unlocked_pig_ids）
+var _main: Node = null
+var _pig_tag_labels: Dictionary = {} # id -> Label，解锁后把价格牌改成「已解锁」
+var _toast: Label # 购买/失败提示（挂在商店面板顶层）
+var _toast_timer: float = 0.0
 
 var _tab_normal: StyleBoxFlat
 var _tab_hover: StyleBoxFlat
@@ -62,70 +73,340 @@ var _btn_normal: StyleBoxFlat
 var _btn_hover: StyleBoxFlat
 var _btn_pressed: StyleBoxFlat
 
-@onready var shop_button: Button = $ShopButton
 @onready var shop_panel: Control = $ShopPanel
 @onready var tab_piggy_bank: Button = $ShopPanel/TabBar/TabPiggyBank
 @onready var tab_prop_shop: Button = $ShopPanel/TabBar/TabPropShop
 @onready var piggy_bank_page: Control = $ShopPanel/Pages/PiggyBankPage
 @onready var prop_shop_page: Control = $ShopPanel/Pages/PropShopPage
-@onready var close_button: Button = $ShopPanel/CloseButton
+@onready var continue_button: Button = $ShopPanel/ContinueButton
 
 
 func _ready() -> void:
-	_host = get_parent() # ShopLayer 的父节点就是挂 main.gd 的根节点
-	item_system = _host.get_node_or_null("ItemSystem")
+	# main.gd 是根节点（HammerPig），本脚本挂在它的子节点 ShopLayer 上
+	_main = get_parent()
 	_build_styles()
 	_apply_round_button_styles()
+	_build_toast()
 
-	shop_button.pressed.connect(toggle_panel)
-	close_button.pressed.connect(close_panel)
+	continue_button.pressed.connect(close_panel)
 	tab_piggy_bank.pressed.connect(_select_tab.bind(Tab.PIGGY_BANK))
 	tab_prop_shop.pressed.connect(_select_tab.bind(Tab.PROP_SHOP))
 
-	# 背包页：注入全局道具管理器；装备 / 使用成功后由它请求关闭面板
-	_bag_page = get_node_or_null("ShopPanel/Pages/PiggyBankPage")
-	if _bag_page != null:
-		if _bag_page.has_method("bind_item_system"):
-			_bag_page.bind_item_system(item_system)
-		if not _bag_page.close_requested.is_connected(close_panel):
-			_bag_page.close_requested.connect(close_panel)
+	# 页面分工（买猪单独一个界面）：
+	# - 存钱罐页：只放 6 种新猪陈列（可点击购买），原来的三个旧存钱罐模型和右货架都撤掉；
+	# - 道具商店页：只留右侧技能道具（ShelfRight），左货架空着。
+	var piggy_shelf_left: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/ShelfLeft")
+	if piggy_shelf_left:
+		piggy_shelf_left.queue_free()
+	var piggy_shelf_right: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/ShelfRight")
+	if piggy_shelf_right:
+		piggy_shelf_right.queue_free()
+	var props_shelf_left: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfLeft")
+	if props_shelf_left:
+		props_shelf_left.queue_free()
+	_build_pig_shelf()
 
-	_select_tab(Tab.PROP_SHOP) # 默认选中「道具商店」
-	_build_item_card()
+	_select_tab(Tab.PIGGY_BANK) # 默认选中「存钱罐」：打开商店就能看到可买的猪
+	_build_tooltip()
+	call_deferred("_build_price_tags") # 等子场景都就绪后再按投影定位价格牌
 
 
-## 左键点击货架上的锤子 / 技能道具 → 弹出技能介绍卡
-func _input(event: InputEvent) -> void:
-	if not shop_panel.visible or _card_layer == null or _card_layer.visible:
+## 存钱罐页左半货架：把 6 种新猪按三层×两只摆上去，复用游戏内的完整猪模型（自带原色贴图）。
+func _build_pig_shelf() -> void:
+	var prop_shop: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy")
+	if prop_shop == null:
 		return
-	if not (event is InputEventMouseButton):
+	# 读 balance.json 的 pig_types，按 id 取每种猪的配置
+	var types_by_id: Dictionary = {}
+	var file := FileAccess.open("res://data/balance.json", FileAccess.READ)
+	if file != null:
+		var parsed: Variant = JSON.parse_string(file.get_as_text())
+		file.close()
+		if parsed is Dictionary:
+			for entry in parsed.get("pig_types", []):
+				if entry is Dictionary:
+					types_by_id[String(entry.get("id", ""))] = entry
+	if types_by_id.is_empty():
+		push_warning("商店猪货架：读不到 pig_types，跳过陈列")
 		return
-	var mb := event as InputEventMouseButton
-	if not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT or not prop_shop_page.visible:
+	var shelf := Node3D.new()
+	shelf.name = "PigDisplayShelf"
+	prop_shop.add_child(shelf)
+	for row in range(PIG_SHELF_LAYOUT.size()):
+		var ids: Array = PIG_SHELF_LAYOUT[row]
+		var board_y: float = float(PIG_SHELF_BOARD_Y[row])
+		for col in range(ids.size()):
+			var id := String(ids[col])
+			var pig_type: Dictionary = types_by_id.get(id, {})
+			if pig_type.is_empty():
+				continue
+			var pig: Node3D = Pig3DScript.make_display_model(pig_type)
+			pig.name = "DisplayPig_" + id
+			shelf.add_child(pig)
+			# 按各自可见包围盒归一化：高度固定，scale 和贴板 y 都从实测 AABB 算
+			var aabb := _visible_aabb(pig)
+			var size_y: float = aabb.size.y if aabb.size.y > 0.0 else 1.926
+			var s: float = PIG_SHELF_TARGET_HEIGHT / size_y
+			pig.scale = Vector3.ONE * s
+			pig.position = Vector3(
+				float(PIG_SHELF_X[col]),
+				board_y - aabb.position.y * s, # 让包围盒底面正好落在板面顶部
+				PIG_SHELF_Z)
+
+
+## 合并节点下所有「可见」MeshInstance3D 的包围盒（pig 根节点局部坐标）。
+## 必须先 add_child 到树里再调用——global_transform 在未入树时不可靠。
+func _visible_aabb(node: Node3D) -> AABB:
+	var result := AABB()
+	var first := true
+	for mi in node.find_children("*", "MeshInstance3D", true, false):
+		var mesh := mi as MeshInstance3D
+		if mesh == null or not mesh.visible:
+			continue
+		var visible_in_chain := true
+		var cur: Node = mesh.get_parent()
+		while cur != null and cur != node:
+			if cur is Node3D and not (cur as Node3D).visible:
+				visible_in_chain = false
+				break
+			cur = cur.get_parent()
+		if not visible_in_chain:
+			continue
+		# 用相对 node 的变换，避免依赖 global_transform
+		var rel := Transform3D.IDENTITY
+		cur = mesh
+		while cur != null and cur != node:
+			if cur is Node3D:
+				rel = (cur as Node3D).transform * rel
+			cur = cur.get_parent()
+		var b: AABB = rel * mesh.get_aabb()
+		result = b if first else result.merge(b)
+		first = false
+	return result
+
+
+func _load_shop_prices() -> void:
+	var f := FileAccess.open("res://data/balance.json", FileAccess.READ)
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if parsed is Dictionary:
+			for entry in parsed.get("pig_types", []):
+				if entry is Dictionary:
+					var pid := String(entry.get("id", ""))
+					_pig_prices[pid] = int(entry.get("unlock_price", 0))
+					_pig_names[pid] = String(entry.get("label", pid))
+	var s := FileAccess.open("res://data/shop.json", FileAccess.READ)
+	if s != null:
+		var parsed2: Variant = JSON.parse_string(s.get_as_text())
+		s.close()
+		if parsed2 is Dictionary:
+			_prop_price = int(parsed2.get("skill_price", 180))
+
+
+# 隔板前沿横板：价格牌中心贴在这条竖直木板上。y=板面顶-板厚一半，z=前沿。
+const TAG_BOARD_Z := 0.5 # 隔板前沿 z（探测：该 z 下三层横板面投影与截图吻合）
+const TAG_BOARD_Y_DROP := 0.06 # 板面顶往下约半块板厚 = 横板竖直面中心
+const TAG_BOARD_Y := [0.25, -0.46, -1.22] # 三层板面顶（与 PIG_SHELF_BOARD_Y 一致）
+
+## 按原作样式：每件商品所在层的隔板前沿横板上贴一块深色小牌，浅色字标购买价。
+## 道具价牌挂道具页、猪价牌挂存钱罐页（各自随页面显示/隐藏）。
+func _build_price_tags() -> void:
+	_load_shop_prices()
+	# ---- 道具商店页：右侧 3 个技能道具，统一用 shop.json 的 skill_price ----
+	# 统一放在顶层横板（道具占上两层，标签集中贴顶层更整齐）。
+	var prop_cam: Camera3D = get_node_or_null(
+		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShopCamera")
+	var shelf_right: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfRight")
+	if prop_cam != null and shelf_right != null:
+		for item: Node3D in shelf_right.get_children():
+			if not item.has_meta("display_name"):
+				continue
+			var by: float = float(TAG_BOARD_Y[0])
+			if item.global_position.y < 0.0: # 第二层的印章
+				by = float(TAG_BOARD_Y[1])
+			var sp := prop_cam.unproject_position(Vector3(
+				item.global_position.x, by - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
+			_add_price_tag(sp, "¥" + str(_prop_price), prop_shop_page)
+	# ---- 存钱罐页：左侧 6 只猪，各自 balance.json 的 unlock_price，0 表示默认拥有 ----
+	var pig_cam: Camera3D = get_node_or_null(
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/ShopCamera")
+	var pig_shelf: Node3D = get_node_or_null(
+		"ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy/PropShopPiggy/PigDisplayShelf")
+	if pig_cam != null and pig_shelf != null:
+		for row in range(PIG_SHELF_LAYOUT.size()):
+			for id in PIG_SHELF_LAYOUT[row]:
+				var pig: Node3D = pig_shelf.get_node_or_null("DisplayPig_" + String(id))
+				if pig == null:
+					continue
+				var price: int = int(_pig_prices.get(String(id), 0))
+				var text := _pig_tag_text(String(id), price)
+				var by: float = float(TAG_BOARD_Y[row])
+				var sp := pig_cam.unproject_position(Vector3(
+					pig.global_position.x, by - TAG_BOARD_Y_DROP, TAG_BOARD_Z))
+				_pig_tag_labels[String(id)] = _add_price_tag(sp, text, piggy_bank_page)
+				_add_pig_button(pig, pig_cam, String(id), row)
+
+
+func _add_price_tag(center: Vector2, text: String, page: Control) -> Label:
+	var tag := PanelContainer.new()
+	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.05, 0.04, 0.95)
+	sb.set_corner_radius_all(3)
+	sb.set_border_width_all(1)
+	sb.border_color = Color(0.44, 0.34, 0.17)
+	sb.content_margin_left = 7.0
+	sb.content_margin_right = 7.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	tag.add_theme_stylebox_override("panel", sb)
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_color_override("font_color", Color(0.88, 0.84, 0.74))
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tag.add_child(label)
+	page.add_child(tag)
+	tag.reset_size()
+	tag.position = Vector2(center.x - tag.size.x * 0.5,
+		center.y - tag.size.y * 0.5)
+	return label
+
+
+## 价格牌文字：默认拥有 / 已解锁 / 待解锁价格，取决于解锁状态与 unlock_price。
+func _pig_tag_text(id: String, price: int) -> String:
+	if _main != null and _main.unlocked_pig_ids.has(id):
+		return "已解锁"
+	return "已拥有" if price <= 0 else "¥" + str(price)
+
+
+# ---- 买猪：点击猪 → 扣钱 → 写解锁列表 → 刷新价格牌 ----
+
+## 构建购买反馈提示（挂在商店面板顶层，淡入淡出由 _process 驱动）
+func _build_toast() -> void:
+	_toast = Label.new()
+	_toast.name = "BuyToast"
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.add_theme_font_size_override("font_size", 22)
+	_toast.add_theme_color_override("font_color", Color("#ffe9a8"))
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.set_anchor(SIDE_LEFT, 0.5)
+	_toast.set_anchor(SIDE_RIGHT, 0.5)
+	_toast.offset_left = -320
+	_toast.offset_right = 320
+	_toast.offset_top = 168
+	_toast.offset_bottom = 214
+	_toast.visible = false
+	shop_panel.add_child(_toast) # 最后加入 → 绘制在最上层
+
+
+func _show_toast(text: String) -> void:
+	if _toast == null:
 		return
-	# 事件坐标（视口空间）→ 面板局部坐标，避免依赖当前鼠标位置
-	var point: Vector2 = shop_panel.get_global_transform_with_canvas().affine_inverse() * mb.position
-	var item := _hammer_at(point)
-	if item == null:
-		item = _item_at(point)
-	if item == null:
+	_toast.text = text
+	_toast.visible = true
+	_toast_timer = 2.4
+
+
+## 给一只陈列猪盖透明按钮作点击命中区：用模型屏幕投影矩形，和价格牌同一相机。
+## 命中区再按所属隔间的上下范围裁剪——翅膀猪这类包围盒偏大的模型，AABB 投影会压到
+## 相邻隔间，不裁剪的话点下层猪可能命中上层按钮。
+func _add_pig_button(pig: Node3D, cam: Camera3D, id: String, row: int) -> void:
+	var rect: Rect2 = _screen_rect_of(pig, cam).grow(4.0)
+	var px: float = pig.global_position.x
+	var cell_top := cam.unproject_position(Vector3(px, float(PIG_CELL_TOP_Y[row]), PIG_SHELF_Z)).y
+	var cell_bottom := cam.unproject_position(Vector3(px, float(PIG_SHELF_BOARD_Y[row]), PIG_SHELF_Z)).y
+	rect.position.y = maxf(rect.position.y, cell_top)
+	rect.size.y = minf(rect.end.y, cell_bottom) - rect.position.y
+	if rect.size.x < 8.0 or rect.size.y < 8.0:
 		return
-	_open_item_card(item)
-	get_viewport().set_input_as_handled()
+	var btn := Button.new()
+	btn.name = "BuyPig_" + id
+	btn.flat = true
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	btn.add_theme_stylebox_override("hover", StyleBoxEmpty.new())
+	btn.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
+	btn.position = rect.position
+	btn.size = rect.size
+	btn.pressed.connect(buy_pig.bind(id))
+	piggy_bank_page.add_child(btn) # 盖在价格牌之后 → 点击优先命中按钮
+	# 鼠标进入时给出可购买提示
+	var tip := String(_pig_names.get(id, id))
+	var price: int = int(_pig_prices.get(id, 0))
+	btn.tooltip_text = ("解锁「" + tip + "」¥" + str(price)) if price > 0 else ("「" + tip + "」默认拥有")
+
+
+## 点击某只猪：已拥有则提示；钱不够提示差额；否则扣钱并解锁。
+func buy_pig(id: String) -> void:
+	if _main == null:
+		return
+	var price: int = int(_pig_prices.get(id, 0))
+	var name := String(_pig_names.get(id, id))
+	if _main.unlocked_pig_ids.has(id):
+		_show_toast("「" + name + "」已解锁，会在猪群刷新时出现")
+		return
+	if price <= 0:
+		_show_toast("「" + name + "」默认拥有")
+		return
+	if int(_main.score) < price:
+		_show_toast("解锁「" + name + "」需要 ¥" + str(price) + " · 当前 ¥" + str(int(_main.score)))
+		return
+	_main.score -= price
+	_main.unlocked_pig_ids.append(id)
+	Sound.play("cash")
+	_main.queue_redraw() # 顶栏金币数字即时刷新
+	var lbl: Label = _pig_tag_labels.get(id)
+	if lbl != null:
+		lbl.text = "已解锁"
+	# 买完弹「XX 已解锁！」庆祝画面（原作那套）；拿不到面板就退回文字提示
+	if _toast != null:
+		_toast.visible = false
+		_toast_timer = 0.0
+	var unlock_layer := _main.get_node_or_null("PigUnlockLayer")
+	if unlock_layer != null and unlock_layer.has_method("open_for"):
+		unlock_layer.call("open_for", id)
+	else:
+		_show_toast("已解锁「" + name + "」！之后会加入猪群")
+
+
+func _process(_delta: float) -> void:
+	if _toast_timer > 0.0:
+		_toast_timer -= _delta
+		if _toast_timer <= 0.0 and _toast != null:
+			_toast.visible = false
+
+	if _tooltip == null:
+		return
+	if not shop_panel.visible or not prop_shop_page.visible:
+		_tooltip.visible = false
+		return
+	if _item_rects.is_empty():
+		_build_item_rects()
+	var mouse := shop_panel.get_local_mouse_position()
+	var hit: Dictionary = {}
+	for entry: Dictionary in _item_rects:
+		if (entry["rect"] as Rect2).has_point(mouse):
+			hit = entry
+			break
+	if hit.is_empty():
+		_tooltip.visible = false
+		return
+	_show_tooltip(hit)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not shop_panel.visible:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE:
-			# 介绍卡优先关闭，其次才关整个商店面板
-			if _card_layer != null and _card_layer.visible:
-				_close_item_card()
-			else:
-				close_panel()
-			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_T:
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_T:
 			close_panel()
 			get_viewport().set_input_as_handled()
 
@@ -137,28 +418,41 @@ func toggle_panel() -> void:
 		open_panel()
 
 
-## 商店面板是否盖在游戏上：main.sync_cursor 用它决定要不要把系统箭头还回来
+func open_panel() -> void:
+	shop_panel.visible = true
+	_refresh_pig_tags() # 可能在旧商店解锁过，打开时同步价格牌
+	_sync_main_cursor()
+
+
+func _refresh_pig_tags() -> void:
+	if _main == null:
+		return
+	for id in _pig_tag_labels.keys():
+		var lbl: Label = _pig_tag_labels[id]
+		if lbl != null and is_instance_valid(lbl):
+			lbl.text = _pig_tag_text(String(id), int(_pig_prices.get(String(id), 0)))
+
+
+func close_panel() -> void:
+	shop_panel.visible = false
+	_sync_main_cursor()
+
+
+## 面板开着时主场景要把系统箭头还回来（锤子被这层盖住，藏箭头等于没指针）。
 func is_panel_open() -> bool:
 	return shop_panel != null and shop_panel.visible
 
 
-func open_panel() -> void:
-	shop_panel.visible = true
-
-
-func close_panel() -> void:
-	_close_item_card()
-	shop_panel.visible = false
+func _sync_main_cursor() -> void:
+	if _main != null and _main.has_method("sync_cursor"):
+		_main.call("sync_cursor")
 
 
 func _select_tab(tab: Tab) -> void:
 	_current_tab = tab
-	_close_item_card()
 	# 两个完全独立的页面：各自的 SubViewport 各自显示/隐藏。
 	piggy_bank_page.visible = tab == Tab.PIGGY_BANK
 	prop_shop_page.visible = tab == Tab.PROP_SHOP
-	if tab == Tab.PIGGY_BANK and _bag_page != null and _bag_page.has_method("refresh"):
-		_bag_page.refresh() # 打开背包时按最新库存重填格子
 	_refresh_tab_styles()
 
 
@@ -187,9 +481,8 @@ func _make_style(bg: Color, corner: int, border_color: Color, border_width: int)
 
 
 func _apply_round_button_styles() -> void:
-	# Shop 按钮：圆角正方形图标按钮，小内边距让图标尽量占满；继续按钮保留文字边距
-	_apply_button_styles(shop_button, 4.0, 4.0, 16)
-	_apply_button_styles(close_button, 6.0, 4.0, 12)
+	# 悬浮图标已撤，只剩面板右下角「继续」按钮保留文字边距
+	_apply_button_styles(continue_button, 20.0, 8.0, 12)
 
 
 func _apply_button_styles(btn: Button, margin_h: float, margin_v: float, corner: int) -> void:
@@ -224,7 +517,56 @@ func _refresh_tab_styles() -> void:
 		btn.add_theme_color_override("font_pressed_color", font_color)
 
 
-# 把道具的世界包围盒 8 个角反投影到屏幕，取外接矩形作为点击区域
+# ---- 道具悬浮提示卡片 ----
+
+func _build_tooltip() -> void:
+	_tooltip = PanelContainer.new()
+	_tooltip.name = "ItemTooltip"
+	_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE # 不挡住悬停检测
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = COLOR_TIP_BG
+	sb.set_corner_radius_all(10)
+	sb.set_border_width_all(2)
+	sb.border_color = COLOR_TIP_BORDER
+	sb.content_margin_left = 16.0
+	sb.content_margin_right = 16.0
+	sb.content_margin_top = 10.0
+	sb.content_margin_bottom = 10.0
+	_tooltip.add_theme_stylebox_override("panel", sb)
+	var vbox := VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 6)
+	_tip_title = Label.new()
+	_tip_title.add_theme_font_size_override("font_size", 20)
+	_tip_title.add_theme_color_override("font_color", COLOR_TIP_TITLE)
+	_tip_desc = Label.new()
+	_tip_desc.add_theme_font_size_override("font_size", 16)
+	_tip_desc.add_theme_color_override("font_color", COLOR_TEXT_LIGHT)
+	_tip_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tip_desc.custom_minimum_size = Vector2(300, 0)
+	vbox.add_child(_tip_title)
+	vbox.add_child(_tip_desc)
+	_tooltip.add_child(vbox)
+	_tooltip.visible = false
+	shop_panel.add_child(_tooltip) # 最后加入 → 绘制在最上层
+
+
+func _build_item_rects() -> void:
+	var shelf: Node3D = get_node_or_null("ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShelfRight")
+	var cam: Camera3D = get_node_or_null("ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShopCamera")
+	if shelf == null or cam == null:
+		return
+	for item: Node3D in shelf.get_children():
+		if not item.has_meta("display_name"):
+			continue
+		_item_rects.append({
+			"rect": _screen_rect_of(item, cam).grow(6.0),
+			"item_name": item.get_meta("display_name"),
+			"desc": item.get_meta("description"),
+		})
+
+
+# 把道具的世界包围盒 8 个角反投影到屏幕，取外接矩形作为悬停区域
 func _screen_rect_of(item: Node3D, cam: Camera3D) -> Rect2:
 	var world_aabb: AABB
 	var first := true
@@ -248,366 +590,13 @@ func _screen_rect_of(item: Node3D, cam: Camera3D) -> Rect2:
 	return rect
 
 
-## 左右货架商品共用的介绍卡（名称 / 预览 / 价格 / 技能 / 介绍 / 购买）
-func _build_item_card() -> void:
-	_load_card_fonts()
-
-	# 全屏遮罩：挡住背后的点击，点空白处关闭卡片
-	_card_layer = Control.new()
-	_card_layer.name = "ItemSkillCard"
-	_card_layer.z_index = 30
-	_card_layer.mouse_filter = Control.MOUSE_FILTER_STOP
-	_card_layer.visible = false
-	shop_panel.add_child(_card_layer)
-	_card_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_card_layer.gui_input.connect(_on_card_layer_input)
-
-	var center := CenterContainer.new()
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_card_layer.add_child(center)
-
-	var panel := PanelContainer.new()
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = HAMMER_CARD_BG
-	sb.set_corner_radius_all(16)
-	sb.set_border_width_all(2)
-	sb.border_color = HAMMER_CARD_BORDER
-	sb.content_margin_left = 30.0
-	sb.content_margin_right = 30.0
-	sb.content_margin_top = 24.0
-	sb.content_margin_bottom = 24.0
-	sb.shadow_color = Color(0, 0, 0, 0.45)
-	sb.shadow_size = 18
-	panel.add_theme_stylebox_override("panel", sb)
-	center.add_child(panel)
-
-	# 统一布局：名称（放大加粗）→ 锤子外观 → 价格 → 技能介绍 → 购买按钮
-	var vbox := VBoxContainer.new()
-	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vbox.add_theme_constant_override("separation", 12)
-	panel.add_child(vbox)
-
-	_card_title = _make_card_label("", 36, HAMMER_CARD_GOLD, _card_font_bold, HORIZONTAL_ALIGNMENT_CENTER)
-	vbox.add_child(_card_title)
-
-	_card_preview = TextureRect.new()
-	_card_preview.custom_minimum_size = Vector2(440, 250)
-	_card_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_card_preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_card_preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	vbox.add_child(_card_preview)
-
-	_card_price = _make_card_label("", 30, Color("#f2c14e"), _card_font_bold, HORIZONTAL_ALIGNMENT_CENTER)
-	vbox.add_child(_card_price)
-
-	_card_skill = _make_card_label("", 22, Color("#ffd58a"), _card_font_bold, HORIZONTAL_ALIGNMENT_CENTER)
-	vbox.add_child(_card_skill)
-
-	_card_desc = _make_card_label("", 20, HAMMER_CARD_DESC, _card_font_semibold, HORIZONTAL_ALIGNMENT_LEFT)
-	_card_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_card_desc.custom_minimum_size = Vector2(440, 0)
-	vbox.add_child(_card_desc)
-
-	_card_buy = Button.new()
-	_card_buy.text = "购买"
-	_card_buy.custom_minimum_size = Vector2(240, 54)
-	_card_buy.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_card_buy.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_style_card_button(_card_buy)
-	_card_buy.pressed.connect(_on_card_buy_pressed)
-	vbox.add_child(_card_buy)
-
-	_card_notice = _make_card_label("", 21, Color("#a9d98f"), _card_font_bold, HORIZONTAL_ALIGNMENT_CENTER)
-	vbox.add_child(_card_notice)
-
-
-func _load_card_fonts() -> void:
-	var file := FontFile.new()
-	if file.load_dynamic_font(HAMMER_CARD_FONT) != OK:
-		return
-	var bold := FontVariation.new()
-	bold.base_font = file
-	bold.variation_embolden = 0.7 # 名称 / 技能标题加粗
-	_card_font_bold = bold
-	var semibold := FontVariation.new()
-	semibold.base_font = file
-	semibold.variation_embolden = 0.55 # 介绍正文：放大后略加粗，保证在暗底上够清楚
-	_card_font_semibold = semibold
-
-
-func _make_card_label(text: String, size: int, color: Color, font: Font, align: HorizontalAlignment) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.horizontal_alignment = align
-	label.add_theme_font_size_override("font_size", size)
-	label.add_theme_color_override("font_color", color)
-	if font != null:
-		label.add_theme_font_override("font", font)
-	return label
-
-
-func _style_card_button(btn: Button) -> void:
-	btn.add_theme_stylebox_override("normal", _make_style(Color(0.42, 0.25, 0.09), 10, Color(0.72, 0.55, 0.12), 2))
-	btn.add_theme_stylebox_override("hover", _make_style(Color(0.54, 0.33, 0.12), 10, Color(0.96, 0.78, 0.25), 2))
-	btn.add_theme_stylebox_override("pressed", _make_style(Color(0.34, 0.2, 0.07), 10, Color(0.72, 0.55, 0.12), 2))
-	btn.add_theme_stylebox_override("disabled", _make_style(Color(0.24, 0.2, 0.15), 10, Color(0.45, 0.38, 0.26), 2))
-	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	btn.add_theme_color_override("font_color", Color("#ffe5ad"))
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("font_pressed_color", Color("#ffe5ad"))
-	btn.add_theme_color_override("font_disabled_color", Color("#a49a86"))
-	btn.add_theme_font_size_override("font_size", 24)
-	if _card_font_bold != null:
-		btn.add_theme_font_override("font", _card_font_bold)
-
-
-func _hammer_at(point: Vector2) -> Node3D:
-	if _hammer_rects.is_empty():
-		_build_shelf_rects("ShelfLeft", _hammer_rects)
-	for entry: Dictionary in _hammer_rects:
-		if (entry["rect"] as Rect2).has_point(point):
-			return entry["node"] as Node3D
-	return null
-
-
-## 右货架三个技能道具的点击区域
-func _item_at(point: Vector2) -> Node3D:
-	if _item_rects.is_empty():
-		_build_shelf_rects("ShelfRight", _item_rects)
-	for entry: Dictionary in _item_rects:
-		if (entry["rect"] as Rect2).has_point(point):
-			return entry["node"] as Node3D
-	return null
-
-
-## 把货架上每个带 display_name 的模型投影成屏幕矩形，作为点击命中区
-func _build_shelf_rects(shelf_name: String, out: Array) -> void:
-	var shelf: Node3D = get_node_or_null("ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/" + shelf_name)
-	var cam: Camera3D = get_node_or_null("ShopPanel/Pages/PropShopPage/ShopViewport/PropShop/ShopCamera")
-	if shelf == null or cam == null:
-		return
-	for item: Node3D in shelf.get_children():
-		if not item.has_meta("display_name"):
-			continue
-		out.append({"rect": _screen_rect_of(item, cam).grow(6.0), "node": item})
-
-
-## 左右货架商品共用同一张介绍卡：大标题 → 预览 → 定价 → 技能 → 介绍 → 购买
-func _open_item_card(item: Node3D) -> void:
-	_card_item = item
-	_card_title.text = String(item.get_meta("display_name", "道具"))
-	_card_price.text = "¥" + str(_meta_price(item))
-	_card_skill.text = "技能：" + _meta_skill(item)
-	_card_desc.text = String(item.get_meta("description", ""))
-	_set_notice("", Color("#a9d98f")) # 每次换卡清空购买反馈，同时保持卡片高度不变
-	_show_item_preview(String(item.get_meta("model_path", "")), _meta_id(item))
-	_refresh_card_buy_state()
-	if _block_reason(item) == "金币不足": # 买不起时先把原因写在卡内，按钮同步置灰
-		_set_notice("金币不足，还差 ¥" + str(_meta_price(item) - _balance()), Color("#e7a6a4"))
-	_card_layer.visible = true
-
-
-func _close_item_card() -> void:
-	if _card_layer != null:
-		_card_layer.visible = false
-
-
-func _on_card_layer_input(event: InputEvent) -> void:
-	# 只有点在卡片外的遮罩上才关闭（卡片本体 mouse_filter = STOP，会自己吃掉点击）
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		_close_item_card()
-
-
-## 购买：依次判断已拥有 / 金币 / 背包位置，成功后按类型入包（锤子区 / 技能道具区）
-func _on_card_buy_pressed() -> void:
-	if _card_item == null or item_system == null:
-		return
-	var info := {
-		"id": _meta_id(_card_item),
-		"kind": _meta_kind(_card_item),
-		"name": String(_card_item.get_meta("display_name", "道具")),
-		"price": _meta_price(_card_item),
-		"skill": _meta_skill(_card_item),
-		"desc": String(_card_item.get_meta("description", "")),
-		"model_path": String(_card_item.get_meta("model_path", "")),
-	}
-	var result: Dictionary = item_system.purchase(info)
-	if not bool(result.get("ok", false)):
-		_set_notice(String(result.get("reason", "无法购买")), Color("#e7a6a4"))
-		_refresh_card_buy_state()
-		return
-	Sound.play("cash")
-	_set_notice("已加入背包「" + String(info["name"]) + "」 -¥" + str(info["price"]) + "，余额 ¥" + str(_balance()), Color("#a9d98f"))
-	_refresh_card_buy_state()
-
-
-# 左货架沿用 hammer_* 键名，右货架用 item_* 键名，这里统一读取
-func _meta_id(item: Node3D) -> String:
-	return String(item.get_meta("item_id", item.get_meta("hammer_id", "")))
-
-
-func _meta_price(item: Node3D) -> int:
-	return int(item.get_meta("item_price", item.get_meta("hammer_price", 0)))
-
-
-func _meta_skill(item: Node3D) -> String:
-	return String(item.get_meta("item_skill", item.get_meta("hammer_skill", "")))
-
-
-func _meta_kind(item: Node3D) -> String:
-	if item.has_meta("item_kind"):
-		return String(item.get_meta("item_kind"))
-	return "hammer" if item.has_meta("hammer_id") else "item"
-
-
-## 购买前的拦截原因（已拥有 / 背包已满 / 金币不足）；空字符串 = 可以购买
-func _block_reason(item: Node3D) -> String:
-	if item_system == null:
-		return ""
-	if _meta_kind(item) == "hammer" and item_system.has_hammer(_meta_id(item)):
-		return "已拥有"
-	if _balance() < _meta_price(item):
-		return "金币不足"
-	if not item_system.can_store(_meta_kind(item), _meta_id(item)):
-		return "背包已满"
-	return ""
-
-
-func _refresh_card_buy_state() -> void:
-	if _card_buy == null:
-		return
-	var reason := _block_reason(_card_item) if _card_item != null else ""
-	_card_buy.text = "已拥有" if reason == "已拥有" else "购买"
-	# 已拥有 / 金币不足：按钮置灰；背包已满保留可点，点了在卡内提示「背包已满」
-	_card_buy.disabled = reason == "已拥有" or reason == "金币不足"
-
-
-func _balance() -> int:
-	if _host == null:
-		return 0
-	var value: Variant = _host.get("score")
-	return int(value) if value != null else 0
-
-
-func _set_notice(text: String, color: Color) -> void:
-	_card_notice.text = text
-	_card_notice.add_theme_color_override("font_color", color)
-
-
-## 新局重置：已购锤子与消耗型道具清空（main.reset_game 调用，语义同 shop.reset_run）
-func reset_purchases() -> void:
-	if item_system != null:
-		item_system.reset_run()
-	if _bag_page != null and _bag_page.has_method("refresh"):
-		_bag_page.refresh()
-	if _card_layer != null and _card_layer.visible:
-		_refresh_card_buy_state()
-
-
-# ---- 介绍卡里的锤子外观（独立 SubViewport 实时渲染） ----
-
-# ---- 介绍卡里的商品外观（独立 SubViewport 实时渲染） ----
-
-func _show_item_preview(model_path: String, item_id: String) -> void:
-	_ensure_preview_viewport()
-	if is_instance_valid(_preview_model):
-		_preview_model.free() # 立即释放，避免旧模型参与取景
-		_preview_model = null
-	var packed: Resource = load(model_path) if model_path != "" else null
-	if packed is PackedScene:
-		var model: Node = (packed as PackedScene).instantiate()
-		if model is Node3D:
-			_preview_model = model as Node3D
-			_preview_pivot.add_child(_preview_model)
-			if item_id == "golden":
-				_tune_golden_preview(_preview_model)
-		else:
-			model.free()
-	_frame_preview_camera()
-	_card_preview.texture = _preview_vp.get_texture()
-
-
-func _ensure_preview_viewport() -> void:
-	if _preview_vp != null:
-		return
-	_preview_vp = SubViewport.new()
-	_preview_vp.name = "ItemCardPreview"
-	_preview_vp.size = HAMMER_PREVIEW_SIZE
-	_preview_vp.transparent_bg = true
-	_preview_vp.own_world_3d = true
-	_preview_vp.handle_input_locally = false
-	_preview_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	add_child(_preview_vp)
-
-	# 与图标烘焙同一套环境：透明底 + 环境光，保证暗铁 / 深木也有层次
-	var env_node := WorldEnvironment.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_CLEAR_COLOR
-	env.background_color = Color(0, 0, 0, 0)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.86, 0.83, 0.79)
-	env.ambient_light_energy = 0.7
-	env_node.environment = env
-	_preview_vp.add_child(env_node)
-
-	var key_light := DirectionalLight3D.new()
-	key_light.rotation_degrees = Vector3(-42, -38, 0)
-	key_light.light_energy = 1.3
-	_preview_vp.add_child(key_light)
-
-	var fill := OmniLight3D.new()
-	fill.position = Vector3(-2.2, 1.4, 2.2)
-	fill.light_energy = 0.55
-	fill.omni_range = 9.0
-	_preview_vp.add_child(fill)
-
-	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-25, 140, 0)
-	rim.light_energy = 0.7
-	rim.light_color = Color(1.0, 0.9, 0.78)
-	_preview_vp.add_child(rim)
-
-	_preview_pivot = Node3D.new()
-	_preview_vp.add_child(_preview_pivot)
-
-	_preview_cam = Camera3D.new()
-	_preview_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
-	_preview_vp.add_child(_preview_cam)
-
-
-## 按模型包围盒自动取景：正交相机 + 略偏右上的正面视角
-func _frame_preview_camera() -> void:
-	var box := AABB()
-	var first := true
-	if is_instance_valid(_preview_model):
-		for vi in _preview_model.find_children("*", "VisualInstance3D", true, false):
-			var inst := vi as VisualInstance3D
-			var b: AABB = inst.global_transform * inst.get_aabb()
-			box = b if first else box.merge(b)
-			first = false
-	if first:
-		box = AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE)
-	var center := box.get_center()
-	var max_dim := maxf(maxf(box.size.x, box.size.y), box.size.z)
-	_preview_cam.size = max_dim * 1.12
-	var dir := Vector3(0.42, 0.26, 1.0).normalized()
-	_preview_cam.position = center + dir * (max_dim * 3.0 + 1.0)
-	_preview_cam.look_at(center, Vector3.UP)
-	_preview_cam.near = 0.05
-	_preview_cam.far = 64.0
-
-
-## 黄金锤纯金属材质在无反射场景会发黑，压金属度 + 收粗糙度（与左货架一致）
-func _tune_golden_preview(root: Node) -> void:
-	for node in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		for i in mi.mesh.get_surface_count():
-			var mat := mi.get_active_material(i)
-			if mat is StandardMaterial3D:
-				var tuned: StandardMaterial3D = (mat as StandardMaterial3D).duplicate()
-				tuned.metallic = GOLDEN_PREVIEW_METALLIC
-				tuned.roughness = GOLDEN_PREVIEW_ROUGHNESS
-				mi.set_surface_override_material(i, tuned)
+func _show_tooltip(entry: Dictionary) -> void:
+	if _tip_title.text != entry["item_name"]:
+		_tip_title.text = entry["item_name"]
+		_tip_desc.text = entry["desc"]
+		_tooltip.reset_size()
+	var pos: Vector2 = shop_panel.get_local_mouse_position() + Vector2(18, 18)
+	pos.x = clampf(pos.x, 8.0, shop_panel.size.x - _tooltip.size.x - 8.0)
+	pos.y = clampf(pos.y, 8.0, shop_panel.size.y - _tooltip.size.y - 8.0)
+	_tooltip.position = pos
+	_tooltip.visible = true

@@ -7,7 +7,7 @@ class_name Desk3D
 ## 透视下屏幕↔世界的换算不是线性的，用 _screen_to_desk()（project_ray_origin/normal
 ## 与桌面平面 y=0 求交）把屏幕像素反投影成桌面世界坐标，桌板就照它算尺寸：
 ## 桌板 = 猪活动区（PIG_BOUNDS）外扩一圈，所以猪始终站在桌上，不会跑出桌沿。
-## 桌子是静止的，渲染模式 UPDATE_ONCE（只画一帧）。
+## 主游戏接入动态模型后持续渲染。
 
 const VIEW_W := 1280.0
 const VIEW_H := 800.0
@@ -304,14 +304,17 @@ func _build_scene() -> void:
 	key.position = Vector3(4.0, 7.0, 5.0)
 	key.look_at_from_position(key.position, Vector3.ZERO)
 	key.light_color = Color("#ffe0ba")
-	key.light_energy = 0.98
+	key.light_energy = 0.88
+	key.shadow_enabled = true
+	key.directional_shadow_max_distance = 22.0
+	key.shadow_opacity = 0.68
 	add_child(key)
 
 	var fill := DirectionalLight3D.new()
 	fill.position = Vector3(-5.0, 3.0, -3.0)
 	fill.look_at_from_position(fill.position, Vector3.ZERO)
 	fill.light_color = Color("#d4b18b")
-	fill.light_energy = 0.28
+	fill.light_energy = 0.21
 	add_child(fill)
 	var room_environment := WorldEnvironment.new()
 	var environment := Environment.new()
@@ -319,6 +322,7 @@ func _build_scene() -> void:
 	environment.ambient_light_color = Color("#8d7155")
 	environment.ambient_light_energy = 0.27
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.tonemap_exposure = 0.78
 	room_environment.environment = environment
 	add_child(room_environment)
 
@@ -636,7 +640,7 @@ func _build_desk_lamp(base: Vector3, parent: Node3D, scale_factor: float) -> voi
 	var lamp_light := SpotLight3D.new()
 	lamp_light.name = "WarmDeskLamp"
 	lamp_light.light_color = Color("#ffd09a")
-	lamp_light.light_energy = 2.2
+	lamp_light.light_energy = 1.95
 	lamp_light.spot_range = 4.8 * scale_factor
 	lamp_light.spot_angle = 58.0
 	lamp_light.shadow_enabled = false
@@ -1106,3 +1110,61 @@ func clutter_anchor_screen(anchor: String) -> Vector2:
 	if _cam == null or not _clutter_anchors.has(anchor):
 		return Vector2.INF
 	return _cam.unproject_position(_clutter_anchors[anchor])
+
+# 将逻辑画布上的瞄准点沿桌面相机射线投到指定高度。
+func at_height(pixel: Vector2, height: float) -> Vector3:
+	var eye := _cam.project_ray_origin(pixel)
+	var ray := _cam.project_ray_normal(pixel)
+	return eye + ray * ((height - eye.y) / ray.y)
+
+func set_shuffle_camera(enabled: bool) -> void:
+	var angle := minf(_pitch, deg_to_rad(38.0)) if enabled else _pitch
+	var dist := dist_override if dist_override > 0.0 else CAM_DIST
+	_cam.look_at_from_position(Vector3(0.0, dist * sin(angle), dist * cos(angle)), Vector3.ZERO)
+	_cam.force_update_transform()
+
+func build_shuffle_coins(slots: Array, row_y: float) -> Node3D:
+	var display := Node3D.new()
+	display.name = "ShuffleCoins"
+	add_child(display)
+	var scene := preload("res://assets/models/coin_silver.glb")
+	var model := scene.instantiate()
+	var source := model as MeshInstance3D
+	if source == null:
+		source = model.find_children("*", "MeshInstance3D", true)[0] as MeshInstance3D
+	var bounds := source.get_aabb()
+	var coin_scale := 0.38 / maxf(bounds.size.x, bounds.size.y)
+	var coin_pose := Basis(Vector3.RIGHT, -PI / 2.0).scaled(Vector3.ONE * coin_scale)
+	var thickness := bounds.size.z * coin_scale
+	var center_offset := coin_pose * bounds.get_center()
+	var coins := MultiMesh.new()
+	coins.transform_format = MultiMesh.TRANSFORM_3D
+	var coin_mesh := source.mesh.duplicate() as ArrayMesh
+	for surface in range(coin_mesh.get_surface_count()):
+		var original := coin_mesh.surface_get_material(surface) as StandardMaterial3D
+		if original != null:
+			var gold := original.duplicate() as StandardMaterial3D
+			gold.albedo_color = Color(1.0, 0.85, 0.50)
+			gold.metallic = 0.28
+			gold.roughness = 0.38
+			gold.metallic_specular = 0.52
+			coin_mesh.surface_set_material(surface, gold)
+	coins.mesh = coin_mesh
+	model.free()
+	var transforms: Array[Transform3D] = []
+	for slot: Vector2 in slots:
+		for row in range(2):
+			for col in range(4):
+				var pixel := Vector2(slot.x + (float(col) - 1.5) * 32.0, row_y - float(row) * 32.0)
+				var base := at_height(pixel, _surface_y() + thickness * 0.5)
+				var height := 9 if row == 0 else 17
+				for layer in range(height):
+					var offset := Vector3.UP * float(layer) * thickness
+					transforms.append(Transform3D(coin_pose, base + offset - center_offset))
+	coins.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		coins.set_instance_transform(i, transforms[i])
+	var mesh := MultiMeshInstance3D.new()
+	mesh.multimesh = coins
+	display.add_child(mesh)
+	return display

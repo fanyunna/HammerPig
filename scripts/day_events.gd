@@ -9,7 +9,9 @@ extends Node
 
 const PANEL_RECT := Rect2(290, 84, 700, 632)
 const CONFIRM_RECT := Rect2(545, 648, 190, 50) # 结果态的「收下」，与转盘同位
-const SCHEDULE := {2: "pawn", 4: "dice", 6: "calls", 8: "shuffle"} # 天数 → 玩法
+const SCHEDULE := {2: "pawn", 4: "dice", 6: "calls"} # 天数 → 玩法
+const SHUFFLE_FIRST_DAY := 8
+const SHUFFLE_INTERVAL_DAYS := 4
 const Pawn3DScript := preload("res://scripts/pawn3d.gd")
 const Pig3DScript := preload("res://scripts/pig3d.gd")
 const MAX_PER_RUN := 4
@@ -45,9 +47,10 @@ const CALL_FAIL_STAMINA := 45.0
 # —— 猪猪洗牌（Piggy Shuffle）——
 # 玩家先选下注额、再点一只猪把钱放进去（那只猪变绿），四猪三轮快速换位后认出它。
 const SHUFFLE_PIG_COUNT := 3
-const SHUFFLE_SLOTS := [Vector2(460, 300), Vector2(640, 300), Vector2(820, 300)]
+const SHUFFLE_SLOTS := [Vector2(460, 370), Vector2(640, 370), Vector2(820, 370)]
 const SHUFFLE_BET_RECTS := [Rect2(330, 552, 160, 54), Rect2(520, 552, 160, 54), Rect2(710, 552, 160, 54)]
 const SHUFFLE_BETS := [10, 50, 100]
+const SHUFFLE_EXIT_RECT := Rect2(520, 622, 160, 46)
 const SHUFFLE_PIG_SIZE := 150.0
 const SHUFFLE_ROUNDS := 3
 const SHUFFLE_SWAPS_PER_ROUND := 4
@@ -62,6 +65,7 @@ const SHUFFLE_POUR_SFX := [0.04, 0.20, 0.40, 0.66] # 叮当声的节拍（秒）
 var main # 主游戏节点（main.gd），setup() 注入
 var pawn3d # 当铺 3D 场景视口（settings.pawn_3d 控制；headless 下为 null，自绘作保底）
 var served := 0 # 本局已发的事件数（上限 MAX_PER_RUN）
+var next_shuffle_day := SHUFFLE_FIRST_DAY
 var last_day := 0 # 已处理到的日历天数：跨天只发新里程碑，不重发
 var pending: Array[String] = [] # 排队中的事件：一次只放一场，被打断就顺延
 var gap_t := 0.0
@@ -115,7 +119,8 @@ var shuffle_anim_t := 0.0
 var shuffle_anim_total := 0.0
 var shuffle_anim_hop: Array[float] = [] # 每只猪这次滑行的腾空高度：交换时一高一低错开
 var shuffle_pour_t := 0.0 # 金币涌入倒计时（>0 时还没开始换位）
-var shuffle_pour_origin := Vector2(640, 580) # 金币喷出处：玩家刚按下的下注按钮中心
+const SHUFFLE_COIN_ROW_Y := 270.0
+var shuffle_coin_display: Node3D
 var shuffle_t := 0.0 # 距离下一次换位 / 开奖的倒计时
 var shuffle_round := 0
 var shuffle_swaps_done := 0
@@ -144,8 +149,9 @@ func is_open() -> bool:
 	return active != ""
 
 func reset_run() -> void:
-	last_day = 1 if main == null else int(main.game_day)
+	last_day = 0 if main == null else maxi(0, int(main.game_day) - 1)
 	served = 0
+	next_shuffle_day = SHUFFLE_FIRST_DAY
 	pending.clear()
 	gap_t = 0.0
 	warn_id = ""
@@ -185,8 +191,11 @@ func _process(delta: float) -> void:
 	if warn_id != "": # 预警倒计时：走完才开桌；期间被账单/转盘抢先就退回队列顺延
 		warn_t -= delta
 		if warn_t <= 0.0:
-			if _can_open():
-				served += 1
+			if _can_open() and _can_afford_event(warn_id):
+				if warn_id == "shuffle":
+					next_shuffle_day = int(main.game_day) + SHUFFLE_INTERVAL_DAYS
+				else:
+					served += 1
 				_open(warn_id)
 				gap_t = GAP_SECONDS
 			else:
@@ -230,12 +239,11 @@ func _schedule_check() -> void:
 			if not SCHEDULE.has(m) or served >= MAX_PER_RUN:
 				continue
 			var id := String(SCHEDULE[m])
-			if id == "shuffle":
-				if _shuffle_enabled():
-					pending.append(id)
-			elif _day_events_enabled():
+			if _day_events_enabled():
 				pending.append(id)
 		last_day = day
+	if _shuffle_enabled() and day >= next_shuffle_day and warn_id != "shuffle" and active != "shuffle" and not pending.has("shuffle"):
+		pending.append("shuffle")
 	if warn_id != "":
 		return # 预警中：等倒计时走完
 	if pending.is_empty() or active != "" or gap_t > 0.0:
@@ -243,8 +251,14 @@ func _schedule_check() -> void:
 	if not _can_open():
 		return # 账单考核 / 转盘 / 弹窗在场：顺延，不丢弃
 	# 不直接开桌：先在顶部喊一嗓子，给玩家收尾手里活的时间
-	warn_id = pending.pop_front()
-	warn_t = WARN_SECONDS
+	for i in range(pending.size()):
+		if _can_afford_event(pending[i]):
+			warn_id = pending.pop_at(i)
+			warn_t = WARN_SECONDS
+			break
+
+func _can_afford_event(id: String) -> bool:
+	return id != "shuffle" or int(main.score) >= SHUFFLE_BETS[0]
 
 func _can_open() -> bool:
 	return main.phase == "playing" and not main.intro_open \
@@ -255,6 +269,8 @@ func _can_open() -> bool:
 		and main.gamble_state != "flip" and main.gamble_state != "result"
 
 func _open(id: String) -> void:
+	if not _can_afford_event(id):
+		return
 	active = id
 	open_t = 0.0 # 重新起播入场动画
 	pawn_bang = 0.0
@@ -346,6 +362,9 @@ func handle_key(keycode: int) -> bool:
 		_calls_pick(int(keycode - KEY_1))
 		return true
 	if active == "shuffle":
+		if keycode == KEY_ESCAPE and shuffle_state in ["bet", "place"]:
+			_cancel_shuffle()
+			return true
 		if shuffle_state == "bet" and keycode >= KEY_1 and keycode <= KEY_3:
 			_shuffle_bet(int(keycode - KEY_1))
 			return true
@@ -610,9 +629,27 @@ func _shuffle_begin() -> void:
 
 
 func _shuffle_set_viewport_active(on: bool) -> void:
+	if is_instance_valid(shuffle_coin_display):
+		shuffle_coin_display.visible = on
 	# 视口平时 UPDATE_DISABLED：不占 GPU；开桌才逐帧刷新绿猪与诱饵猪。
 	for vp in shuffle_viewports:
-		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on and main.desk3d == null else SubViewport.UPDATE_DISABLED
+		if not on and is_instance_valid(vp.desk_anchor):
+			vp.desk_anchor.hide()
+
+func place_shuffle_pigs() -> void:
+	if main.desk3d == null:
+		return
+	if not is_instance_valid(shuffle_coin_display):
+		var desk: Desk3D = main.desk3d
+		shuffle_coin_display = desk.build_shuffle_coins(SHUFFLE_SLOTS, SHUFFLE_COIN_ROW_Y)
+	shuffle_coin_display.show()
+	for id in range(shuffle_viewports.size()):
+		var vp: Pig3D = shuffle_viewports[id]
+		var pos := shuffle_pig_pos[id]
+		var lift := maxf(0.0, SHUFFLE_SLOTS[id].y - pos.y) / 90.0
+		vp.place_on_desk(main.desk3d, pos, 0.65, Vector2.ONE, lift)
+
 
 
 func _shuffle_types() -> Array:
@@ -639,7 +676,6 @@ func _shuffle_bet(index: int) -> void:
 		Sound.play("stamp", 0.7)
 		return
 	shuffle_bet = amount
-	shuffle_pour_origin = SHUFFLE_BET_RECTS[index].get_center() # 待会儿金币从刚按的这个按钮喷出来
 	main.score -= amount # 先押出去：猜中返 2 倍，猜错这笔就没了
 	shuffle_state = "place"
 	Sound.play("click")
@@ -747,7 +783,17 @@ func _shuffle_swap() -> void:
 	Sound.play("click", 0.9 + 0.04 * float(shuffle_swaps_done))
 
 
+func _cancel_shuffle() -> void:
+	if shuffle_state == "place":
+		main.score += shuffle_bet
+	shuffle_bet = 0
+	shuffle_state = ""
+	_close()
+
 func _shuffle_click(point: Vector2) -> void:
+	if shuffle_state in ["bet", "place"] and SHUFFLE_EXIT_RECT.has_point(point):
+		_cancel_shuffle()
+		return
 	match shuffle_state:
 		"bet":
 			for i in range(SHUFFLE_BET_RECTS.size()):
@@ -795,6 +841,9 @@ func draw(p) -> void:
 	if warn_id != "":
 		_draw_warn() # 开桌预警横幅：游戏不暂停，玩家可以收完手里这一锤
 	if active == "":
+		return
+	if active == "shuffle":
+		_draw_shuffle()
 		return
 	p.panel(PANEL_RECT, Color("#37251a"), 18)
 	p.draw_rect(PANEL_RECT.grow(-4), Color("#e0b552"), false, 2.0) # 暖黄描边，和转盘一个基调
@@ -1100,14 +1149,7 @@ func _draw_shuffle() -> void:
 			hint = ("¥" + str(shuffle_bet) + " 的金币正涌进这只猪 · 盯紧它！") if pouring else ("第 " + str(shuffle_round + 1) + " / " + str(SHUFFLE_ROUNDS) + " 轮 · 盯住那只猪！")
 		"pick": hint = "停！选出刚才放钱的那只猪"
 		"result": hint = "猜中了拿两倍，猜错了这笔钱就没了"
-	_panel_title("猪猪洗牌 · Piggy Shuffle", hint)
-
-	# 原作的深红台面 + 浅色描边，洗牌时猪在上面快速滑行
-	var felt := Rect2(312, 130, 656, 400)
-	p.panel(felt, Color("#6b1f24"), 14)
-	p.draw_rect(felt.grow(-5), Color("#e8d7b0"), false, 1.8)
-	for i in range(SHUFFLE_PIG_COUNT):
-		p.panel(Rect2(SHUFFLE_SLOTS[i].x - 62, SHUFFLE_SLOTS[i].y + 54, 124, 14), Color("#5b3b22"), 4)
+	p.text_center(hint, cx, 165, 18, Color("#ffe092"))
 
 	var types: Array = _shuffle_types()
 	var ground_y := float(SHUFFLE_SLOTS[0].y) + 54.0 # 槽位地面：猪腾空时影子留在这儿
@@ -1127,14 +1169,17 @@ func _draw_shuffle() -> void:
 			glow = smoothstep(0.0, 0.15, pk) * (0.78 + 0.22 * sin(main.elapsed * 24.0)) * (1.0 - smoothstep(0.86, 1.0, pk))
 		# —— 腾空高度：阴影留在槽位地面，随腾空收缩变淡 ——
 		var lift := clampf(float(SHUFFLE_SLOTS[0].y) - pos.y, 0.0, 60.0) / 60.0
-		_ellipse(p, Vector2(pos.x, ground_y), 46.0 * (1.0 - 0.32 * lift), 10.0 * (1.0 - 0.35 * lift),
-			Color(0.04, 0.03, 0.02, 0.38 * (1.0 - 0.5 * lift)))
+		if main.desk3d == null:
+			_ellipse(p, Vector2(pos.x, ground_y), 46.0 * (1.0 - 0.32 * lift), 10.0 * (1.0 - 0.35 * lift),
+				Color(0.04, 0.03, 0.02, 0.38 * (1.0 - 0.5 * lift)))
 		if glow > 0.0:
 			# 金币被吞进去时那团金光：画在猪身后，多层淡金叠出柔边
 			for g in range(6):
 				var gr := 52.0 + 12.0 * float(g) + 3.0 * sin(main.elapsed * 9.5 + float(g))
 				p.draw_circle(pos + Vector2(0, -2), gr, Color(1.0, 0.83, 0.42, glow * 0.035 * float(6 - g)))
-		if id < shuffle_viewports.size():
+		if main.desk3d != null and id < shuffle_viewports.size():
+			pass # 模型和投影由桌面视口渲染。
+		elif id < shuffle_viewports.size():
 			var vp = shuffle_viewports[id]
 			var tex: Texture2D = vp.get_texture()
 			# —— 滑行速度感：拖影 + 朝行进方向倾斜 + 沿行进方向拉长一点 ——
@@ -1168,6 +1213,8 @@ func _draw_shuffle() -> void:
 	if pouring and shuffle_target_pig >= 0:
 		_draw_shuffle_pour(p, pour_age, shuffle_pig_pos[shuffle_target_pig] + Vector2(0.0, -2.0))
 
+	if shuffle_state in ["bet", "place"]:
+		p.button(SHUFFLE_EXIT_RECT, "退出 [Esc]")
 	match shuffle_state:
 		"bet":
 			p.text_center("下注金额（余额 ¥" + str(int(main.score)) + "）", cx, 516, 16, Color("#e7c98a"))
@@ -1209,8 +1256,8 @@ func _draw_pour_spark(p, c: Vector2, k: float, rad: float) -> void:
 
 
 func _draw_shuffle_pour(p, age: float, target: Vector2) -> void:
-	var origin: Vector2 = shuffle_pour_origin
-	var center: Vector2 = target + Vector2(0.0, 4.0)
+	var origin := Vector2(target.x, SHUFFLE_COIN_ROW_Y - 10.0)
+	var center := target + Vector2(0.0, -14.0)
 	for i in range(SHUFFLE_POUR_COINS):
 		var r1 := _pour_rnd(i, 1)
 		var r2 := _pour_rnd(i, 2)
@@ -1224,18 +1271,8 @@ func _draw_shuffle_pour(p, age: float, target: Vector2) -> void:
 		var t := (age - delay) / dur
 		if t < 0.0:
 			continue
-		# 起点：过半从玩家刚按下的下注按钮喷出，台面左右再各补一股，量才铺得满
-		var start: Vector2
-		if r3 < 0.56:
-			start = origin + Vector2((r4 - 0.5) * 150.0, (r5 - 0.5) * 16.0 + 4.0)
-		elif r3 < 0.78:
-			start = Vector2(336.0 + r4 * 74.0, 606.0 + r5 * 26.0)
-		else:
-			start = Vector2(866.0 + r4 * 74.0, 606.0 + r5 * 26.0)
-		# 落点：目标猪肚子附近的小片散射
-		var ea := r6 * TAU
-		var er := 8.0 + r4 * 24.0
-		var end := center + Vector2(cos(ea) * er, sin(ea) * er * 0.8)
+		var start := origin + Vector2((r4 - 0.5) * 140.0, (r3 - 0.5) * 48.0)
+		var end := center + Vector2((r5 - 0.5) * 5.0, (r6 - 0.5) * 8.0)
 		var ctrl := Vector2(lerpf(start.x, end.x, 0.42) + (r5 - 0.5) * 130.0, minf(start.y, end.y) - 66.0 - r2 * 86.0)
 		var rad := 7.0 + r6 * 3.8
 		if t >= 1.0:

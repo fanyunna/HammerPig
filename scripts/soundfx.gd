@@ -36,6 +36,11 @@ const SAMPLES := {
 }
 const SAMPLE_DIR := "res://assets/audio/"
 const LIST := {
+    "card_select": 0.32,
+    "swing": 0.22,
+    "ceramic": 0.28,
+    "deny": 0.22,
+    "deposit": 0.42,
     "miss": 0.16,       # 挥空：一道风
     "pop": 0.34,        # 猪碎：闷响 + 碎裂
     "cash": 0.16,       # 进账：一声清脆的"叮"
@@ -327,6 +332,22 @@ func _make_ambience() -> AudioStream:
 
 func _build(name: String, buf: PackedFloat32Array) -> void:
     match name:
+        "card_select":
+            _noise(buf, 0.08, 0.48, 0.22, 9.0)
+            _tone(buf, 660.0, 660.0, 0.14, 1, 0.32, 5.0, 0.02)
+            _tone(buf, 990.0, 990.0, 0.18, 0, 0.28, 5.0, 0.12)
+        "swing": # 锤子划过空气，先轻后重
+            _noise(buf, 0.19, 0.48, 0.5, 2.0)
+            _tone(buf, 420.0, 130.0, 0.17, 0, 0.12, 3.0)
+        "ceramic": # 陶罐裂片的短促脆响
+            _noise(buf, 0.12, 0.65, 0.4, 10.0)
+            for i in range(4):
+                _tone(buf, 1800.0 + i * 420.0, 950.0 + i * 250.0, 0.055, 0, 0.15, 9.0, float(i) * 0.022)
+        "deny": # 无法支付或操作时的低音提示
+            _tone(buf, 330.0, 245.0, 0.18, 1, 0.4, 5.0)
+        "deposit": # 金币依次入库
+            for i in range(4):
+                _tone(buf, 1150.0 + i * 160.0, 850.0 + i * 160.0, 0.13, 0, 0.32, 7.0, float(i) * 0.07)
         "miss": # 挥空：什么都没打到的风声，要比命中轻得多
             _noise(buf, 0.14, 0.42, 0.5, 9.0)
             _tone(buf, 300.0, 120.0, 0.10, 1, 0.12, 7.0)
