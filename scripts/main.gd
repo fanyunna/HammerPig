@@ -3982,35 +3982,36 @@ func draw_special_coin_face(c: Vector2, r: float, sx: float, heads: bool) -> voi
 ## 加载 3D 倾角帧：模型真实旋转渲染，倾斜帧带侧壁厚度，避免平面贴图压扁的 2D 感
 func _load_coin_frames() -> void:
 	var dir := "res://assets/art/coin_frames_hi/" # 金/银都已重烘 512px，旧 256px 目录不再引用
-	# 金、银各用自己那套 3D 渲染帧：不能再拿银币帧整体染色充金币，
-	# 染色会压平金色高光与浮雕明暗，飞起来就像一片黄纸。
-	for variant in ["silver", "gold"]:
-		var frames: Array[Texture2D] = []
-		for i in range(COIN_TILTS.size()):
-			var path := "%scoin_%s_%02d.png" % [dir, variant, i]
-			frames.append(_load_png_texture(path)) # 走 Image.load_from_file，不依赖 .import
-		coin_frames[variant] = frames
-		# 每种币另有一套"背面朝镜头"的帧：赌正反时必须真的换面，不能只把倾角取反
-		var back_frames: Array[Texture2D] = []
-		for i in range(COIN_TILTS.size()):
-			back_frames.append(_load_png_texture("%scoin_%s_back_%02d.png" % [dir, variant, i]))
-		coin_frames[variant + "_back"] = back_frames
-		# 平躺帧：真 3D 俯角渲染，自带椭圆币面 + 前缘侧壁厚度，落桌停留时替代 2D 压扁
-		var flat: Array[Texture2D] = [
-			_load_png_texture("%scoin_%s_flat.png" % [dir, variant]),
-			_load_png_texture("%scoin_%s_flat_back.png" % [dir, variant])
-		]
-		coin_flat_frames[variant] = flat
+	# 金、银必须是同一枚币（同一个 "$" 浮雕模）：仓库里的 coin_gold_* 是另一套老鹰图案，
+	# 直接拿来用会和银币明显对不上。这里统一加载银币的 3D 渲染帧，金色由绘制时按亮度染色。
+	var variant := "silver"
+	var frames: Array[Texture2D] = []
+	for i in range(COIN_TILTS.size()):
+		var path := "%scoin_%s_%02d.png" % [dir, variant, i]
+		frames.append(_load_png_texture(path)) # 走 Image.load_from_file，不依赖 .import
+	# 背面帧：赌正反时必须真的换面，不能只把倾角取反
+	var back_frames: Array[Texture2D] = []
+	for i in range(COIN_TILTS.size()):
+		back_frames.append(_load_png_texture("%scoin_%s_back_%02d.png" % [dir, variant, i]))
+	# 平躺帧：真 3D 俯角渲染，自带椭圆币面 + 前缘侧壁厚度，落桌停留时替代 2D 压扁
+	var flat: Array[Texture2D] = [
+		_load_png_texture("%scoin_%s_flat.png" % [dir, variant]),
+		_load_png_texture("%scoin_%s_flat_back.png" % [dir, variant])
+	]
+	for v in ["silver", "gold"]:
+		coin_frames[v] = frames
+		coin_frames[v + "_back"] = back_frames
+		coin_flat_frames[v] = flat
 
-const GOLD_COIN_TINT := Color(1.0, 0.82, 0.48)
+const GOLD_COIN_TINT := Color(1.38, 1.08, 0.56) # 乘色超过 1 提亮高光，银币白模也能染出有金属层次的金色
 
 func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver", back_face := false, flatness := 0.0) -> void:
 	# flatness：0=空中翻滚，1=贴桌平躺。
 	# 落桌用真 3D 俯角渲染的平躺帧（椭圆币面 + 侧壁厚度），不再把正圆帧压扁成薄片；
 	# 飞行段仍用倾角帧，倒下过程交叉淡入平躺帧，避免突变。
 	var flat_t := clampf(flatness, 0.0, 1.0)
-	# 金/银帧本身已是带高光与侧壁明暗的 3D 渲染图，不再整体染色（旧代码拿银币帧乘金色，浮雕层次被压平）
-	var coin_tint := Color.WHITE
+	# 金、银共用同一枚 "$" 币模，金色靠染色：乘色会保留银币原有的明暗/浮雕层次
+	var coin_tint := GOLD_COIN_TINT if variant == "gold" else Color.WHITE
 	# 背面朝上时换成背面那一套帧（gold_back）：只把倾角取反的话，翻一百圈玩家看到的仍是同一面
 	var frames: Array = coin_frames.get(variant + "_back" if back_face else variant, [])
 	if frames.is_empty():
