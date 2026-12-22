@@ -90,6 +90,10 @@ func setup(host) -> void:
 			"dual": {"name": "连打锤", "hits": 2, "damage": 0.65, "radius": 1.0, "desc": "连砸 2 次", "accent": "#ff8c3a"},
 			"gravity": {"name": "重力锤", "charge": true, "charge_time": 1.0, "damage_min": 1.0, "damage_max": 3.0, "radius": 1.0, "radius_max": 1.6, "stun": 0.45, "desc": "长按蓄力", "accent": "#8b5cf6"},
 			"magnet": {"name": "磁吸锤", "damage": 1.0, "radius": 1.0, "pull_radius": 150.0, "falloff_min": 0.4, "desc": "吸附小猪", "accent": "#4f8ef7"},
+			# 背包里装备的三把技能锤：只作为玩法数值来源，不在本商店货架出售
+			"toy": {"name": "玩具锤", "damage": 0.85, "radius": 1.0, "cooldown_mul": 0.72, "desc": "轻巧快锤", "accent": "#d9a066"},
+			"shock": {"name": "电击锤", "damage": 1.15, "radius": 1.0, "cooldown_mul": 1.0, "desc": "电弧锤击", "accent": "#7fc8f8"},
+			"golden": {"name": "黄金锤", "damage": 1.9, "radius": 1.0, "cooldown_mul": 1.45, "desc": "鎏金重锤", "accent": "#f2c14e"},
 		}
 	if not data.has("hammer_pool"):
 		data["hammer_pool"] = ["dual", "gravity", "magnet"]
@@ -203,6 +207,11 @@ func pull_radius() -> float:
 
 func falloff_min() -> float:
 	return float(current_hammer().get("falloff_min", 0.4))
+
+
+## 当前锤子的挥锤间隔倍率：玩具锤快、黄金锤慢（背包装备的锤子靠这张表生效）
+func hammer_cooldown_mul() -> float:
+	return float(current_hammer().get("cooldown_mul", 1.0))
 
 
 func is_gravity() -> bool:

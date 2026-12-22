@@ -1,5 +1,5 @@
 extends Node2D
-## 余额=积分。开局负债(0)，敲猪赚钱还账；账单按天无限送达且金额逐日上涨，只有余额≤0破产一个终点（无通关结算）。
+## 第二轮：余额=积分。开局破产(0)，敲猪赚钱；卡片分奖励/双倍/账单(限时凑钱/躲催债)，失败扣钱，余额≤0破产，攒够目标摆脱破产。
 
 signal pig_broken(points: int)
 signal card_opened
@@ -20,28 +20,21 @@ const CARD_RECT := Rect2(510, 290, 260, 250)
 const UPGRADE_CARD_RECTS := [Rect2(150, 252, 290, 390), Rect2(495, 252, 290, 390), Rect2(840, 252, 290, 390)]
 const CONTINUE_RECT := Rect2(535, 563, 210, 52)
 const LEGACY_SHOP_RECT := Rect2(400, 563, 120, 52) # 结算面板上的「技能树」按钮（在再来一轮左边）
-const INTRO_SHOP_RECT := Rect2(116, 586, 234, 44) # 封面上的技能树入口（在「任意键开始」下方）
+const INTRO_SHOP_RECT := Rect2(116, 586, 234, 44) # 序幕上的入口（在「任意键开始」下方）
+const STORY_SKIP_RECT := Rect2(1088, 44, 108, 40) # 剧情对话页右上「跳过剧情」
 const LEGACY_PANEL := Rect2(64, 80, 1152, 584) # 技能树全屏面板
 const LEGACY_CLOSE_RECT := Rect2(1050, 600, 110, 40) # 商店关闭按钮（鼠标玩家的出口；键盘 B/Esc 也行）
 const INTRO_RECT := Rect2(112, 476, 234, 52) # 开场序幕的「敲开第一只」按钮
-const NAV_BAR_RECT := Rect2(736, 18, 528, 56) # 顶栏黑底：五个入口（右上角浮动图标已移除，商店并入顶栏）
-const SKILL_TREE_BUTTON_RECT := Rect2(740, 23, 100, 46)
-const SHOP_NAV_RECT := Rect2(840, 23, 76, 46) # 商店：打开 ShopLayer 的存钱罐/道具商店合页面板
-const PIGDEX_NAV_RECT := Rect2(916, 23, 100, 46) # 存钱罐：查看猪的等级/图鉴
-const GAME_MONEY_RECT := Rect2(1016, 23, 166, 46) # GAME FOR MONEY：赌徒心理小游戏入口（玩法未做，占位）
-const RESET_RECT := Rect2(1182, 23, 78, 46)
+const NAV_BAR_RECT := Rect2(636, 18, 628, 56) # 顶栏黑底：五个入口统一成商店那种导航样式
+const SKILL_TREE_BUTTON_RECT := Rect2(640, 23, 118, 46)
+const SHOP_BUTTON_RECT := Rect2(758, 23, 100, 46)
+const PIGDEX_NAV_RECT := Rect2(858, 23, 106, 46) # 存钱罐：查看猪的等级/图鉴
+const GAME_MONEY_RECT := Rect2(964, 23, 194, 46) # GAME FOR MONEY：赌徒心理小游戏入口（玩法未做，占位）
+const RESET_RECT := Rect2(1158, 23, 106, 46)
 const BILL_HOTSPOT_SIZE := Vector2(144, 72)
 const DAY_END_SHOP_RECT := Rect2(450, 634, 170, 48)
 const DAY_END_NEXT_RECT := Rect2(634, 634, 196, 48)
-## —— 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满往右开新摞 ——
-const PILE_ORIGIN := Vector2(232.0, 248.0) # 第一摞硬币的落位（桌面远端左起）
-const PILE_STACK_GAP := 33.0 # 摞与摞的横向间距（略大于币径，摞之间留一条缝）
-const PILE_COIN_RADIUS := 15.0
-const PILE_LAYER_STEP := 3.0 # 同一摞里相邻两枚的抬升（只露出一条侧壁）
-const PILE_COINS_PER_STACK := 20
-const PILE_MAX_STACKS := 26 # 一排最多摆几摞：右端停在收银机左边（超出后钱堆摆满，¥ 数字照常显示真实余额）
-const PILE_MAX_COINS := PILE_MAX_STACKS * PILE_COINS_PER_STACK
-const PILE_FILL_RATE := 26.0 # 钱堆逐枚追平余额的速度（枚/秒）：再快就看不清"一枚一枚摞上去"
+const MONEY_STACK_POS := Vector2(1018.0, 190.0)
 const COLLECT_BOARD_RECT := Rect2(446, 152, 130, 70) # 催收预警牌：挂在体力牌和日历牌之间。只报信不可点 —— 躲债只由条件触发
 const PIG_BOUNDS := Rect2(270, 320, 740, 310) # 小猪在赌桌上的活动范围；同时决定 3D 桌板大小。
 # ↑ 纵向从 230 撑到 310：小猪要铺满整张桌子，挤在中间一条带子里看不出"满桌都是猪"
@@ -58,9 +51,8 @@ const CHALLENGE_STAGE := Rect2(56, 300, 1168, 372)
 const COLLECT_CARD_SIZE := Vector2(300, 268)
 const COLLECT_CARD_Y := 318.0
 const COLLECT_CARD_GAP := 44.0
-## 原作手感：锤子自己按节奏一锤一锤落下，玩家只需移动鼠标瞄准（见 _auto_swing_wanted）。
-## 按住左键是可选的加码蓄力：按满变成重锤 —— 收益 ×1.5、伤害 +1，
-## 但蓄力这半秒猪会跑，砸空还要额外付一次代价。
+## 按住左键蓄力：轻点是快锤（完全等于原来的手感），按满变成重锤 ——
+## 收益 ×1.5、伤害 +1，但蓄力这半秒猪会跑，砸空还要额外付一次代价。
 const CHARGE_MAX := 0.55
 const CHARGE_POWER := 0.5 # 满蓄力最终倍率 = 1 + 0.5 = 1.5
 const CHARGE_DAMAGE_AT := 0.75 # 蓄力超过七成才加伤害，避免"轻轻按住"就白拿一血
@@ -108,10 +100,9 @@ var gamble_bet := 0
 var gamble_dragging := false # 下注滑条是否正在被拖动
 var gamble_used := false # 本局是否已经完成或放弃这次赌局
 var unpaid_bills := 7 # = bills.size()：应付掉一张 -1，逾期 +1（越欠越多）
-var intro_open := false # 开场标题封面是否正在显示（headless 下自动关掉，免得挡住自动化测试）
-var cover_t := 0.0 # 封面动画计时：独立于 elapsed（_process 里一堆模态提前 return，elapsed 未必累加）
-var story_page := 0 # 兼容保留：剧情对话已移除，截图脚本仍会写这个字段（无实际作用）
-var story_t := 0.0 # 兼容保留：剧情打字机已移除，截图脚本仍会写这个字段（无实际作用）
+var intro_open := false # 开场序幕是否正在显示（headless 下自动关掉，免得挡住自动化测试）
+var story_page := 0 # 剧情对话页码：< 页数在放对话，>= 页数就是标题页
+var story_t := 0.0 # 剧情打字机计时（翻页归零）
 var tutorial_step := 0 # 新手引导：0 未启动 1 瞄准 2 蓄力砸 3 收尾横幅 4 完成/跳过
 var tutorial_t := 0.0 # 收尾横幅计时
 var tutorial_gain := 0 # 第一只猪的收入：收尾横幅展示用
@@ -126,7 +117,6 @@ var tip_text := ""
 var tip_timer := 0.0
 var score := 0
 var hud_coin_balance := 0.0 # 余额金币堆的视觉进度；猪的收入通过飞币逐枚入账
-var pile_coins_shown := 0.0 # 钱堆当前已经摞上去的枚数：逐枚追平 hud_coin_balance，砸猪时看得见一枚一枚落定
 var coin_flights: Array[Dictionary] = []
 var coin_land_pulse := 0.0
 var hits := 0
@@ -136,6 +126,10 @@ var cooldown := 0.0
 var impact_timer := 0.0
 var impact_position := Vector2.ZERO
 var impact_broken := false
+var impact_style := "" # 命中专属特效：shock 蓝白电光 / golden 金色爆发（空 = 普通铁圈）
+var impact_style_t := 0.0 # 专属特效剩余寿命
+var impact_style_life := 0.0 # 专属特效总寿命：用来算进度
+var fx_particles: Array[Dictionary] = [] # 命中迸射的火花/碎光
 var charging := false # 左键按住中
 var charge_t := 0.0 # 已经蓄了多久
 var charge_time := 1.0 # 重力锤：蓄满所需时间（锤子数据注入）
@@ -143,9 +137,6 @@ var stun_t := 0.0 # 重力锤落地硬直：这段时间不能挥锤
 var charge_pig := -1 # 按下那一刻瞄准的猪（松手时它没跑远就还砸它）
 var pending_strike: Dictionary = {} # 冷却期间按下的那一锤：冷却一结束立刻补上，不静默丢点击
 var pending_t := 0.0
-## 半空中的挥锤队列：玩家每点一次就排一锤，锤子落地那一帧（SWING_CONTACT 秒后）才结算命中。
-## 用队列而不是单个计时器：冷却 0.18s 比一挥更快，连点时要保证每一锤都算数、且按点击顺序落地。
-var swing_queue: Array[Dictionary] = [] # 每项 {t: 剩余秒数, point: 点击落点, power, pig: 当时瞄准的猪}
 var pending_challenge: Dictionary = {} # 日历刚撞到期、等这一帧收尾就弹的账单考核
 var bill_notice_open := false # 账单到期时自动弹出的单张通知
 var bill_notice_tag := ""
@@ -185,19 +176,11 @@ var bonus_timer := 0.0 # 支付电费后的挥锤冷却减免还剩多久
 var blackout_fade := 0.0 # 停电暗化的渐入进度（0→1，避免闪进闪出）
 var collection_flash := 0.0 # 房东催收的红色警告脉冲
 var hammer_position := Vector2(1030, 540)
-var hammer_lean := 0.0 # 手+锤整体绕打击面转的角度：由光标相对右下角手臂基点的方位决定，鼠标走到哪手就转到哪
-## 命中点相对鼠标的偏移：系统箭头藏起来后锤子就是指针，判定点 = 鼠标 + 这个偏移。
-## 准心画在判定点，锤头圆头（打击面）也压在判定点上 —— 所见即所判，指哪打哪。
+var hammer_lean := 0.0 # 移动倾斜：手+锤随光标水平速度平滑倾摆（原作的手臂拖拽感），锤头始终平贴桌面
+var hammer_lean_prev := Vector2(1030, 540) # 上一帧锤子位置，用于估算移动速度
+## 命中点相对锤头中心的偏移：锤头画在鼠标处，真正的判定点在锤头左下的击打面上。
+## 准心画在判定点 —— 指哪打哪；锤头悬在命中点的右上，视觉上正要砸下去。
 const AIM_OFFSET := Vector2(-42, 38)
-## 挥锤节奏（秒）：举锤 → 加速下砸 → 落地（此刻才结算命中）→ 压住 → 回弹落定。
-## 原来是 0.48 秒走完全程、点击当帧就结算（金币比锤子早落地 0.2 秒），挥锤快得不像真人；
-## 现在整挥 0.74 秒，命中判定跟着锤头落地走。
-const SWING_RAISE := 0.26 # 举锤
-const SWING_DROP := 0.12 # 下砸（加速）：0.19 太拖，中段像悬在半空
-const SWING_HOLD := 0.05 # 圆头压在命中点上
-const SWING_SETTLE := 0.24 # 回弹落回原位
-const SWING_CONTACT := SWING_RAISE + SWING_DROP # 0.38 落地帧
-const SWING_TIME := SWING_CONTACT + SWING_HOLD + SWING_SETTLE # 0.74 整个动作
 var card_type := "" # "reward" / "double" / "collect" / "dodge"
 var card_offers: Array[Dictionary] = [] # 三选一卡片：本局升级与即时奖励
 var hammer_damage_bonus := 0
@@ -210,11 +193,7 @@ var stamina_regen_bonus := 0.0
 # --- 代价型构筑卡：改变打法，而不是只把数字调大 ---
 var stamina_max_multiplier := 1.0 # 孤注一掷：体力上限倍率（0.6）
 var type_value_bonus: Dictionary = {} # 玻璃猎人：猪种 id → 收益倍率（{"glass": 3.0}）
-var unlocked_pig_ids: Array[String] = ["piggy"] # 每局开局只有粉猪；其余猪种要在商店花钱解锁
-# —— 猪种等级（对齐原作 Bills Must Be Paid 的 Piggies 页）：砸得越多，这种猪越值钱 ——
-# 等级挂在"猪种"上而不是单只猪、也不是单局：跨局保留（写进 meta 存档）。
-var pig_levels: Dictionary = {} # 猪种 id → 等级（1 起）
-var pig_xp: Dictionary = {} # 猪种 id → 当前等级内已攒的经验（= 已砸碎只数）
+var unlocked_pig_ids: Array[String] = ["piggy"] # 每局开局只有粉猪；木纹猪/波点猪要在商店花钱解锁
 var type_value_penalty := 1.0 # 玻璃猎人：没被点名的猪种收益倍率（0.7）
 var light_hammer_off := false # 断臂求生：轻锤不再出伤害
 var heavy_hammer_multiplier := 1.0 # 断臂求生：重锤伤害倍率（2.0）
@@ -295,10 +274,11 @@ var skill_feedback_until := 0
 var meta_shop: Dictionary = {} # 饰品 id → 已买等级
 var shop_open := false # 技能树面板开着时：整局暂停、输入只认商店
 var shop # 局内道具商店（锤子/技能/背包/快捷栏）：独立子节点，挂在最上层自绘
+var item_system # 道具背包与限时效果全局管理器（ItemSystem 节点）
 var base_stamina_max := 100.0
 var stamina := 100.0
 var stamina_flash := 0.0
-var end_reason := "" # "exhausted"（体力耗尽收工）；通关态已移除
+var end_reason := "" # "debt_free" / "exhausted"
 var font: Font = SystemFont.new() # Font 基类：可换成 FontFile 加载得意黑
 
 var pig_tex: Dictionary = {} # 猪贴图：id → Texture2D（缺的键 = 素材还没生成，静默回退原路径）
@@ -307,9 +287,9 @@ var hammer_tex: Texture2D = null # 握锤的手贴图；null = 用回 3D 锤
 var bg_tex: Texture2D = null # 西部酒馆背景；null = 用回纯色底
 var pig3d: Array[Pig3D] = [] # 每只猪一个 SubViewport（3D）
 var desk3d: Desk3D = null # 3D 木桌背景（全屏 SubViewport）
-var pigdex_vp: Array[Pig3D] = [] # 已弃用：图鉴改用 PigdexLayer 的 3D 货架（见 scripts/pigdex_panel.gd）
-var pigdex_hover := -1 # 已弃用：悬停提示由 PigdexLayer 自己处理
-var pigdex_reveal: Dictionary = {} # 已弃用
+var pigdex_vp: Array[Pig3D] = [] # 图鉴货架专用：三种猪各一个静态 3D 视口
+var pigdex_hover := -1 # 图鉴：当前悬停的卡片下标
+var pigdex_reveal: Dictionary = {} # 图鉴：点开的卡片 id -> true，点击后固定显示概率
 var challenge3d: Challenge3D = null # 考核小游戏的 3D 舞台（金币雨 / 催债追捕）
 var use_3d := false # 由 balance.json 的 pig_3d 控制，headless 下强制关闭
 var use_desk_3d := false # 由 balance.json 的 desk_3d 控制（可单独关桌子、保留 3D 猪）
@@ -341,6 +321,7 @@ func _ready() -> void:
 	shop = ItemShopScript.new()
 	add_child(shop) # 最后挂上：商店/背包/快捷栏 HUD 要画在其他界面之上
 	shop.setup(self)
+	item_system = get_node_or_null("ItemSystem") # 道具背包与限时效果：独立于商店界面常驻
 	load_meta()
 	bills_fx.setup(bill_data)
 	bills_fx.collection_triggered.connect(_on_collection_triggered)
@@ -348,10 +329,11 @@ func _ready() -> void:
 	spotlight_tex = _make_spotlight() # 场景聚光灯遮罩：中央光池透明、四周压暗
 	glow_tex = _make_glow_texture() # 灯泡光晕/光锥共用：比叠圆片平滑得多，没有硬边色带
 	_load_art_textures() # 美术贴图：读不到的键不进字典，绘制处自动回退 3D 图元 / 2D 自绘
-	# 开场标题封面：headless 下关掉，否则自动化测试第一下点击会被封面吃掉。
-	# 对话式剧情已移除（原作直接开打），封面点一下就进游戏。
+	# 开场序幕：headless 下关掉，否则自动化测试第一下点击会被序幕吃掉
 	intro_open = bool(story.get("intro_enabled", true)) and not DisplayServer.get_name().contains("headless")
-	sync_cursor() # 开场是封面，这里应该是系统箭头：点「敲开第一只」要看得见自己在点什么
+	var intro_pages: Array = story.get("pages", [])
+	story_page = 0 if (intro_open and not intro_pages.is_empty()) else intro_pages.size() # 有剧情先放对话，没剧情直接标题页
+	sync_cursor() # 开场是序幕，这里应该是系统箭头：点「敲开第一只」要看得见自己在点什么
 	# 3D 猪：headless（dummy 渲染驱动）下没有真实像素，自动回退 2D 自绘
 	use_3d = bool(settings.get("pig_3d", true)) and not DisplayServer.get_name().contains("headless")
 	use_desk_3d = use_3d and bool(settings.get("desk_3d", true))
@@ -364,6 +346,13 @@ func _ready() -> void:
 			var vp := Pig3D.new()
 			add_child(vp)
 			pig3d.append(vp)
+		# 图鉴货架：每种猪一个静态视口，apply_type 后不再 update_visual（站定不动）
+		var dex_types: Array = settings.get("pig_types", [])
+		for i in range(dex_types.size()):
+			var dv := Pig3D.new()
+			add_child(dv)
+			dv.apply_type(Dictionary(dex_types[i]))
+			pigdex_vp.append(dv)
 		if bool(settings.get("challenge_3d", true)):
 			challenge3d = Challenge3D.new()
 			add_child(challenge3d)
@@ -385,9 +374,8 @@ func _ready() -> void:
 		coin3d_silver_back.variant = "silver"
 		coin3d_silver_back.back_face = true
 		add_child(coin3d_silver_back)
+		_load_coin_frames()
 		reset_game()
-	# 币帧只是 PNG 加载（Image.load_from_file），headless 也要有：封面散币用的是 3D 平躺帧
-	_load_coin_frames()
 
 
 ## 读一张美术 PNG 成纹理。走 Image.load_from_file 而不是 load()：仓库里没有 .import 文件也能用；
@@ -429,8 +417,7 @@ func _load_art_textures() -> void:
 			paper_atlas[key] = variants
 
 
-## 开局/重开：账单按天无限生成（无固定总数），开局只铺第一张待还账单。
-## 之后每推进一个游戏日，advance_calendar() 调 make_bill_for_day() 现场送达一张。
+## 开局/重开：从目录里随机抽 start_count 张不重复的账单，按金额升序（小额在上，先还得起）
 func roll_bills() -> void:
 	bills.clear()
 	unissued_bills.clear()
@@ -442,37 +429,36 @@ func roll_bills() -> void:
 	bill_detail = -1
 	bill_notice_open = false
 	bill_notice_tag = ""
-	var first := make_bill_for_day(1)
-	if not first.is_empty():
-		bills.append(first)
+	var picks: Array = bill_data.get("catalog", []).duplicate()
+	if picks.is_empty():
+		return
+	var seen_by_name: Dictionary = {}
+	var n := int(bill_data.get("campaign_bill_count", bill_data.get("start_count", 24)))
+	for i in range(n):
+		var t: Dictionary = picks[randi() % picks.size()]
+		var name := String(t.get("name", "账单"))
+		var seen := int(seen_by_name.get(name, 0))
+		seen_by_name[name] = seen + 1
+		var issue_day := 1 + i # 开局已有第一张；之后从第2天起每日送达一张
+		var grace := randi_range(int(bill_data.get("first_due_min_days", 4)), int(bill_data.get("first_due_max_days", 16)))
+		var due_day := issue_day + grace
+		unissued_bills.append({
+			"name": name if seen == 0 else name + " 第" + str(seen + 1) + "期",
+			"amount": maxi(1, roundi(float(t.get("amount", 30)) * float(bill_data.get("campaign_amount_multiplier", 0.5)) * randf_range(0.75, 1.3))),
+			"no": str(1000 + randi() % 8999),
+			"due": format_game_date(due_day),
+			"due_day": due_day,
+			"issue_day": issue_day,
+			"overdue": false,
+			"id": String(t.get("id", "")),
+			"effect_id": String(t.get("effect_id", "")),
+		})
+	# 保留一张已送达账单作为桌面可见的起始账单；其余账单仍逐日送达。
+	if not unissued_bills.is_empty():
+		bills.append(unissued_bills.pop_front())
 	sort_bills()
 	bills_fx.reset()
 	bills_fx.sync(bills)
-
-
-## 按天现造一张账单：金额随天数线性上涨（growth 每天叠加），越往后越还不起。
-## 替代原来"开局抽固定 24 张"的有限序列 —— 债务没有尽头，只有破产一个终点。
-func make_bill_for_day(day: int) -> Dictionary:
-	var picks: Array = bill_data.get("catalog", [])
-	if picks.is_empty():
-		return {}
-	var t: Dictionary = picks[randi() % picks.size()]
-	var day_index := maxi(0, day - 1)
-	var growth := float(bill_data.get("daily_amount_growth", 0.12))
-	var scale := 1.0 + growth * float(day_index) # 第 1 天 ×1，第 10 天 ×2.08，第 30 天 ×4.48
-	var base := float(t.get("amount", 30)) * float(bill_data.get("campaign_amount_multiplier", 0.5))
-	var grace := randi_range(int(bill_data.get("first_due_min_days", 4)), int(bill_data.get("first_due_max_days", 16)))
-	return {
-		"name": String(t.get("name", "账单")) + " · 第" + str(day) + "期",
-		"amount": maxi(1, roundi(base * scale * randf_range(0.75, 1.3))),
-		"no": str(1000 + randi() % 8999),
-		"due": format_game_date(day + grace),
-		"due_day": day + grace,
-		"issue_day": day,
-		"overdue": false,
-		"id": String(t.get("id", "")),
-		"effect_id": String(t.get("effect_id", "")),
-	}
 
 
 ## 排序 + 同步 unpaid_bills（列表长度就是未付张数，不再单独计数）
@@ -530,9 +516,8 @@ func advance_calendar(force_new_day := false) -> void:
 		if bill_notice_open:
 			break # 当前账单提示先由玩家处理，避免连续送达把前一张提示覆盖
 		game_day += 1
-		# 每天现场送达一张新账单：金额随天数上涨，债务没有尽头（原作机制）。
-		var arrived := make_bill_for_day(game_day)
-		if not arrived.is_empty():
+		if not unissued_bills.is_empty() and int(unissued_bills[0].get("issue_day", 9999)) <= game_day:
+			var arrived: Dictionary = unissued_bills.pop_front()
 			bills.append(arrived)
 			sort_bills()
 			bills_fx.sync(bills)
@@ -632,14 +617,6 @@ func load_meta() -> void:
 	if shop is Dictionary:
 		meta_shop = shop
 	tutorial_done = bool(cfg.get_value("meta", "tutorial_done", false))
-	var lv: Variant = cfg.get_value("meta", "pig_levels", {})
-	if lv is Dictionary:
-		for k in lv:
-			pig_levels[String(k)] = int(lv[k])
-	var xp: Variant = cfg.get_value("meta", "pig_xp", {})
-	if xp is Dictionary:
-		for k in xp:
-			pig_xp[String(k)] = int(xp[k])
 
 
 func save_meta() -> void:
@@ -652,8 +629,6 @@ func save_meta() -> void:
 	cfg.set_value("meta", "unlocked", meta_unlocked)
 	cfg.set_value("meta", "shop", meta_shop)
 	cfg.set_value("meta", "tutorial_done", tutorial_done)
-	cfg.set_value("meta", "pig_levels", pig_levels)
-	cfg.set_value("meta", "pig_xp", pig_xp)
 	cfg.save(META_PATH)
 
 
@@ -708,10 +683,14 @@ func legacy_buy(id: String) -> bool:
 	return true
 
 
-## 通关出口已取消：账单按天无限生成，还清只是暂时的，游戏只有破产一个终点。
-## 保留空函数以兼容转盘/卡牌/考核等外部调用点，不再切换 phase。
 func finish_campaign_if_clear() -> void:
-	pass
+	if bills.is_empty() and unissued_bills.is_empty() and phase not in ["finished", "bankrupt"]:
+		end_reason = "debt_free"
+		phase = "finished"
+		settlement_elapsed = 0.0
+		award_meta_progress()
+		Sound.play("win")
+		popups.append({"position": Vector2(640, 300), "life": 2.0, "text": "全部账单已结清！自由了！", "color": Color("#ffe092")})
 
 
 func meta_unlock_summary() -> String:
@@ -982,7 +961,7 @@ func draw_bill_interaction() -> void:
 	draw_rect(rect.grow(-1), edge, false, 1.5)
 	draw_bill_stack(rect.position + Vector2(49, 3), bills.size())
 	text_center("账单", rect.get_center().x, rect.position.y + 42, 17, Color("#f2dfb7"))
-	text_center("%d 张待还 · 点击查看" % bills.size(), rect.get_center().x,
+	text_center("%d 张待还 · 点击查看" % (bills.size() + unissued_bills.size()), rect.get_center().x,
 		rect.position.y + 62, 12, Color("#d6bd91"))
 
 
@@ -1075,7 +1054,7 @@ func draw_ledger() -> void:
 	panel(LEDGER_RECT, Color("#2b1c11"), 18)
 	panel(Rect2(LEDGER_RECT.position + Vector2(0, 0), Vector2(LEDGER_RECT.size.x, 62)), Color("#1f130c"), 18) # 账本封面条
 	text_at("摊开的账单", LEDGER_RECT.position + Vector2(28, 40), 24, Color("#efbc72"))
-	text_at(str(bills.size()) + " 张待还 · 每天送来新账单 · 合计 ¥" + str(bills_total()), LEDGER_RECT.position + Vector2(200, 40), 18, Color("#e7a6a4"))
+	text_at(str(bills.size()) + " 张已送达待还 · 后续 " + str(unissued_bills.size()) + " 张 · 已送达 ¥" + str(bills_total()), LEDGER_RECT.position + Vector2(200, 40), 18, Color("#e7a6a4"))
 	text_at(format_game_date(game_day), LEDGER_RECT.position + Vector2(LEDGER_RECT.size.x - 440, 40), 18, Color("#efbc72"))
 	text_at("第 " + str(bill_page + 1) + " / " + str(ledger_page_count()) + " 页", LEDGER_RECT.position + Vector2(LEDGER_RECT.size.x - 190, 40), 18, Color("#c9b08a"))
 	for i in range(LEDGER_PER_PAGE):
@@ -1151,28 +1130,18 @@ func random_pig_velocity(type := {}) -> Vector2:
 ## 序幕 / 卡片 / 账本 / 结算必须把系统箭头还回来 —— 那些界面不画锤子，
 ## 再把箭头藏了就等于一个指针都没有，玩家连「继续」都点不到。
 ## 配置 hammer_cursor: false 可以彻底用回系统箭头（有人就是更习惯真的指针）。
-## 把「该不该藏箭头、让锤子当光标」的判定单独抽出来，参数是鼠标位置，方便无窗口环境验证。
-## 凡是鼠标能点到的 UI（顶栏技能树/商店/存钱罐/GAME FOR MONEY/重新开始、帮助、图鉴、底部按钮），
-## 悬停时都要还回系统箭头 —— 否则锤子压在按钮上，玩家点的时候不知道自己指哪。
-func cursor_hide_at(mp: Vector2) -> bool:
+func sync_cursor() -> void:
 	var hide: bool = bool(settings.get("hammer_cursor", true))
 	hide = hide and phase == "playing" # 躲债关改成鼠标跟手：系统箭头得留着（人跟着箭头跑，锤子别挡路）
-	hide = hide and not intro_open and not bill_open and (not bill_notice_open or _gamble_stage_active()) and bill_detail < 0 and not quick_bill_hover() and not help_open and not pigdex_open and not (build != null and build.panel_open)
+	hide = hide and not intro_open and not bill_open and not bill_notice_open and bill_detail < 0 and not quick_bill_hover() and not help_open and not pigdex_open and not (build != null and build.panel_open)
 	hide = hide and not (wheel != null and wheel.is_open()) # 转盘弹窗里得看得见箭头
 	hide = hide and not (day_events != null and day_events.is_open()) # 小游戏弹窗同理：全靠点击，藏箭头就没法玩了
 	hide = hide and not (shop != null and shop.is_open()) # 道具商店/背包也一样：拖拽全靠箭头
+	hide = hide and not (item_system != null and item_system.is_modal()) # 延期印章选账单：要看得见箭头才点得到
+	var shop_ui := get_node_or_null("ShopLayer")
+	hide = hide and not (shop_ui != null and shop_ui.has_method("is_panel_open") and bool(shop_ui.call("is_panel_open"))) # 道具商店/我的背包面板：鼠标要能点货架与格子
 	hide = hide and not shop_open # 技能树也能在游玩中打开，别藏箭头（否则面板盖住锤子就没指针了）
-	# 顶栏商店（ShopLayer/ShopPanel）同样是独立 CanvasLayer 盖在锤子上：开着时必须还回系统箭头，
-	# 否则鼠标在商店里彻底消失；关掉后这里会在下一帧把箭头收回、锤子重新当光标。
-	var top_shop := get_node_or_null("ShopLayer")
-	hide = hide and not (top_shop != null and top_shop.has_method("is_panel_open") and bool(top_shop.call("is_panel_open")))
 	hide = hide and gamble_state != "bet" # 下注面板要普通箭头拖滑条：锤子画在面板下方会被盖住
-	hide = hide and not ui_hover_at(mp) # 鼠标悬停在顶栏/帮助/图鉴等按钮上：切回箭头，别让锤子盖住要点的地方
-	return hide
-
-
-func sync_cursor() -> void:
-	var hide := cursor_hide_at(get_global_mouse_position())
 	if hide == cursor_hidden:
 		return
 	cursor_hidden = hide
@@ -1251,77 +1220,6 @@ func pig_scale(t: Dictionary) -> float:
 	return float(t.get("scale", 1.0))
 
 
-# —— 猪种等级：经验 = 砸碎这种猪的只数；等级 → 掉落倍率 ——
-
-func pig_level_cfg() -> Dictionary:
-	var cfg: Variant = settings.get("pig_level", {})
-	return cfg if cfg is Dictionary else {}
-
-
-func pig_level_max() -> int:
-	return maxi(1, int(pig_level_cfg().get("max", 10)))
-
-
-func pig_level(id: String) -> int:
-	return clampi(int(pig_levels.get(id, 1)), 1, pig_level_max())
-
-
-## 从 level 升到 level+1 需要砸碎几只
-func pig_xp_need(level: int) -> int:
-	var cfg := pig_level_cfg()
-	return maxi(1, int(cfg.get("xp_base", 8)) + int(cfg.get("xp_step", 6)) * maxi(0, level - 1))
-
-
-## 当前等级内的进度 0~1（满级恒为 1）
-func pig_xp_ratio(id: String) -> float:
-	var level := pig_level(id)
-	if level >= pig_level_max():
-		return 1.0
-	return clampf(float(int(pig_xp.get(id, 0))) / float(pig_xp_need(level)), 0.0, 1.0)
-
-
-## 等级带来的掉落倍率：每级 +bonus_per_level
-func pig_level_mul(id: String) -> float:
-	var bonus := float(pig_level_cfg().get("bonus_per_level", 0.12))
-	return 1.0 + bonus * float(pig_level(id) - 1)
-
-
-func pig_label(id: String) -> String:
-	for t in settings.get("pig_types", []):
-		if String(t.get("id", "")) == id:
-			return String(t.get("label", id))
-	return id
-
-
-## 砸碎一只猪给这个猪种涨经验；升了级返回 true（调用方负责弹提示）
-func add_pig_xp(id: String, amount: int = 1) -> bool:
-	if amount <= 0 or id == "":
-		return false
-	var level := pig_level(id)
-	if level >= pig_level_max():
-		return false
-	var xp := int(pig_xp.get(id, 0)) + amount
-	var leveled := false
-	while level < pig_level_max() and xp >= pig_xp_need(level):
-		xp -= pig_xp_need(level)
-		level += 1
-		leveled = true
-	pig_levels[id] = level
-	pig_xp[id] = 0 if level >= pig_level_max() else xp
-	if leveled:
-		save_meta()
-	return leveled
-
-
-## 升级提示：砸猪时飘在猪头顶上方的一行绿字
-func pig_level_up_popup(id: String, at: Vector2) -> void:
-	var bonus_pct := roundi((pig_level_mul(id) - 1.0) * 100.0)
-	popups.append({"position": at + Vector2(0, -96), "life": 1.7,
-		"text": pig_label(id) + " 升到 Lv." + str(pig_level(id)) + " · 掉落 +" + str(bonus_pct) + "%",
-		"color": Color("#8fe08a"), "size": 24})
-	Sound.play("crit", 1.25, 0.8)
-
-
 ## 挥锤冷却倍率：还掉电费之后的一小段时间里锤得更快（支付奖励）。
 ## 只减冷却，不再补体力 —— pay_bill() 本来就返还 18 点体力，再补就是白给。
 func swing_cooldown_mul() -> float:
@@ -1374,12 +1272,6 @@ func pig_size() -> float:
 ## 移动性格（对齐原版）：锤子靠近时按 flee 倍率逃窜；flee 低的猪（胖警长 0.15）
 ## 只被逼得挪两步；平时随机换向乱跑，不走直线。含边界反弹与走路弹跳相位。
 func update_pig_motion(pig: Dictionary, delta: float, hammer_at: Vector2) -> void:
-	# 被瞄上的猪吓僵了：举锤这几百毫秒里定在原地等锤子落下（见 schedule_strike）
-	var frozen := float(pig.get("frozen_t", 0.0))
-	if frozen > 0.0:
-		pig["frozen_t"] = frozen - delta
-		pig.velocity = Vector2.ZERO
-		return
 	var flee_mul := float(pig.type.get("flee", 0.0))
 	var away: Vector2 = pig.position - hammer_at
 	if flee_mul > 0.0 and away.length() < FLEE_RADIUS:
@@ -1393,7 +1285,7 @@ func update_pig_motion(pig: Dictionary, delta: float, hammer_at: Vector2) -> voi
 		if pig.wander_t <= 0.0: # 随机换向：快猪换得勤（更活蹦乱跳），慢猪懒得动
 			pig.wander_t = randf_range(0.8, 2.4) / maxf(float(pig.type.get("speed", 1.0)), 0.4)
 			pig.velocity = random_pig_velocity(pig.type)
-	pig.position += pig.velocity * delta * wheel_speed_mul() * (shop.speed_mul() if shop != null else 1.0)
+	pig.position += pig.velocity * delta * wheel_speed_mul() * (shop.speed_mul() if shop != null else 1.0) * (item_system.speed_mul() if item_system != null else 1.0)
 	# 走路弹跳：相位随位移推进（每 40px 一步、蹦一下），速度越快蹦得越快
 	pig.hop_phase = fmod(float(pig.get("hop_phase", 0.0)) + pig.velocity.length() * delta / 40.0 * PI, TAU)
 	if absf(pig.velocity.x) > 4.0: # 近乎竖直走时别乱翻朝向
@@ -1407,13 +1299,11 @@ func update_pig_motion(pig: Dictionary, delta: float, hammer_at: Vector2) -> voi
 
 
 func separate_pigs(delta: float) -> void:
-	# 真 3D 碰撞体：两只猪的碰撞半径取各自视觉半宽（贴图是方形，半宽=边长/2），
-	# 不同猪种体型不同（scale），用两者半宽之和做最小中心距，保证任何两只都不叠模。
+	var min_dist: float = 76.0 * (pig_size() / PIG3D_SIZE) # 跟着猪的尺寸走：猪缩小了就该靠得更近
 	for i in range(pigs.size()):
 		var a: Dictionary = pigs[i]
 		if a.hp <= 0: # 碎掉的猪不占位置
 			continue
-		var a_r: float = pig_size() * pig_scale(a.type) * 0.5
 		var push := Vector2.ZERO
 		for j in range(pigs.size()):
 			if i == j:
@@ -1421,51 +1311,94 @@ func separate_pigs(delta: float) -> void:
 			var b: Dictionary = pigs[j]
 			if b.hp <= 0:
 				continue
-			var b_r: float = pig_size() * pig_scale(b.type) * 0.5
-			var need: float = a_r + b_r
 			var d: Vector2 = a.position - b.position
 			var dist := d.length()
-			if dist >= need:
-				continue
-			if dist < 0.01: # 完全重合：给个确定方向，避免除以零卡在一起
-				d = Vector2.RIGHT.rotated(float(i) * TAU / maxf(1.0, float(pigs.size())))
-				dist = 0.01
-			push += d / dist * (need - dist)
+			if dist > 0.01 and dist < min_dist:
+				push += d / dist * (min_dist - dist)
 		if push == Vector2.ZERO:
 			continue
-		# 一帧内推出重叠（不再用 2.6*delta 慢慢蹭，那追不上猪的跑动速度）。
-		# 每只猪只推一半：它和对方各自推 0.5 正好分离到 need，不会弹过头。
-		a.position += push * 0.5
+		a.position += push * 2.6 * delta
 		a.position.x = clampf(a.position.x, PIG_BOUNDS.position.x, PIG_BOUNDS.end.x)
 		a.position.y = clampf(a.position.y, PIG_BOUNDS.position.y, PIG_BOUNDS.end.y)
 
 
-## 猪图鉴：已改成独立的 3D 货架面板（PigdexLayer / scripts/pigdex_panel.gd），
-## 复用商店那套货架，已解锁的猪正常显示、未解锁的压成黑色剪影。
-## 这里只留开关转发；旧的 2D 卡片绘制已删除。
-func pigdex_layer() -> Node:
-	return get_node_or_null("PigdexLayer")
+## 猪图鉴：像原作那样列出每种猪的 HP 与金币掉落概率档位。
+## 每张卡显示三档金额区间 + 概率 + 掉币数，越贵的猪高档概率越高；未解锁的猪盖一层暗色。
+## 图鉴卡片矩形：绘制与鼠标命中共用，避免两处各算一遍布局
+func pigdex_card_rect(i: int) -> Rect2:
+	var types: Array = settings.get("pig_types", [])
+	var card_w := 322.0
+	var gap := 18.0
+	var total_w := card_w * float(maxi(1, types.size())) + gap * float(maxi(0, types.size() - 1))
+	var x0 := 640.0 - total_w * 0.5
+	return Rect2(x0 + float(i) * (card_w + gap), 232, card_w, 410)
 
 
-func open_pigdex() -> void:
-	var layer := pigdex_layer()
-	if layer == null:
-		return
-	pigdex_open = true
-	layer.call("open_panel")
-	sync_cursor()
-	queue_redraw()
+## 货架：木台面 + 两条腿 + 一道高光，让 3D 猪「站在」上面而不是浮在卡片里
+func _draw_pigdex_shelf(cx: float, top_y: float, width: float) -> void:
+	draw_rect(Rect2(cx - width * 0.5 + 18, top_y + 14, 12, 20), Color("#3a2617"))
+	draw_rect(Rect2(cx + width * 0.5 - 30, top_y + 14, 12, 20), Color("#3a2617"))
+	panel(Rect2(cx - width * 0.5, top_y, width, 16), Color("#5d3d26"), 3)
+	draw_rect(Rect2(cx - width * 0.5 + 4, top_y + 2, width - 8, 4), Color("#7a5233"))
+	draw_line(Vector2(cx - width * 0.5 + 8, top_y + 15), Vector2(cx + width * 0.5 - 8, top_y + 15), Color("#2a1b12"), 1.5)
 
 
-func close_pigdex() -> void:
-	var layer := pigdex_layer()
-	pigdex_open = false
-	pigdex_hover = -1
-	pigdex_reveal.clear()
-	if layer != null:
-		layer.call("close_panel")
-	sync_cursor()
-	queue_redraw()
+func draw_pigdex() -> void:
+	draw_rect(Rect2(0, 0, 1280, 800), Color(0, 0, 0, 0.78))
+	var board := Rect2(110, 120, 1060, 560)
+	panel(board, Color("#241812"), 18)
+	panel(board.grow(-6), Color("#322319"), 14)
+	text_center("猪 图 鉴", 640, 168, 32, Color("#ffe092"))
+	text_center("鼠标移到货架上的小猪（或点一下）查看金币掉落概率 · 越贵的猪越可能开出大额", 640, 202, 15, Color("#c9a878"))
+	button(PIGDEX_CLOSE, "关闭")
+	var types: Array = settings.get("pig_types", [])
+	for i in range(types.size()):
+		var t: Dictionary = types[i]
+		var id := String(t.get("id", "piggy"))
+		var unlocked := unlocked_pig_ids.has(id)
+		var card := pigdex_card_rect(i)
+		var revealed := pigdex_hover == i or bool(pigdex_reveal.get(id, false))
+		panel(card, Color("#3d2a1d"), 12)
+		panel(card.grow(-5), Color("#4a3423" if unlocked else "#2a211c"), 10)
+		# 猪名 + HP
+		text_center(String(t.get("label", id)), card.get_center().x, card.position.y + 30, 25,
+			Color("#ffe092") if unlocked else Color("#8a7a68"))
+		text_center("HP " + str(pig_max_hp(t)), card.get_center().x, card.position.y + 60, 19,
+			Color("#f0c9a0") if unlocked else Color("#7a6c5c"))
+		draw_line(Vector2(card.position.x + 22, card.position.y + 80), Vector2(card.end.x - 22, card.position.y + 80), Color("#6b4c30"), 1.5)
+		# 货架 + 3D 猪模型（站定不动）；未解锁的猪压暗，仍能看到模样
+		_draw_pigdex_shelf(card.get_center().x, card.position.y + 230, card.size.x - 96)
+		var model := Rect2(card.get_center().x - 76, card.position.y + 88, 152, 152)
+		if use_3d and i < pigdex_vp.size() and pigdex_vp[i] != null:
+			var tint := Color(1, 1, 1, 1) if unlocked else Color(0.40, 0.35, 0.30, 0.92)
+			draw_texture_rect(pigdex_vp[i].get_texture(), model, false, tint)
+		else:
+			# headless / 关 3D：画个占位剪影，逻辑与测试不受影响
+			draw_set_transform(model.get_center(), 0.0, Vector2(0.9, 0.9))
+			draw_circle(Vector2.ZERO, 58, Color("#b98b80") if unlocked else Color("#4a4038"))
+			draw_circle(Vector2(0, -6), 46, Color("#f0b6b5") if unlocked else Color("#5a4e44"))
+			draw_set_transform(Vector2.ZERO)
+		# 概率：默认只给一句提示，悬停/点开才展开三档
+		if revealed:
+			text_center("金币掉落", card.get_center().x, card.position.y + 266, 17, Color("#e8c88a"))
+			var drops: Array = pig_coin_drops(t)
+			for j in range(drops.size()):
+				var d: Dictionary = drops[j]
+				var lo := int(d.get("min", 0))
+				var hi := int(d.get("max", lo))
+				var pct := float(d.get("chance", 0.0)) * 100.0
+				var coins := int(d.get("coins", 3))
+				var yy := card.position.y + 292 + float(j) * 40
+				var tier_colors: Array[Color] = [Color("#cbb389"), Color("#f0c25c"), Color("#ff9d4a")]
+				var tier_col: Color = tier_colors[clampi(j, 0, 2)]
+				text_center("¥%d~%d" % [lo, hi], card.get_center().x - 46, yy, 20, tier_col if unlocked else Color("#6b6055"))
+				text_center("%d%%  ·  %d 枚" % [int(round(pct)), coins], card.get_center().x + 62, yy, 15, Color("#a89376") if unlocked else Color("#5f5448"))
+		else:
+			var hint := "移上去或点一下 · 看掉落概率"
+			if not unlocked:
+				hint = "未解锁 · 去商店购买后加入猪群"
+			text_center(hint, card.get_center().x, card.position.y + 320, 14, Color("#9a8264"))
+	text_center("按 G / Esc 关闭", 640, 652, 15, Color("#b8935f"))
 
 
 ## 底部那行猪价目表：从 pig_types 直接生成，改了配置就不用跟着改文案。
@@ -1533,7 +1466,6 @@ func reset_game() -> void:
 	roll_bills() # 里面会 bills_fx.reset() 并按新账单重建效果来源
 	score = meta_starting_cash() + legacy_level("watch") * 20 + legacy_level("capital") * 35 # 旧怀表：开局资金
 	hud_coin_balance = float(score)
-	pile_coins_shown = float(balance_coin_total(float(score))) # 开局直接摆满，不播放逐枚动画
 	coin_flights.clear()
 	coin_land_pulse = 0.0
 	last_observed_score = score
@@ -1557,7 +1489,6 @@ func reset_game() -> void:
 	charge_pig = -1
 	pending_strike = {}
 	pending_t = 0.0
-	swing_queue.clear()
 	pending_challenge = {}
 	challenge_warn_t = 0.0
 	challenge_rest_t = 0.0
@@ -1597,6 +1528,10 @@ func reset_game() -> void:
 	hit_stop = 0.0
 	shake = 0.0
 	impact_timer = 0.0
+	impact_style = ""
+	impact_style_t = 0.0
+	impact_style_life = 0.0
+	fx_particles.clear()
 	shake_x = 0.0
 	shake_y = 0.0
 	dodgers.clear()
@@ -1648,6 +1583,9 @@ func reset_game() -> void:
 	build.reset() # 新局：本局构筑卡全部清空
 	if shop != null:
 		shop.reset_run() # 新局：已买锤子/技能/快捷栏全部清回初始（商店是局内资源）
+	var shop_layer := get_node_or_null("ShopLayer")
+	if shop_layer != null and shop_layer.has_method("reset_purchases"):
+		shop_layer.reset_purchases() # 新局：道具商店介绍卡里已购的技能锤一并清空
 	day_events.reset_run() # 新局：里程碑日程重排，排队事件清空
 	escape.reset_run() # 逃跑场面复位（防结算瞬间残留在 intro/run 态）
 	queue_redraw()
@@ -1659,22 +1597,15 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
-	# 封面动画：必须在所有提前 return 之前计时并重绘，否则停在封面时画面是死的
-	if intro_open:
-		cover_t += delta
-		queue_redraw()
-	# 命运金币舞台不显示商店面板：右上角浮动按钮已撤，面板仍挂在独立 CanvasLayer 上，
-	# 每帧同步显隐，避免赌局过程中残留商店层。
-	var shop_layer := get_node_or_null("ShopLayer")
-	if shop_layer != null:
-		shop_layer.visible = not _gamble_stage_active()
-	card_ui.tick(delta, get_global_mouse_position(), UPGRADE_CARD_RECTS, phase == "card", card_pop)
+	card_ui.tick(delta, get_global_mouse_position(), UPGRADE_CARD_RECTS, phase == "card")
 	quick_paid_timer = maxf(0.0, quick_paid_timer - delta)
 	sync_cursor() # 必须排在所有提前 return 之前：翻账本时整局是停的，但箭头得还回来
 	if hammer3d == null and not DisplayServer.get_name().contains("headless"):
 		# 编辑器热重载不会重跑 _ready()；运行中的窗口也要能补建新加入的 3D 锤子视口。
 		hammer3d = Hammer3DScript.new()
 		add_child(hammer3d)
+		if item_system != null:
+			item_system.apply_equipped_hand() # 已装备的锤子要在补建后补换模型
 	if coin3d_gold == null and not DisplayServer.get_name().contains("headless"):
 		coin3d_gold = Coin3DScript.new()
 		coin3d_gold.variant = "gold"
@@ -1700,12 +1631,6 @@ func _process(delta: float) -> void:
 			paid_stamp_bill.clear()
 		queue_redraw()
 		return
-	if phase == "card":
-		# 抽卡是纯演出模态：翻牌动画自己走表，不被账单通知/小游戏弹窗这些桌面模态挡住。
-		# （旧代码把它挂在 _process 末尾：若此时刚好弹了账单通知，card_pop 不涨，卡片会定格在半路）
-		card_pop += delta
-		queue_redraw()
-		return
 	if phase in ["finished", "bankrupt"]: # 结算阶段停住桌面，只播放金币入库演出
 		settlement_elapsed += delta
 		update_coin_flights(delta)
@@ -1719,14 +1644,13 @@ func _process(delta: float) -> void:
 		update_coin_flights(delta) # 最后一锤的金币仍要飞完并落到账堆
 		queue_redraw()
 		return
-	# 账单通知在赌局独立舞台期间让路：舞台把弹窗遮住了，若这里还在 bill_notice_open 上提前 return，
-	# 赌局状态机（含锤子跟手）就永远不推进 —— 画面看似正常、锤子却钉死在金币上（实测复现）。
-	if bill_open or (bill_notice_open and not _gamble_stage_active()) or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()): # 账单/构筑/小游戏/商店都是模态界面
+	if bill_open or bill_notice_open or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()) or (item_system != null and item_system.is_modal()): # 账单/构筑/小游戏/商店/延期选账单都是模态界面
 		queue_redraw()
 		return
 	if shop != null:
 		shop.tick(delta) # 技能冷却/buff 计时只在游戏运行时走，面板打开时上面已 return
 	elapsed += delta
+	story_t += delta # 剧情打字机：翻页时归零，出全文后停走也无所谓（截断在绘制层做）
 	if tutorial_step == 1: # 瞄准步骤：光标进圈就教下一步（蓄力）
 		var tgt: Dictionary = _tutorial_target()
 		if tgt.is_empty():
@@ -1751,7 +1675,7 @@ func _process(delta: float) -> void:
 	last_observed_score = score
 	challenge_rest_t = maxf(0.0, challenge_rest_t - delta) # 考核后的喘息冷却只在游玩态走表
 	advance_calendar()
-	if bill_notice_open and not _gamble_stage_active(): # 赌局舞台期间通知排队，别冻住锤子和状态机
+	if bill_notice_open:
 		queue_redraw()
 		return
 	if not pending_challenge.is_empty() and phase == "playing" and not bill_notice_open:
@@ -1777,13 +1701,8 @@ func _process(delta: float) -> void:
 		# 蓄力封顶之后继续按住不再变强，但也不会掉 —— 玩家可以安心瞄准。
 		charge_t = minf(CHARGE_MAX * 1.4, charge_t + delta)
 	swing = maxf(0.0, swing - delta)
-	# 半空中的挥锤：锤头落地那一帧才结算命中（举锤 → 下砸共 SWING_CONTACT 秒）
-	if not swing_queue.is_empty():
-		for entry in swing_queue:
-			entry["t"] = float(entry.get("t", 0.0)) - delta
-		while not swing_queue.is_empty() and float(swing_queue[0].get("t", 0.0)) <= 0.0:
-			_land_swing(swing_queue.pop_front())
 	impact_timer = maxf(0.0, impact_timer - delta)
+	_update_strike_fx(delta)
 	bonus_timer = maxf(0.0, bonus_timer - delta)
 	collection_flash = maxf(0.0, collection_flash - delta)
 	# 停电暗化渐入渐出（0.6 秒），不要闪
@@ -1821,9 +1740,6 @@ func _process(delta: float) -> void:
 		stamina = minf(stamina_max, stamina + stamina_regen * delta)
 		hammer_position = get_global_mouse_position()
 		update_hammer_lean(delta)
-		if _auto_swing_wanted():
-			# 原作手感：锤子自己按节奏落下，玩家只负责移动鼠标瞄准
-			schedule_strike(hammer_position + AIM_OFFSET, 1.0)
 		for i in range(pigs.size()):
 			var pig: Dictionary = pigs[i]
 			pig.flash = maxf(0.0, pig.flash - delta)
@@ -1897,6 +1813,8 @@ func _process(delta: float) -> void:
 	if use_3d:
 		for i in range(pigs.size()):
 			pig3d[i].update_visual(pigs[i], elapsed)
+	if phase == "card":
+		card_pop += delta
 	queue_redraw()
 
 func _input(event: InputEvent) -> void:
@@ -1911,6 +1829,8 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if paid_stamp_elapsed >= 0.0:
 		return # 印章落下期间锁住输入，避免跳过缴费反馈
+	if item_system != null and item_system.is_modal():
+		return # 延期印章正在选账单：点击/按键由 ItemSystem 自己处理
 	# 序幕期间一切游戏内模态都不许抢输入：否则开局资金恰好够赌局门槛时，
 	# bet 态会吞掉序幕页的点击，玩家点「敲开第一只」毫无反应（F5 复现过）。
 	# 加 not intro_open 守卫，让点击落到下面的 intro_open 分支。
@@ -1976,19 +1896,35 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			legacy_shop_click(get_global_mouse_position())
 		return
-	if intro_open: # 封面期间吞掉一切输入：点任意处 / 按任意键开始（技能树入口除外）
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			var mp := get_global_mouse_position()
-			if INTRO_SHOP_RECT.has_point(mp):
-				shop_open = true
-				Sound.play("click")
-			else:
-				intro_open = false
-				_start_tutorial()
-			queue_redraw()
+	if intro_open: # 序幕期间吞掉一切输入：剧情页点击翻页，标题页才开始（商店按钮除外）
+		var intro_pages: Array = story.get("pages", [])
+		if event is InputEventMouseButton:
+			if event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+				var mp := get_global_mouse_position()
+				if story_page < intro_pages.size(): # 剧情对话：跳过 / 快进 / 翻页
+					if STORY_SKIP_RECT.has_point(mp):
+						story_page = intro_pages.size()
+					elif int(story_t * 24.0) < _story_page_len(intro_pages[story_page]):
+						story_t = 999.0 # 打字机没放完：第一下先出全文
+					else:
+						story_page += 1
+						story_t = 0.0
+					Sound.play("click")
+				elif INTRO_SHOP_RECT.has_point(mp):
+					shop_open = true
+					Sound.play("click")
+				else:
+					intro_open = false
+					_start_tutorial()
+				queue_redraw()
 		elif event is InputEventKey and event.pressed and not event.echo:
-			# 技能树从封面打开时不要顺手关掉封面（B/K 交给上面的技能树分支处理）
-			if event.keycode not in [KEY_B, KEY_K]:
+			if story_page < intro_pages.size():
+				if int(story_t * 24.0) < _story_page_len(intro_pages[story_page]):
+					story_t = 999.0
+				else:
+					story_page += 1
+					story_t = 0.0
+			else:
 				intro_open = false
 				_start_tutorial()
 			queue_redraw()
@@ -2012,7 +1948,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event is InputEventKey and event.pressed and not event.echo:
 			day_events.handle_key(event.keycode)
 		return
-	if bill_notice_open and not _gamble_stage_active(): # 自动弹出的账单通知：暂停敲猪，明确选择现在支付或暂缓；赌局期间让路给砸金币
+	if bill_notice_open: # 自动弹出的账单通知：暂停敲猪，明确选择现在支付或暂缓
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			var notice_point := get_global_mouse_position()
 			if BILL_NOTICE_PAY_RECT.has_point(notice_point):
@@ -2030,15 +1966,52 @@ func _unhandled_input(event: InputEvent) -> void:
 		sync_cursor()
 		queue_redraw()
 		return
-	# 猪图鉴：G 开/关，打开时 Esc 关闭（图鉴是模态的，吞掉其余输入）。
-	# 面板本体是 PigdexLayer（独立 CanvasLayer），按钮点击走 GUI 输入，不经过这里；
-	# 这里只负责键盘开关和「别让游戏本体收到点击」。
+	# 猪图鉴：G 开/关，打开时 Esc 关闭（图鉴是模态的，吞掉其余输入）
 	if pigdex_open:
+		if event is InputEventMouseMotion:
+			var mp := get_global_mouse_position()
+			var hit := -1
+			var types: Array = settings.get("pig_types", [])
+			for i in range(types.size()):
+				if pigdex_card_rect(i).has_point(mp):
+					hit = i
+					break
+			if hit != pigdex_hover:
+				pigdex_hover = hit
+				queue_redraw()
+			return
 		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_G or event.keycode == KEY_ESCAPE):
-			close_pigdex()
+			pigdex_open = false
+			pigdex_hover = -1
+			pigdex_reveal.clear()
+			sync_cursor()
+			queue_redraw()
+			return
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var mp := get_global_mouse_position()
+			if PIGDEX_CLOSE.has_point(mp):
+				pigdex_open = false
+				pigdex_hover = -1
+				pigdex_reveal.clear()
+				sync_cursor()
+				queue_redraw()
+				return
+			var types: Array = settings.get("pig_types", [])
+			for i in range(types.size()):
+				if pigdex_card_rect(i).has_point(mp):
+					var id := String(Dictionary(types[i]).get("id", "piggy"))
+					if pigdex_reveal.has(id):
+						pigdex_reveal.erase(id)
+					else:
+						pigdex_reveal[id] = true
+					Sound.play("click")
+					queue_redraw()
+					return
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_G:
-		open_pigdex()
+		pigdex_open = true
+		sync_cursor()
+		queue_redraw()
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if HELP_BUTTON.has_point(get_global_mouse_position()) or help_open:
@@ -2047,7 +2020,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			queue_redraw()
 			return
 		if PIGDEX_BUTTON.has_point(get_global_mouse_position()):
-			open_pigdex()
+			pigdex_open = true
+			sync_cursor()
+			queue_redraw()
 			return
 	if help_open:
 		return
@@ -2066,14 +2041,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if phase in ["playing", "day_end"] and shop != null and not bill_open and bill_detail < 0 and not help_open and not build.panel_open:
 			# 道具商店的三个入口：商店/背包/快捷栏技能。只在真正的游玩阶段生效，不抢其他界面的键
 			if event.keycode == KEY_T:
-				if phase == "day_end":
-					# 收工画面按 T 与「商店」按钮一致：进新商店（ShopLayer）。
-					# 面板开着时 ShopLayer 会先消费 T 关闭面板，不会到这里重复打开。
-					var shop_layer := get_node_or_null("ShopLayer")
-					if shop_layer != null and shop_layer.has_method("toggle_panel"):
-						shop_layer.call("toggle_panel")
-				else:
-					shop.try_open_shop()
+				shop.try_open_shop()
 				sync_cursor()
 				queue_redraw()
 				return
@@ -2127,8 +2095,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_R:
 			reset_game()
 		elif phase == "card" and card_offers.size() == 3 and event.keycode in [KEY_1, KEY_2, KEY_3]:
-			if card_ui.cards_ready(card_pop): # 翻牌动画没播完不结算，免得玩家盲选
-				apply_card(int(event.keycode - KEY_1))
+			apply_card(int(event.keycode - KEY_1))
 		elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
 			if phase == "card":
 				apply_card()
@@ -2154,18 +2121,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			sync_cursor()
 			queue_redraw()
 			return
-		if phase in ["playing", "day_end"] and SHOP_NAV_RECT.has_point(point):
-			# 商店：右上角浮动图标已撤，统一从顶栏进入 ShopLayer 面板
-			var shop_layer := get_node_or_null("ShopLayer")
-			if shop_layer != null and shop_layer.has_method("toggle_panel"):
-				shop_layer.call("toggle_panel")
+		if phase in ["playing", "day_end"] and shop != null and SHOP_BUTTON_RECT.has_point(point):
+			shop.try_open_shop()
 			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
 			return
 		if phase in ["playing", "day_end"] and PIGDEX_NAV_RECT.has_point(point):
-			open_pigdex() # 存钱罐：查看猪的等级/图鉴
+			pigdex_open = true # 存钱罐：查看猪的等级/图鉴
 			Sound.play("click")
+			sync_cursor()
+			queue_redraw()
 			return
 		if phase in ["playing", "day_end"] and GAME_MONEY_RECT.has_point(point):
 			# GAME FOR MONEY：赌徒心理小游戏入口，玩法还没做，先给个占位反馈
@@ -2201,10 +2167,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			queue_redraw()
 			return
 		if phase == "day_end" and DAY_END_SHOP_RECT.has_point(point):
-			# 收工画面的「商店」和顶栏入口一致：进新商店（ShopLayer），不再是旧的道具商店。
-			var shop_layer := get_node_or_null("ShopLayer")
-			if shop_layer != null and shop_layer.has_method("toggle_panel"):
-				shop_layer.call("toggle_panel")
+			if shop != null:
+				shop.try_open_shop()
 			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
@@ -2217,12 +2181,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			reset_game()
 		elif phase == "card":
 			if card_type == "reward" and card_offers.size() == 3:
-				if card_ui.cards_ready(card_pop): # 卡片翻到正面之后才认点击
-					for i in range(UPGRADE_CARD_RECTS.size()):
-						if card_ui.choice_rect(UPGRADE_CARD_RECTS[i], i, card_pop).has_point(point):
-							Sound.play("click")
-							apply_card(i)
-							break
+				for i in range(UPGRADE_CARD_RECTS.size()):
+					if card_ui.choice_rect(UPGRADE_CARD_RECTS[i], i, card_pop).has_point(point):
+						Sound.play("click")
+						apply_card(i)
+						break
 			elif CONTINUE_RECT.has_point(point) or CARD_RECT.has_point(point):
 				Sound.play("click")
 				apply_card()
@@ -2445,11 +2408,8 @@ func swing_stamina_cost() -> float:
 	return build.cost(self) # 卡片2.0：稳手学徒减耗 / 过载引擎加耗 / 狂战士暴走七折
 
 
-## 立即结算的一锤：校验 → 起手 → 当帧就砸下去。
-## 测试、冷却补锤、命运金币这类"要它马上生效"的入口走这里；
-## 玩家的点击走 schedule_strike()（先举锤，锤子落地才结算）。
 func strike(point: Vector2, power := 1.0) -> void:
-	if not _can_swing():
+	if phase != "playing" or build.panel_open or stun_t > 0.0:
 		return
 	# 命运金币这一锤必须绕过冷却队列：赌局 ready 期间整局走表被 update_gamble 冻结，
 	# cooldown 永远不归零，塞进 pending_strike 就等于把这一锤永远挂起 —— 这就是
@@ -2457,111 +2417,26 @@ func strike(point: Vector2, power := 1.0) -> void:
 	var fate := gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
 			and _fate_coin_hit(point)
 	if cooldown > 0.0 and not fate:
-		_buffer_strike(point, power)
+		# 冷却里按下的这一锤不进垃圾桶：记下来，冷却一结束立刻补上。
+		# 静默丢一次点击，玩家感觉不到"冷却"，只会觉得"我明明砸上去了却没反应"——
+		# 这是"锤子不准"里最容易被忽略、也最伤手感的那一半。
+		# strike_buffer 设 0 可整体关掉（自动化测试的确定性就靠它）。
+		var buffer := float(settings.get("strike_buffer", 0.3))
+		if buffer > 0.0 and pending_t <= 0.0:
+			pending_strike = {"point": point, "power": power, "pig": pig_index(strike_target(point))}
+			pending_t = buffer
 		return
 	var cost := swing_stamina_cost()
 	if stamina < cost:
-		_stamina_short(point)
+		stamina_flash = 0.4
+		popups.append({"position": point + Vector2(-30, -40), "life": 0.7, "text": "体力不足"})
+		end_round_exhausted()
 		return
-	_begin_swing(point, power)
-	_resolve_strike(point, power)
-
-
-## 玩家点击走这里：这一锤先排队，锤子举起来再砸下去，落地那一帧（SWING_CONTACT 秒后）才结算命中。
-## 冷却里按下的照旧进缓冲（pending_strike），不静默丢点击。
-func schedule_strike(point: Vector2, power := 1.0) -> void:
-	if not _can_swing():
-		return
-	if cooldown > 0.0:
-		_buffer_strike(point, power)
-		return
-	var cost := swing_stamina_cost()
-	if stamina < cost:
-		_stamina_short(point)
-		return
-	# 命运金币有自己的落地计时（GAMBLE_STRIKE_TIME / GAMBLE_IMPACT_AT），
-	# 起手就当帧开演，不然还要再等一次 SWING_CONTACT 才砸到金币上。
-	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
-			and point.distance_to(COIN_SLOT.get_center()) <= HAMMER_FACE_RADIUS:
-		_begin_swing(point, power)
-		start_gamble()
-		return
-	var idx := pig_index(strike_target(point))
-	_begin_swing(point, power)
-	swing_queue.append({"t": SWING_CONTACT, "point": point, "power": power, "pig": idx})
-	if idx >= 0 and idx < pigs.size():
-		# 被瞄上的猪吓僵在原点：举锤这零点几秒里定住不动，等着挨锤。
-		# 不冻住的话快猪早就窜出锤头范围，"看见它在那却砸不到"比慢一点更难受。
-		pigs[idx]["frozen_t"] = SWING_CONTACT + 0.05
-
-
-func _can_swing() -> bool:
-	return phase == "playing" and not build.panel_open and stun_t <= 0.0
-
-
-## 自动落锤：原作手感 —— 锤子自己按节奏一锤一锤落下来，玩家只负责移动鼠标瞄准。
-## 按住左键蓄重锤时让位（蓄力是可选加码）；鼠标停在界面按钮上不落，免得白扣体力；
-## 瞄在命运金币上也不落 —— 砸金币开赌局得是玩家主动点的选择。
-func _auto_swing_wanted() -> bool:
-	if phase != "playing" or intro_open or swing > 0.0 or cooldown > 0.0:
-		return false
-	if charging or not swing_queue.is_empty() or stun_t > 0.0 or build.panel_open:
-		return false
-	if gamble_state in ["bet", "strike", "flip", "result"]: # 下注/翻币/结算动画期间不敲
-		return false
-	var mouse := get_global_mouse_position()
-	if not get_viewport().get_visible_rect().has_point(mouse):
-		return false # 鼠标飘到窗口外（切出去/点别的窗口）：别在背后一直空砸烧体力
-	if ui_hover_at(mouse):
-		return false
-	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
-			and (hammer_position + AIM_OFFSET).distance_to(COIN_SLOT.get_center()) <= HAMMER_FACE_RADIUS:
-		return false
-	return true
-
-
-## 冷却缓冲：把"冷却里按下的那一锤"记下来，等冷却结束由 fire_pending_strike 补上。
-func _buffer_strike(point: Vector2, power: float) -> void:
-	var buffer := float(settings.get("strike_buffer", 0.3))
-	if buffer > 0.0 and pending_t <= 0.0:
-		pending_strike = {"point": point, "power": power, "pig": pig_index(strike_target(point))}
-		pending_t = buffer
-
-
-func _stamina_short(point: Vector2) -> void:
-	stamina_flash = 0.4
-	popups.append({"position": point + Vector2(-30, -40), "life": 0.7, "text": "体力不足"})
-	end_round_exhausted()
-
-
-## 起手：锤子定位到命中点、开始播整个挥锤动作、扣冷却与体力。
-func _begin_swing(point: Vector2, power: float) -> void:
-	hammer_position = point - AIM_OFFSET # 锤子原点跟着鼠标走，圆头压在命中点上（见 draw_hammer）
-	swing = SWING_TIME
-	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 本局卡牌与永久腕力训练相乘
-	stamina -= swing_stamina_cost()
-
-
-## 锤子落地：这一刻才算打中。落点取此刻锤头圆头压着的位置（举锤期间玩家挪了鼠标就跟着挪）；
-## 当时被瞄上的猪只要还在锤头附近就砸它 —— 它被吓僵在原地，本来就该挨这一锤。
-func _land_swing(entry: Dictionary) -> void:
-	if phase != "playing" or build.panel_open:
-		return
-	var point: Vector2 = hammer_position + AIM_OFFSET
-	var idx := int(entry.get("pig", -1))
-	if idx >= 0 and idx < pigs.size():
-		var pig: Dictionary = pigs[idx]
-		if float(pig.hp) > 0.0 and float(pig.respawn) <= 0.0 and hit_offset(point, pig) <= 2.0:
-			point = pig_visual_center(pig)
-	_resolve_strike(point, float(entry.get("power", 1.0)))
-
-
-## 一锤真正砸下去的结算（伤害 / 金币 / 音效 / 顿帧）。
-func _resolve_strike(point: Vector2, power: float) -> void:
-	# 命运金币判定：point 就是锤头圆头的落点（接触帧圆头正压在这里），直接拿它比金币中心。
-	# 判定范围与锤头圆头视觉半径一致，圆头压到金币上就命中，不再另算鼠标偏移或用大半径兜底。
-	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
-			and point.distance_to(COIN_SLOT.get_center()) <= HAMMER_FACE_RADIUS:
+	hammer_position = point - AIM_OFFSET # 锤头悬在命中点的右上（AIM_OFFSET 的反方向）
+	swing = 0.48
+	cooldown = build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) * (shop.hammer_cooldown_mul() if shop != null else 1.0) # 本局卡牌与永久腕力训练相乘；背包装备的锤子再乘自身挥锤间隔
+	stamina -= cost
+	if fate:
 		start_gamble() # 特殊金币是可砸目标：正常扣体力并播放真实挥锤动作
 		return
 	if shop != null and shop.current_hammer_id == "gravity": # 重力锤：蓄力越久伤害与范围越大，落地硬直
@@ -2630,10 +2505,10 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 			impact_position = point
 			impact_timer = 0.18
 			impact_broken = pig.hp <= 0
+			_begin_strike_fx(hammer_id, point)
 			shake = maxf(shake, 0.22) # 命中震动增强：0.065 → 0.22
 			hit_stop = maxf(hit_stop, float(settings.get("hit_stop_hit", 0.06))) # 顿帧：不管碎没碎，手感都在
 			if not impact_broken:
-				Sound.play("pop", 0.9, 0.35) # 没碎才有敲击闷响；碎了由下面的材质碎裂声接管
 				spawn_hit_shards(point, String(pig.type.get("id", "piggy"))) # 没碎的猪也撒陶瓷碎屑，命中不留白
 			if bool(pig.get("wheel_gold", false)) and pig.hp <= 0: # 转盘金猪走专属结算：一锤 +¥200，压扁回弹后爆金币
 				landed = true
@@ -2662,8 +2537,7 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 				if gain > 0:
 					# 玻璃猎人：点名的猪种翻倍、其余打折 —— 这一局你要盯着某一类猪砸。
 					var type_mul := float(type_value_bonus.get(kind, type_value_penalty))
-					# 猪种等级：这种猪砸得越多越值钱（跨局保留）
-					gain = roundi(float(gain) * earnings_multiplier * power * type_mul * build.income_multiplier() * pig_level_mul(kind))
+					gain = roundi(float(gain) * earnings_multiplier * power * type_mul * build.income_multiplier())
 					if combo_count > 1:
 						gain += (combo_count - 1) * combo_bonus_per_hit
 						if earnings_multiplier > 1.0:
@@ -2698,8 +2572,6 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 						spawn_balance_coin_flight(pig.position, gain, drop_coins)
 				broken += 1
 				build.progress("hunter", self) # 猎猪执照：击碎计数成长
-				if add_pig_xp(kind):
-					pig_level_up_popup(kind, pig.position)
 				spawn_particles(pig.position, kind, gain)
 				var pcolor := Color("#ffe092")
 				# 任何一只猪碎掉都必须有碎裂声（暴击/催债猪这几条支路之前漏了，才出现"有些猪没有碎裂声"）
@@ -2763,8 +2635,6 @@ func _gravity_strike(point: Vector2 = Vector2.INF) -> void:
 		point = hammer_position
 	charge_time = maxf(0.05, float(shop.current_hammer().get("charge_time", 1.0)))
 	var ratio := clampf(charge_t / charge_time, 0.0, 1.0)
-	if ratio <= 0.0 and not charging:
-		ratio = 0.55 # 自动落锤没法按住蓄力（松手那一下 charge_t 也已清零）：给个中档，别让重力锤只剩最小伤害
 	var dmg := lerpf(float(shop.current_hammer().get("damage_min", 1.0)), \
 		float(shop.current_hammer().get("damage_max", 3.0)), ratio)
 	var radius: float = 84.0 * lerpf(1.0, float(shop.current_hammer().get("radius_max", 1.6)), ratio)
@@ -2803,7 +2673,7 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 	var gain := roll_pig_gain(pig.type) # 连锁击碎同样按档位随机掉落
 	var drop_coins := pig_coin_count(pig.type, gain)
 	if gain > 0:
-		gain = roundi(float(gain) * earnings_multiplier * build.income_multiplier() * pig_level_mul(kind))
+		gain = roundi(float(gain) * earnings_multiplier * build.income_multiplier())
 		if secondary:
 			gain += build.secondary_reward(self)
 		if combo_count > 1:
@@ -2829,8 +2699,6 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 			pig_income_total += gain
 			spawn_balance_coin_flight(pig.position, gain, drop_coins)
 	broken += 1
-	if add_pig_xp(kind):
-		pig_level_up_popup(kind, pig.position)
 	if tutorial_step == 2: # 新手引导：第一只猪碎了，收尾横幅展示入账金额
 		tutorial_step = 3
 		tutorial_t = 0.0
@@ -2873,9 +2741,9 @@ func fire_pending_strike() -> void:
 	if stamina < swing_stamina_cost():
 		return
 	if idx >= 0 and idx < pigs.size() and int(pigs[idx].hp) > 0:
-		schedule_strike(pig_visual_center(pigs[idx]), power)
+		strike(pig_visual_center(pigs[idx]), power)
 	else:
-		schedule_strike(p.get("point", Vector2.ZERO), power)
+		strike(p.get("point", Vector2.ZERO), power)
 
 ## 松手落锤的瞄准修正：按下那一刻瞄的是哪只猪，松手时只要它还在锤头附近，就砸它现在的位置。
 ## 按住的几百毫秒里猪自己走开，不该算玩家失手 —— 那是"锤子不准"里最冤的一种。
@@ -2883,7 +2751,6 @@ func fire_pending_strike() -> void:
 func strike_release(point: Vector2, power: float) -> void:
 	var idx := charge_pig
 	charge_pig = -1
-	# 与 strike() 内一致：point 就是锤头圆头落点，圆头压到金币上（半径=圆头大小）才算命中。
 	if gamble_state == "ready" and gamble_t >= GAMBLE_ROLL_TIME \
 			and _fate_coin_hit(point):
 		# 金币是玩家拿锤头去对的"大目标"，判定必须认锤头（光标）位置，
@@ -2893,9 +2760,9 @@ func strike_release(point: Vector2, power: float) -> void:
 		return
 	if idx >= 0 and idx < pigs.size() and int(pigs[idx].hp) > 0 \
 			and hit_offset(point, pigs[idx]) <= 2.0:
-		schedule_strike(pig_visual_center(pigs[idx]), power)
+		strike(pig_visual_center(pigs[idx]), power)
 	else:
-		schedule_strike(point, power)
+		strike(point, power)
 
 ## 暴击：连击越高越容易出，封顶 30%。只放大正收益（调用处保证）。
 func crit_chance(combo: int) -> float:
@@ -3479,6 +3346,58 @@ func spawn_hit_shards(center: Vector2, tint := "") -> void:
 		particles[particles.size() - 1].merge(shard_data)
 
 
+## 锤子专属命中特效：电击锤走蓝白电弧，黄金锤走金色爆发闪光。
+## 特效只在命中那一刻启动，普通锤保持原来的金色扩散圈。
+func _begin_strike_fx(hammer_id: String, point: Vector2) -> void:
+	impact_style = ""
+	impact_style_t = 0.0
+	impact_style_life = 0.0
+	fx_particles.clear()
+	if hammer_id == "shock":
+		impact_style = "shock"
+		impact_style_life = 0.46
+		impact_style_t = impact_style_life
+		shake = maxf(shake, 0.26) # 电流抽搐般的短促震动
+		for i in range(16):
+			var dir := Vector2.RIGHT.rotated(randf() * TAU)
+			var speed := randf_range(130.0, 330.0)
+			fx_particles.append({"position": point + dir * randf_range(0.0, 10.0),
+				"velocity": dir * speed, "life": randf_range(0.16, 0.34), "life0": 0.34,
+				"color": Color("#cdeeff") if i % 3 else Color("#f2fbff"),
+				"size": randf_range(1.2, 2.3), "gravity": 0.0})
+	elif hammer_id == "golden":
+		impact_style = "golden"
+		impact_style_life = 0.55
+		impact_style_t = impact_style_life
+		shake = maxf(shake, 0.3) # 重击感：抖得比电击锤更狠
+		hit_stop = maxf(hit_stop, 0.08)
+		for i in range(28):
+			var dir := Vector2.RIGHT.rotated(randf() * TAU + 0.2)
+			var speed := randf_range(150.0, 470.0)
+			fx_particles.append({"position": point,
+				"velocity": dir * speed, "life": randf_range(0.3, 0.62), "life0": 0.62,
+				"color": Color("#ffd76a") if i % 3 else Color("#fff6c9"),
+				"size": randf_range(1.6, 3.2), "gravity": 640.0})
+
+
+func _update_strike_fx(delta: float) -> void:
+	if impact_style_t > 0.0:
+		impact_style_t = maxf(0.0, impact_style_t - delta)
+		if impact_style_t <= 0.0:
+			impact_style = ""
+	for i in range(fx_particles.size() - 1, -1, -1):
+		var p: Dictionary = fx_particles[i]
+		p.life = float(p.life) - delta
+		if float(p.life) <= 0.0:
+			fx_particles.remove_at(i)
+			continue
+		var vel: Vector2 = p.velocity
+		vel.y += float(p.get("gravity", 0.0)) * delta
+		vel *= 1.0 - minf(0.9, 2.6 * delta) # 空气阻力：火花先炸开再慢下来
+		p.velocity = vel
+		p.position = Vector2(p.position) + vel * delta
+
+
 func text_at(value: String, pos: Vector2, size: int, color := Color("#f4e0b8")) -> void:
 	draw_string(font, pos, value, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
@@ -3541,14 +3460,14 @@ func button(rect: Rect2, label: String, active := true, color := Color("#d49f59"
 ## 顶部导航条：五个入口统一成黑底文字标签，当前入口用金色下划线强调。
 func draw_shop_button() -> void:
 	panel(NAV_BAR_RECT, Color("#050609", 0.96), 0)
-	# 五项之间画细分隔线，和原来商店/重开之间那条一致
-	var xs := [SHOP_NAV_RECT.position.x, PIGDEX_NAV_RECT.position.x,
+	# 四项之间画细分隔线，和原来商店/重开之间那条一致
+	var xs := [SHOP_BUTTON_RECT.position.x, PIGDEX_NAV_RECT.position.x,
 		GAME_MONEY_RECT.position.x, RESET_RECT.position.x]
 	for x in xs:
 		draw_line(Vector2(float(x), NAV_BAR_RECT.position.y + 10),
 			Vector2(float(x), NAV_BAR_RECT.end.y - 10), Color("#24252b"), 1.0)
 	_draw_nav_item(SKILL_TREE_BUTTON_RECT, "技能树 [K]", false)
-	_draw_nav_item(SHOP_NAV_RECT, "商店", false)
+	_draw_nav_item(SHOP_BUTTON_RECT, "商店", true)
 	_draw_nav_item(PIGDEX_NAV_RECT, "存钱罐", false)
 	_draw_nav_item(GAME_MONEY_RECT, "GAME FOR MONEY", false)
 	_draw_nav_item(RESET_RECT, "重新开始", false)
@@ -3587,8 +3506,8 @@ func gamble_hint() -> String:
 		return story_line("gamble_tired", "手快抬不起来了……再挥一次？")
 	if combo_count >= int(settings.get("combo_threshold_fever", 5)):
 		return story_line("gamble_fever", "手感正热，趁现在多敲几只")
-	if bills.is_empty():
-		return "账单暂时还清了 —— 明天还会再来"
+	if bills.is_empty() and unissued_bills.is_empty():
+		return "账单已经清空，债务结束"
 	if not bills.is_empty() and score >= int(bills[0].amount):
 		return story_line("gamble_canpay", "够还「{bill_name}」了 —— 还掉，还是再敲一只？")
 	if score < bill_amount:
@@ -3606,15 +3525,13 @@ func draw_gamble_hint() -> void:
 
 
 const COIN_SLOT := Rect2(580, 370, 120, 120) # 桌面中央的特殊金币，留出周围挥锤空间
-const HAMMER_FACE_RADIUS := 40.0 # 锤头圆头（打击面）的视觉半径：金币判定范围与圆头一样大
 const GAMBLE_PANEL := Rect2(420, 120, 440, 250)
 const GAMBLE_SLIDER_TRACK := Rect2(456, 236, 368, 14)
 const GAMBLE_SLIDER_HIT := Rect2(444, 216, 392, 54)
 const GAMBLE_CONFIRM_RECT := Rect2(623, 312, 205, 38)
 const GAMBLE_CANCEL_RECT := Rect2(450, 312, 150, 38)
-# 命运金币的挥锤节奏跟普通锤子同一套（举锤 → 落地 → 回弹），落地那一刻砸扁金币
-const GAMBLE_STRIKE_TIME := SWING_TIME
-const GAMBLE_IMPACT_AT := SWING_CONTACT
+const GAMBLE_STRIKE_TIME := 0.48
+const GAMBLE_IMPACT_AT := 0.20
 const GAMBLE_ROLL_TIME := 0.75 # 硬币从画面外滚到位的时间
 const GAMBLE_FLIP_TIME := 1.3 # 抛硬币的动画时长
 const GAMBLE_RESULT_TIME := 2.2 # 结果定格的时长
@@ -3751,35 +3668,6 @@ func resolve_gamble() -> void:
 		popups.append({"position": Vector2(640, 530), "life": 2.4, "text": "反面！失去下注 ¥" + str(gamble_bet)})
 
 
-## 是否在「砸金币」的独立舞台里：确认下注后到结算结束这一段，
-## 桌面上原本的猪/账单/筹码/导航条全部不画，只留金币与下注筹码。
-func _gamble_stage_active() -> bool:
-	return phase == "playing" and not intro_open and gamble_state in ["ready", "strike", "flip", "result"]
-
-
-## 赌局在敲猪的原木桌上进行：桌子由 _draw() 正常绘制，这里只补一层很淡的暖光
-## 和玩法提示，不盖住桌沿/木纹，让金币确实"摆在桌上"而不是悬在虚空里。
-func draw_gamble_stage() -> void:
-	var c := COIN_SLOT.get_center()
-	# 淡淡一圈暖光把视线聚到金币，透明度很低，底下的木桌仍然看得清
-	for i in range(5):
-		var r := 190.0 - float(i) * 30.0
-		draw_circle(c, r, Color(0.95, 0.72, 0.28, 0.022))
-	text_center("命 运 金 币", 640, 186, 15, Color("#ffe092"))
-	if gamble_state != "strike": # strike 阶段 draw_gamble_flip 已经画了同样的提示，别重复两行
-		text_center("正面：下注返还双倍　·　反面：失去本次下注", 640, 618, 18, Color("#f2d7a2"))
-
-
-## 舞台上的下注金币堆：flip/result 阶段 draw_gamble_coin 不画了，这里补上，
-## 让玩家全程看得到自己押的那几枚。
-func draw_gamble_stake_stack(c: Vector2) -> void:
-	var stake_center := c + Vector2(160, 32)
-	for layer in range(3):
-		var coin_y := stake_center.y - float(layer) * 8.0
-		draw_coin_face(Vector2(stake_center.x, coin_y), 16.0, 1.0, layer % 2 == 0)
-	text_center("下注 ¥" + str(gamble_bet), stake_center.x, stake_center.y - 43, 18, Color("#fff0bd"))
-
-
 ## 特殊金币：攒够阈值才从画面外滚进来，滚到位后等待玩家用锤子击中。
 func draw_gamble_coin() -> void:
 	if gamble_state not in ["ready", "strike"] or gamble_used or phase != "playing":
@@ -3803,7 +3691,7 @@ func _gamble_zoom() -> float:
 
 
 ## 待砸的命运金币：复用游戏的 3D 硬币贴图（coin_flat_frames，见 draw_burst_coin），
-## 平躺在敲猪的木桌上；滚入 + 鼓动 + 被砸扁全部 2D 绘制，不新开视口。
+## 滚入 + 鼓动 + 被砸扁全部是 2D 绘制，不新开视口，不再卡顿。
 func _draw_fate_coin_flat(c: Vector2) -> void:
 	var p := 1.0 if gamble_state == "strike" else clampf(gamble_t / GAMBLE_ROLL_TIME, 0.0, 1.0)
 	var e := 1.0 - pow(1.0 - p, 3.0) # ease-out：滚进来后减速停住
@@ -3811,10 +3699,9 @@ func _draw_fate_coin_flat(c: Vector2) -> void:
 	var pulse: float = 1.0 + sin(elapsed * 3.2) * 0.05
 	var squash := 1.0
 	if gamble_state == "strike":
-		# 落地帧砸扁：按真实秒数算高斯宽度（原来以 0.48s 为总长取的系数，这里换成时间单位）
-		squash = 1.0 - 0.28 * exp(-pow((gamble_t - GAMBLE_IMPACT_AT) * 37.5, 2.0))
-	# 软阴影把金币压在木桌上，不再悬在虚空里
-	draw_coin_shadow(pos, 50.0 * e * squash * _gamble_zoom(), 0.0)
+		var hit_phase := clampf(gamble_t / GAMBLE_STRIKE_TIME, 0.0, 1.0)
+		squash = 1.0 - 0.28 * exp(-pow((hit_phase - 0.42) * 18.0, 2.0))
+	draw_coin_shadow(pos, 50.0 * e * squash * _gamble_zoom(), 0.0) # 用游戏的软阴影把金币压在桌面
 	var halo_alpha := 0.38 + 0.20 * sin(elapsed * 5.0)
 	draw_arc(pos, 59.0 * pulse * _gamble_zoom(), 0.0, TAU, 48, Color(1.0, 0.78, 0.28, halo_alpha), 3.0, true)
 	draw_burst_coin(pos, 0.0, 1.0, 50.0 * e * pulse * squash * _gamble_zoom(), "gold", false, 1.0)
@@ -3992,22 +3879,6 @@ func draw_coin_simple(c: Vector2, r: float, sx: float, alpha := 1.0) -> void:
 	draw_set_transform(Vector2.ZERO)
 
 
-func draw_coin_3d(c: Vector2, r: float, sx: float, heads: bool, tint := Color(1, 1, 1, 1)) -> void:
-	# 封面/桌面散币用真 3D 平躺帧（椭圆币面 + 前缘侧壁厚度，见 _load_coin_frames）；
-	# 缺帧（极端情况）时退回 2D 手绘币，封面不至于空一块。tint 用于金属反光提亮。
-	var frames: Array = coin_flat_frames.get("gold", [])
-	var tex: Texture2D = null
-	if frames.size() == 2 and frames[0] != null:
-		tex = frames[0] if heads else frames[1]
-	if tex == null:
-		draw_coin_face(c, r, sx, heads)
-		return
-	var d: float = r * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px
-	draw_set_transform(c, 0.0, Vector2(sx, 1.0))
-	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, tint)
-	draw_set_transform(Vector2.ZERO)
-
-
 func draw_coin_face(c: Vector2, r: float, sx: float, heads: bool) -> void:
 	if sx < 0.3: # 侧面：只剩一条厚度
 		panel(Rect2(c - Vector2(r * 0.2, r), Vector2(r * 0.4, r * 2.0)), Color("#8a6a1f"), 5)
@@ -4050,14 +3921,13 @@ func draw_gamble_flip() -> void:
 	else: # 定格：翻成这一抛的结果，逐渐躺平
 		flatness = lerpf(0.0, 1.0, clampf((p - 0.76) / 0.24, 0.0, 1.0))
 		face_heads = gamble_heads
-	# 软阴影随硬币弹起高度变淡，落回木桌时贴住桌面
+	draw_coin_shadow(c, 66.0 * _gamble_zoom(), maxf(0.0, -h)) # 软阴影随硬币高度变淡，避免悬浮
 	# 用游戏的 3D 硬币倾角帧翻腾（带侧壁厚度），落地用平躺帧淡入
-	draw_coin_shadow(c, 66.0 * _gamble_zoom(), maxf(0.0, -h))
 	draw_burst_coin(c + Vector2(0.0, h), spin, 1.0, 66.0 * _gamble_zoom(), "gold", not face_heads, flatness)
 	if gamble_state == "result":
 		text_center("正面！下注翻倍" if gamble_heads else "反面！下注归零", 640, 226, 38, Color("#ffe092") if gamble_heads else Color("#e7a6a4"))
 		text_center("下注 ¥" + str(gamble_bet) + "  →  " + ("返还 ¥" + str(gamble_bet * 2) if gamble_heads else "失去 ¥" + str(gamble_bet)), 640, 274, 26, Color("#f2d7a2"))
-		text_center("余额：¥" + str(score), 640, 540, 22, Color("#c9bfae"))
+		text_center("余额：¥" + str(score), 640, 486, 22, Color("#c9bfae"))
 	else:
 		text_center("硬币正在翻转…", 640, 226, 30, Color("#e7c98a"))
 
@@ -4211,8 +4081,8 @@ func _make_spotlight() -> ImageTexture:
 			var dx := nx / 1.05
 			var dy := (ny + 0.03) / 1.00
 			var d := sqrt(dx * dx + dy * dy)
-			var t := clampf((d - 0.42) / 0.64, 0.0, 1.0)
-			var a := t * t * (3.0 - 2.0 * t) * 0.46 # 光池扩大、边缘只压到约一半：桌面整体更亮，猪和影子都看得清
+			var t := clampf((d - 0.30) / 0.72, 0.0, 1.0)
+			var a := t * t * (3.0 - 2.0 * t) * 0.72 # 中心全透、边缘压暗但保留三成可见度
 			img.set_pixel(x, y, Color(ink.r, ink.g, ink.b, a))
 	return ImageTexture.create_from_image(img)
 
@@ -4265,22 +4135,6 @@ func draw_desk() -> void:
 	draw_set_transform(Vector2.ZERO)
 
 
-## 烟灰缸里那支没掐灭的烟：往上飘一缕淡烟。画在 3D 桌面上方、和桌子同一层视差，
-## 所以桌子跟着手部微移时烟也一起动，不会从烟头上飘走。
-func draw_desk_smoke() -> void:
-	if desk3d == null:
-		return
-	var origin := desk3d.clutter_anchor_screen("ember")
-	if origin == Vector2.INF:
-		return
-	for i in range(16):
-		var t := fmod(elapsed * 0.18 + float(i) / 16.0, 1.0) # 0 = 刚从烟头冒出来，1 = 飘散
-		var rise := t * 130.0
-		var sway := sin(elapsed * 0.8 + t * 5.5) * (3.0 + t * 18.0)
-		var alpha := (1.0 - t) * (1.0 - t) * 0.26
-		draw_circle(Vector2(origin.x + sway, origin.y - rise), 2.5 + t * 10.0, Color(0.82, 0.83, 0.86, alpha))
-
-
 func draw_table_chip_stack(center: Vector2, face: Color, count: int) -> void:
 	for i in range(count):
 		var c := center + Vector2(0, -float(i) * 6.0)
@@ -4322,18 +4176,12 @@ func draw_watchers() -> void:
 			draw_circle(Vector2(x + head_r * 0.36, shoulder_y - head_r - 22), 2.0, eye)
 
 
-## 开场标题封面：对话剧情已移除，原作是打开即开打，这里只留一个视觉封面
+## 开场序幕：交代「欠了一屁股债 + 只能敲存钱罐 + 停不下来」
 func draw_intro() -> void:
-	# ── 封面动态（全部由 cover_t 驱动）──────────────────────────────────
-	# 一个 3.6 秒的"举锤 → 蓄力抬高 → 砸落 → 回正"循环：
-	#   0%~55%  待机轻晃      55%~78% 蓄力抬高（wind↑）
-	#   78%~90% 砸落（slam↑）  90%~100% 回正
-	var t := cover_t
-	var cyc := fposmod(t, 3.6) / 3.6
-	var wind := smoothstep(0.55, 0.78, cyc) * (1.0 - smoothstep(0.78, 0.90, cyc))
-	var slam := smoothstep(0.78, 0.90, cyc) * (1.0 - smoothstep(0.90, 1.0, cyc))
-	var idle := sin(t * 2.2)
-
+	var intro_pages: Array = story.get("pages", [])
+	if story_page < intro_pages.size(): # 剧情对话页：讲完才见标题
+		_draw_story_page(intro_pages[story_page])
+		return
 	draw_polygon(
 		PackedVector2Array([Vector2.ZERO, Vector2(1280, 0), Vector2(1280, 800), Vector2(0, 800)]),
 		PackedColorArray([Color("#24160f"), Color("#38241888"), Color("#2d1b12cf"), Color("#24160f")]))
@@ -4341,20 +4189,16 @@ func draw_intro() -> void:
 	draw_line(Vector2(112, 266), Vector2(179, 266), Color("#e6b673"), 3.0, true)
 
 	var title := String(story.get("title", "敲猪还债"))
-	var title_y := sin(t * 1.4) * 1.6 # 标题轻轻浮动
-	text_at(title, Vector2(115, 354 + title_y), 82, Color("#1a100a"))
-	text_at(title, Vector2(112, 350 + title_y), 82, Color("#ffe2a1"))
+	text_at(title, Vector2(115, 354), 82, Color("#1a100a"))
+	text_at(title, Vector2(112, 350), 82, Color("#ffe2a1"))
 	text_at(String(story.get("subtitle", "最后缴费期限：今天")), Vector2(116, 403), 26, Color("#dfb889"))
 	button(INTRO_RECT, String(story.get("intro_button", "敲开第一只")))
-	# 开始按钮的呼吸光圈：告诉玩家"点这里"
-	var pulse := 0.5 + 0.5 * sin(t * 2.6)
-	draw_rect(INTRO_RECT.grow(3.0 + pulse * 2.5), Color("#ffe2a1", 0.16 + pulse * 0.26), false, 2.0)
 	button(INTRO_SHOP_RECT, "技能树")
 	text_at("碎片 " + str(meta_shards), Vector2(360, 598), 16, Color("#ffe092"))
-	text_at("任意键开始", Vector2(116, 560), 15, Color("#c9a789", 0.55 + 0.45 * sin(t * 3.0)))
+	text_at("任意键开始", Vector2(116, 560), 15, Color("#c9a789"))
 
 	# A bill, a pig and a hammer tell the story without another block of text.
-	draw_set_transform(Vector2(813, 434), -0.18 + sin(t * 1.3) * 0.010) # 催缴单被风吹得微微晃
+	draw_set_transform(Vector2(813, 434), -0.18)
 	panel(Rect2(-106, -138, 212, 276), Color("#cbb08a"), 8)
 	draw_rect(Rect2(-86, -118, 172, 236), Color("#947254"), false, 2.0)
 	text_center("催缴通知", 0, -79, 23, Color("#8c4637"))
@@ -4363,26 +4207,17 @@ func draw_intro() -> void:
 		draw_line(Vector2(-76, y), Vector2(75 - row * 9, y), Color("#a58a68"), 2.0, true)
 	draw_set_transform(Vector2.ZERO)
 
-	# 猪：呼吸起伏；锤子蓄力时吓得缩一下，砸落瞬间抖两下
-	var pig_scale := 1.0 + 0.012 * sin(t * 2.6) - 0.028 * wind
-	var pig_shake := Vector2(sin(t * 61.0) * 1.8 * slam, 0.0)
 	draw_set_transform(Vector2(940, 560), 0.0, Vector2(1.0, 0.23))
-	draw_circle(Vector2.ZERO, 146.0 * (0.98 + 0.02 * pig_scale), Color("#170e0a99"))
+	draw_circle(Vector2.ZERO, 146.0, Color("#170e0a99"))
 	draw_set_transform(Vector2.ZERO)
 	var pig_cover: Texture2D = pig_cover_tex
 	if pig_cover != null:
-		draw_cover_texture_xform(pig_cover, Vector2(921, 445), 308.0, Vector2(921, 578), 0.0, pig_scale, pig_shake)
+		draw_cover_texture(pig_cover, Vector2(921, 445), 308.0)
 	if hammer_tex != null:
-		# 锤子绕握把末端转：顺时针(正)=锤头抬高，逆时针(负)=朝猪头砸下
-		var rot := deg_to_rad(idle * 1.8 + wind * 7.5 - slam * 5.5)
-		draw_cover_texture_xform(hammer_tex, Vector2(1022, 338), 302.0, Vector2(1130, 382), rot, 1.0,
-			Vector2(0.0, -wind * 7.0 + slam * 5.0))
-	# 金币：各自相位错开地上下浮动，砸落瞬间被震得跳一下，再带一点金属反光
-	var hop := slam * 5.0
-	var glint := 1.0 + 0.14 * maxf(0.0, sin(t * 2.8))
-	draw_coin_3d(Vector2(823, 588 - hop + sin(t * 1.7) * 1.4), 24.0, 0.94, true, Color(glint, glint, glint, 1.0))
-	draw_coin_3d(Vector2(882, 609 - hop * 1.3 + sin(t * 1.7 + 1.9) * 1.4), 20.0, 0.88, false, Color(glint, glint, glint, 1.0))
-	draw_coin_3d(Vector2(1039, 588 - hop * 0.8 + sin(t * 1.7 + 3.6) * 1.4), 22.0, 0.92, true, Color(glint, glint, glint, 1.0))
+		draw_cover_texture(hammer_tex, Vector2(1050, 308), 286.0)
+	draw_coin_face(Vector2(823, 588), 23.0, 0.8, true)
+	draw_coin_face(Vector2(882, 609), 18.0, 0.55, false)
+	draw_coin_face(Vector2(1039, 588), 21.0, 0.76, true)
 
 
 func draw_cover_texture(texture: Texture2D, center: Vector2, longest_side: float) -> void:
@@ -4391,19 +4226,14 @@ func draw_cover_texture(texture: Texture2D, center: Vector2, longest_side: float
 	draw_texture_rect(texture, Rect2(center - cover_size * 0.5, cover_size), false)
 
 
-## 封面动画用：绕 pivot 旋转/缩放后再把贴图画回原位（pivot 是屏幕坐标里的支点，如握把末端、猪脚底）
-func draw_cover_texture_xform(texture: Texture2D, center: Vector2, longest_side: float, pivot: Vector2, rot: float, scl: float, offset := Vector2.ZERO) -> void:
-	var texture_size := texture.get_size()
-	var cover_size := texture_size * (longest_side / maxf(texture_size.x, texture_size.y))
-	draw_set_transform(pivot + offset, rot, Vector2(scl, scl))
-	draw_texture_rect(texture, Rect2(center - pivot - cover_size * 0.5, cover_size), false)
-	draw_set_transform(Vector2.ZERO)
+## ── 开场小剧情 + 新手引导 ────────────────────────────────────────────
+## 老师反馈「别人直接玩不知道怎么玩」：序幕升级成对话式剧情（打字机 + 翻页 + 跳过），
+## 进游戏后再用一条不打断操作的引导把「瞄准 → 蓄力 → 砸碎 → 入账」演一遍。
+## 剧情文案在 data/story.json 的 pages；引导文案在 tutorial。存档记 tutorial_done 只教第一次。
 
+func _story_page_len(page: Dictionary) -> int:
+	return String(page.get("text", "")).length()
 
-## ── 新手引导 ──────────────────────────────────────────────────────────
-## 对话剧情已移除（原作直接开打）：进游戏后用一条不打断操作的引导把
-## 「瞄准 → 蓄力 → 砸碎 → 入账」演一遍。引导文案在 data/story.json 的 tutorial，
-## 存档记 tutorial_done 只教第一次。
 
 func _start_tutorial() -> void:
 	# 从标题页进入游戏时启动。存档记 tutorial_done：只带第一次，之后直接开打
@@ -4429,6 +4259,29 @@ func _tutorial_target() -> Dictionary:
 	return best
 
 
+func _draw_story_page(page: Dictionary) -> void:
+	# 剧情对话页：暗底 + 说话人名牌 + 打字机正文 + 页点 + 跳过按钮
+	draw_polygon(
+		PackedVector2Array([Vector2.ZERO, Vector2(1280, 0), Vector2(1280, 800), Vector2(0, 800)]),
+		PackedColorArray([Color("#24160f"), Color("#38241888"), Color("#2d1b12cf"), Color("#24160f")]))
+	draw_rect(Rect2(48, 46, 1184, 708), Color("#be874d"), false, 2.0)
+	var body := String(page.get("text", ""))
+	var shown: String = body.substr(0, int(story_t * 24.0))
+	panel(Rect2(140, 470, 1000, 220), Color("#2a1a10"), 18)
+	draw_rect(Rect2(140, 470, 1000, 220), Color("#be874d"), false, 2.0)
+	var who := String(page.get("who", ""))
+	panel(Rect2(172, 444, 46.0 + who.length() * 21.0, 46), Color("#8c4637"), 10)
+	text_at(who, Vector2(196, 472), 20, Color("#ffe2a1"))
+	text_wrap_center(shown, 640, 585, 25, 880, Color("#f4e0b8"))
+	var intro_pages: Array = story.get("pages", [])
+	for i in range(intro_pages.size()):
+		draw_circle(Vector2(618 + i * 28, 662), 5.0, Color("#ffe2a1") if i == story_page else Color("#6b4a2e"))
+	if int(story_t * 24.0) >= body.length():
+		var blink := 0.55 + 0.45 * sin(elapsed * 5.0)
+		text_at("点击继续 ▸", Vector2(1000, 664), 17, Color(0.95, 0.86, 0.66, blink))
+	button(STORY_SKIP_RECT, "跳过剧情")
+
+
 func _draw_tutorial() -> void:
 	# 游戏内新手引导：只在真正游玩、且没有模态界面压顶时出现
 	if tutorial_step <= 0 or tutorial_step >= 4 or phase != "playing":
@@ -4446,7 +4299,7 @@ func _draw_tutorial() -> void:
 		var r := pig_size() * 0.5 + 14.0 + 6.0 * pulse
 		draw_arc(tgt.position, r, 0, TAU, 48, Color(1.0, 0.9, 0.4, 0.85), 4.0)
 		draw_arc(tgt.position, r + 10.0, 0, TAU, 48, Color(1.0, 0.9, 0.4, 0.3 + 0.2 * pulse), 2.0)
-		var label := String(tut.get("aim", "移动鼠标，瞄准这只猪")) if tutorial_step == 1 else String(tut.get("charge", "别动，锤子会自己砸下去！"))
+		var label := String(tut.get("aim", "移动鼠标，瞄准这只猪")) if tutorial_step == 1 else String(tut.get("charge", "按住左键蓄力，松手砸碎它！"))
 		_tutorial_banner(label)
 		text_center(String(tut.get("skip_hint", "Esc 跳过教学")), 640, 766, 14, Color(1, 1, 1, 0.55))
 	else:
@@ -4471,28 +4324,12 @@ func _draw() -> void:
 	draw_set_transform(_cam_parallax + cam_center * (1.0 - cam_zoom), 0.0, Vector2.ONE * cam_zoom)
 	if bg_tex != null: # 西部酒馆全景：多画一圈边距，视差偏移时不露边
 		draw_texture_rect(bg_tex, Rect2(-40.0, -40.0, 1360.0, 880.0), false)
-		draw_rect(Rect2(-40.0, -40.0, 1360.0, 880.0), Color(0.0, 0.0, 0.0, 0.20)) # 背景压暗减弱：提亮整体层次
+		draw_rect(Rect2(-40.0, -40.0, 1360.0, 880.0), Color(0.0, 0.0, 0.0, 0.35))
 	else:
 		draw_rect(Rect2(0, 0, 1280, 800), Color("#241610")) # 背景图没读到时用回纯色底
 		draw_circle(Vector2(1050, 180), 380, Color("#312012"))
-	# 命运金币就在敲猪的这张木桌上砸：桌子照常铺，猪/账单/粒子/钱堆/HUD/导航条不画，
-	# 只留下注金币和待砸金币，画面聚焦到这一锤上。
-	if _gamble_stage_active():
-		draw_watchers() # 桌后黑影，和普通回合同一层
-		draw_desk() # 敲猪的原木桌：赌局就在这张桌上完成
-		draw_desk_smoke() # 烟灰缸那缕烟
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		draw_gamble_stage()
-		if gamble_state == "ready":
-			draw_gamble_coin() # 待砸金币（含下注堆与提示）
-		elif gamble_state in ["strike", "flip", "result"]:
-			draw_gamble_stake_stack(COIN_SLOT.get_center()) # 下注筹码全程可见
-		draw_hammer() # 砸金币时锤子就是光标，必须画
-		draw_gamble_flip() # 重锤/翻面/结果盖在最上层
-		return
 	draw_watchers() # 桌后那排黑影：画在桌子之前，才像"站在你身后看着"
 	draw_desk() # 桌面先铺，后面的 HUD / 猪 / 卡片都在它上面
-	draw_desk_smoke() # 烟灰缸那缕烟：跟桌子同一层视差
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE) # 背景层结束，恢复默认变换
 	if intro_open:
 		draw_intro()
@@ -4511,8 +4348,8 @@ func _draw() -> void:
 		if phase == "finished" or phase == "bankrupt":
 			button(LEGACY_SHOP_RECT, "技能树")
 	# 猪的价目表移到底部整行：中部这块只有 220px 宽，四种猪的名字加金额会被账单纸压住
-	# 右上角原来写着「目标 ¥120 摆脱破产」+ 一条进度条，去掉了：账单按天无限来、金额逐日涨，
-	# 没有清偿完毕的终点，只有余额归零破产。
+	# 右上角原来写着「目标 ¥120 摆脱破产」+ 一条进度条，去掉了：把目标写在脸上，玩家就是在为数字打工，
+	# 胜利目标是清偿整条有限账单序列，不以余额数值提前结束。
 	# 靠右摆：原来在 x=700，纸叠有 46px 宽、还往上叠 6 层，正好盖住中部那句提示的"中途"两个字。
 	# 右侧 996..1078 是空的，放这儿既压不到字，也离右边的账单面板近、语义连贯。
 	if combo_count >= 2:
@@ -4598,8 +4435,8 @@ func _draw() -> void:
 	if spotlight_tex != null:
 		draw_texture_rect(spotlight_tex, Rect2(0, 0, 1280, 800), false)
 	if glow_tex != null:
-		draw_texture_rect(glow_tex, Rect2(640 - 560, 400 - 430, 1120, 860), false,
-			Color(1.0, 0.84, 0.56, 0.28 * bulb_brightness())) # 暖光池扩大提亮：桌面中央层次更清楚
+		draw_texture_rect(glow_tex, Rect2(640 - 500, 400 - 380, 1000, 760), false,
+			Color(1.0, 0.82, 0.50, 0.20 * bulb_brightness()))
 	draw_bill_interaction()
 	draw_stamina_plate(Rect2(18, 18, 214, 56), stamina_max, bar_color)
 	draw_shop_button() # 技能树/商店/存钱罐/GAME FOR MONEY/重新开始 五项统一导航条
@@ -4660,7 +4497,7 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, 1280, 800), Color(0, 0, 0, 0.75))
 		panel(Rect2(190, 190, 900, 420), Color("#37251a"), 16)
 		text_center("玩法与操作", 640, 250, 28)
-		text_center("鼠标瞄准 · 锤子自己落锤 · B 打开账本还款", 640, 305, 21)
+		text_center("鼠标瞄准 · 左键敲猪 · B 打开账本还款", 640, 305, 21)
 		text_center("B 全部账单    K 技能树    M 静音    J 关音乐    R 重开    1 / 2 / 3 选卡", 640, 348, 18)
 		text_center("结清本局全部 " + str(int(bill_data.get("start_count", 24))) + " 张账单即可通关 · 挥空更耗体力", 640, 390, 19)
 		var legend_lines := wrap_text_lines(pig_legend(), 42)
@@ -4669,6 +4506,8 @@ func _draw() -> void:
 		text_center("敲碎 " + str(broken) + " 只 · 成长碎片 " + str(meta_shards), 640, 531, 17)
 		text_center("游戏已暂停 · 点击任意位置或按 H / Esc 返回", 640, 575, 16, Color("#efbc72"))
 	build.draw_status(self) # 卡片2.0：C 面板提示与构筑清单
+	if pigdex_open:
+		draw_pigdex() # 猪图鉴：盖在构筑提示之上，最顶层模态面板
 	day_events.draw(self) # 天数小游戏弹窗（当铺/赌桌/电话）：盖在一切之上，输入已被转发
 	if shop_open:
 		draw_legacy_shop() # 技能树：最顶层。商店只在序幕/结算画面打开，不会和小游戏弹窗同时存在
@@ -4713,10 +4552,9 @@ func draw_pig(pig: Dictionary, index: int) -> void:
 			pos.x += sin(pig.flash * 90) * 8 * s
 		if pig.hop > 0.0:
 			pos.y -= sin(pig.hop / 0.24 * PI) * 26 * s # 受击向上跳起
-		var pig_lift := 0.0 # 受击跳起时影子变淡变大，落地收紧
-		if pig.hop > 0.0:
-			pig_lift = sin(pig.hop / 0.24 * PI) * 26.0 * s
-		draw_soft_contact_shadow(pig.position + Vector2(0, 43 * s), 62 * s, pig_lift, 0.25)
+		draw_set_transform(pig.position + Vector2(0, 43 * s), 0, Vector2(1, 0.25))
+		draw_circle(Vector2.ZERO, 62 * s, Color(0.12, 0.1, 0.08, 0.27)) # 桌面投影
+		draw_set_transform(Vector2.ZERO)
 		if bool(pig.get("wheel_gold", false)): # 金猪：压扁回弹形变 + 暖黄描边，走专属分支
 			var sq := _gold_squash_scale(pig)
 			draw_set_transform(pos, 0.0, sq)
@@ -4729,10 +4567,12 @@ func draw_pig(pig: Dictionary, index: int) -> void:
 		var rect := Rect2(pos - Vector2(pig_size() / 2.0, pig_size() / 2.0), Vector2(pig_size(), pig_size()))
 		draw_texture_rect(pig3d[index].get_texture(), rect, false)
 		var dmg: int = int(pig.get("max_hp", 2)) - int(pig.hp) # 挨了几锤就画几道裂：金猪能裂两道
-		var body_col := Color(String(pig.get("type", {}).get("color", "#f2999b")))
-		draw_set_transform(pos)
-		_draw_pig_cracks(dmg, s, body_col)
-		draw_set_transform(Vector2.ZERO)
+		if dmg >= 1:
+			draw_set_transform(pos)
+			draw_polyline(PackedVector2Array([Vector2(-26, -22) * s, Vector2(-13, -9) * s, Vector2(-23, 5) * s, Vector2(-7, 23) * s]), Color("#985f69"), 3, true)
+			if dmg >= 2:
+				draw_polyline(PackedVector2Array([Vector2(20, -30) * s, Vector2(8, -14) * s, Vector2(22, -2) * s, Vector2(11, 22) * s]), Color("#985f69"), 3, true)
+			draw_set_transform(Vector2.ZERO)
 		return
 	draw_pig_flat(pig)
 
@@ -4759,10 +4599,9 @@ func draw_pig_sprite(pig: Dictionary, tex: Texture2D) -> void:
 			squash = Vector2(1.0, 1.0 + 0.05 * bounce)
 	if pig.hop > 0.0:
 		pos.y -= sin(pig.hop / 0.24 * PI) * 26 * k # 受击向上跳起（大跳，沿用原参数）
-	var pig_lift := 0.0 # 受击跳起时影子变淡变大，落地收紧
-	if pig.hop > 0.0:
-		pig_lift = sin(pig.hop / 0.24 * PI) * 26.0 * k
-	draw_soft_contact_shadow(pig.position + Vector2(0, 43 * k), 62 * k, pig_lift, 0.25)
+	draw_set_transform(pig.position + Vector2(0, 43 * k), 0, Vector2(1, 0.25))
+	draw_circle(Vector2.ZERO, 62 * k, Color(0.12, 0.1, 0.08, 0.27)) # 桌面投影：画在脚下，不跟着跳
+	draw_set_transform(Vector2.ZERO)
 	var ts := tex.get_size()
 	var fit := side / maxf(ts.x, ts.y) # 最长边对齐 side，等比缩放，不拉坏素材比例
 	var flip := 1.0 if bool(pig.get("left", true)) else -1.0 # 素材朝左画；往右走时镜像
@@ -4774,43 +4613,12 @@ func draw_pig_sprite(pig: Dictionary, tex: Texture2D) -> void:
 	draw_texture(tex, -ts / 2.0)
 	draw_set_transform(Vector2.ZERO)
 	var dmg: int = int(pig.get("max_hp", 2)) - int(pig.hp) # 挨了几锤就画几道裂：金猪能裂两道
-	draw_set_transform(pos, 0.0, Vector2(flip * k, k))
-	_draw_pig_cracks(dmg, 1.0, Color(String(t.get("color", "#f2999b"))))
-	draw_set_transform(Vector2.ZERO)
-
-## 釉面裂痕：暗色裂缝本体 + 上缘高光，颜色跟着猪体色走。
-## 之前是固定灰紫色折线（#985f69、宽 3），像贴纸浮在 3D 猪上面；
-## 现在用体色压暗/提亮做双层细线 + 自然分叉，读起来像瓷釉开裂的凹痕。
-func _draw_pig_cracks(dmg: int, s: float, body: Color) -> void:
-	if dmg < 1:
-		return
-	# 低对比、细线：像瓷釉表面浅浅开了一道缝，不是画在脸上的粗折线。
-	# 位置放在两侧脸颊（避开眼睛/鼻子/投币口），裂纹短而带小分叉。
-	var dark := body.darkened(0.42)
-	dark.a = 0.60
-	var light := body.lightened(0.26)
-	light.a = 0.38
-	var main_crack := PackedVector2Array([
-		Vector2(-44, -18), Vector2(-37, -8), Vector2(-42, 3), Vector2(-31, 14)])
-	var branch_a := PackedVector2Array([Vector2(-37, -8), Vector2(-27, -12)])
-	var branch_b := PackedVector2Array([Vector2(-42, 3), Vector2(-49, 10)])
-	var second := PackedVector2Array([
-		Vector2(31, -20), Vector2(24, -9), Vector2(33, 1), Vector2(25, 15)])
-	var branch_c := PackedVector2Array([Vector2(24, -9), Vector2(16, -14)])
-	var lines: Array = [main_crack, branch_a, branch_b]
-	if dmg >= 2:
-		lines.append(second)
-		lines.append(branch_c)
-	for raw in lines:
-		var pts := PackedVector2Array()
-		for p in raw:
-			pts.append(p * s)
-		draw_polyline(pts, dark, 1.8 * s, true)
-		var hi := PackedVector2Array()
-		for p in pts:
-			hi.append(p + Vector2(-1.2, -1.2) * s)
-		draw_polyline(hi, light, 0.8 * s, true)
-
+	if dmg >= 1:
+		draw_set_transform(pos, 0.0, Vector2(flip * k, k))
+		draw_polyline(PackedVector2Array([Vector2(-26, -22), Vector2(-13, -9), Vector2(-23, 5), Vector2(-7, 23)]), Color("#985f69"), 3, true)
+		if dmg >= 2:
+			draw_polyline(PackedVector2Array([Vector2(20, -30), Vector2(8, -14), Vector2(22, -2), Vector2(11, 22)]), Color("#985f69"), 3, true)
+		draw_set_transform(Vector2.ZERO)
 
 ## 2D 回退版（headless / pig_3d: false）：形状照旧，但颜色与大小跟着种类走
 func draw_pig_flat(pig: Dictionary) -> void:
@@ -4828,10 +4636,8 @@ func draw_pig_flat(pig: Dictionary) -> void:
 		pos.y -= sin(pig.hop / 0.24 * PI) * 26 # 受击向上跳起
 	var scale_y := 1.0 - 0.08 * sin(elapsed * 2 + pig.seed)
 	draw_set_transform(pos, 0, Vector2(sc, sc * scale_y))
-	var flat_lift := 0.0
-	if pig.hop > 0.0:
-		flat_lift = sin(pig.hop / 0.24 * PI) * 26.0
-	draw_soft_contact_shadow(pos + Vector2(0, 43 * sc), 75 * sc, flat_lift, 0.25)
+	draw_set_transform(pos + Vector2(0, 43 * sc), 0, Vector2(sc, sc * 0.25))
+	draw_circle(Vector2.ZERO, 75, Color(0.12, 0.1, 0.08, 0.27))
 	draw_set_transform(pos, 0, Vector2(sc, sc * scale_y))
 	draw_line(Vector2(-64, -5), Vector2(-88, -16), dark.lightened(0.25), 8)
 	draw_arc(Vector2(-88, -24), 9, 0.0, PI * 1.6, 16, dark.lightened(0.25), 5)
@@ -4859,7 +4665,10 @@ func draw_pig_flat(pig: Dictionary) -> void:
 	draw_circle(Vector2(8, 1), 3.5, Color("#8e5b69"))
 	draw_set_transform(pos, 0, Vector2(sc, sc * scale_y))
 	var dmg: int = int(pig.get("max_hp", 2)) - int(pig.hp)
-	_draw_pig_cracks(dmg, 1.0, body)
+	if dmg >= 1:
+		draw_polyline(PackedVector2Array([Vector2(-26,-22), Vector2(-13,-9), Vector2(-23,5), Vector2(-7,23)]), Color("#985f69"), 3, true)
+		if dmg >= 2:
+			draw_polyline(PackedVector2Array([Vector2(20,-30), Vector2(8,-14), Vector2(22,-2), Vector2(11,22)]), Color("#985f69"), 3, true)
 	draw_set_transform(Vector2.ZERO)
 
 ## 第一次遇到某种猪时那句说明：横在桌面顶上，不挡猪也不挡底部说明
@@ -4907,95 +4716,137 @@ const SHOW_HAND := false
 func ui_hover_at(p: Vector2) -> bool:
 	if HELP_BUTTON.has_point(p) or help_open:
 		return true
-	if PIGDEX_BUTTON.has_point(p) or pigdex_open: # 底部图鉴按钮同理：悬停要还回箭头
-		return true
 	if RESET_RECT.has_point(p):
 		return true
 	if (phase == "card" or phase == "finished" or phase == "bankrupt") and CONTINUE_RECT.has_point(p):
 		return true
-	return SKILL_TREE_BUTTON_RECT.has_point(p) or SHOP_NAV_RECT.has_point(p) or PIGDEX_NAV_RECT.has_point(p) \
-		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
+	return SKILL_TREE_BUTTON_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
 
 
-## 手臂跟随：整条手+锤像从屏幕右下角伸出来的胳膊，绕着锤头（打击面）转 ——
-## 鼠标在桌上走到哪，胳膊就指向哪：鼠标靠左，手臂被拉平（手往右下倒）；鼠标靠右，手收得竖直。
-## 位置驱动（不是靠甩鼠标的速度），所以鼠标停着不动时手也保持一个自然角度，不会自己"回正变死"。
-## 锤头圆面是旋转中心，判定点始终钉在 AIM_OFFSET 处，转动不影响瞄准。
-const HAMMER_ARM_ANCHOR := Vector2(1120.0, 830.0) # 手臂基点：屏幕右下画外（手臂从这里伸进来）
-const HAMMER_LEAN_NEUTRAL := Vector2(640.0, 430.0) # 鼠标在这附近时是美术资产默认姿态（角度 0）
-const HAMMER_LEAN_MAX := 0.85 # 绕打击面最多转约 ±49°，再大手臂会甩出画外
-const HAMMER_LEAN_GAIN := 2.4 # 方位角放大倍数：基点偏在右下角，靠左时角变化偏小，放大后左右摆幅才对称
+func _draw_aim_reticle(at := Vector2.INF) -> void:
+	# 准心画在圆打击面中心（= 真正的命中判定点），且画在锤子之上才看得见；2D 备用分支退回旧偏移
+	if phase != "playing" or ui_hover_at(hammer_position):
+		return
+	var aim := at if at != Vector2.INF else hammer_position + AIM_OFFSET
+	var aim_color := Color("#ffe092") if not strike_target(aim).is_empty() else Color(1, 1, 1, 0.65)
+	draw_arc(aim, 7.0, 0.0, TAU, 24, aim_color, 1.5, true)
+	draw_circle(aim, 2.0, aim_color)
+
+
+## 移动倾斜：光标水平速度 → 手+锤整组倾角（原作手感：手臂拖拽，往哪挪往哪倾）。
+## 只在屏幕面内旋转，锤头始终平贴桌面（垂直于桌面的打击姿态不因移动而翻滚）。
 func update_hammer_lean(delta: float) -> void:
-	var to_mouse := hammer_position - HAMMER_ARM_ANCHOR
-	var neutral := HAMMER_LEAN_NEUTRAL - HAMMER_ARM_ANCHOR
-	var target := wrapf(to_mouse.angle() - neutral.angle(), -PI, PI) * HAMMER_LEAN_GAIN
-	target = clampf(target, -HAMMER_LEAN_MAX, HAMMER_LEAN_MAX)
-	hammer_lean = lerp_angle(hammer_lean, target, minf(1.0, delta * 12.0)) # 约 0.1 秒跟上鼠标，不生硬也不拖沓
+	var mvx := (hammer_position.x - hammer_lean_prev.x) / maxf(delta, 1e-4)
+	hammer_lean = lerpf(hammer_lean, clampf(mvx * 0.0006, -0.35, 0.35), minf(1.0, delta * 10.0))
+	hammer_lean_prev = hammer_position
+
+## 锤子专属命中特效绘制：电击锤的蓝白电弧 / 黄金锤的金色爆发。
+## 电弧每帧重新随机折线 —— 不缓存路径，抖动本身就是"电流"的观感。
+func _draw_strike_fx() -> void:
+	if impact_style_t <= 0.0:
+		return
+	var t: float = clampf(1.0 - impact_style_t / maxf(0.001, impact_style_life), 0.0, 1.0)
+	if impact_style == "shock":
+		_draw_shock_fx(impact_position, t)
+	elif impact_style == "golden":
+		_draw_gold_fx(impact_position, t)
+	for p in fx_particles:
+		var k: float = clampf(float(p.life) / maxf(0.001, float(p.get("life0", 0.4))), 0.0, 1.0)
+		var col: Color = p.color
+		col.a = k
+		var pos: Vector2 = p.position
+		var vel: Vector2 = p.velocity
+		var size := float(p.get("size", 2.0)) * (0.55 + 0.45 * k)
+		if vel.length() > 8.0: # 顺着速度拖一条短尾，火花才像"迸"出去的
+			draw_line(pos, pos - vel.normalized() * size * 3.0, col, maxf(1.0, size * 0.7), true)
+		draw_circle(pos, size, col)
+
+
+func _draw_shock_fx(center: Vector2, t: float) -> void:
+	# 淡蓝辉光：命中瞬间最亮，随后快速收掉，避免变成一团糊
+	var fade := 1.0 - t
+	var ea := pow(fade, 0.6) # 电弧衰减比辉光慢：电流的"刺"要留到最后
+	if glow_tex != null:
+		var gs := 120.0 + 130.0 * t
+		draw_texture_rect(glow_tex, Rect2(center.x - gs * 0.5, center.y - gs * 0.5, gs, gs), false,
+			Color(0.42, 0.76, 1.0, 0.6 * fade * fade))
+	# 内圈电光：蓝白核心
+	draw_circle(center, 8.0 + 16.0 * t, Color(0.55, 0.85, 1.0, 0.35 * fade))
+	draw_circle(center, 4.0 + 7.0 * t, Color(0.92, 0.98, 1.0, 0.85 * fade))
+	# 电弧：7 条主弧从落点向外劈，带分叉；每帧抖动
+	for i in range(7):
+		var dir := Vector2.RIGHT.rotated(TAU * float(i) / 7.0 + randf_range(-0.18, 0.18))
+		var length := randf_range(34.0, 64.0) * (0.75 + 0.5 * fade)
+		var pts: Array[Vector2] = [center + dir * 3.0]
+		var steps := 4
+		for s in range(steps):
+			var k := float(s + 1) / float(steps)
+			var perp := dir.orthogonal()
+			pts.append(center + dir * length * k + perp * randf_range(-10.0, 10.0))
+		pts.append(center + dir * length)
+		for s in range(pts.size() - 1):
+			draw_line(pts[s], pts[s + 1], Color(0.32, 0.68, 1.0, 0.45 * ea), 5.0) # 外层蓝晕
+			draw_line(pts[s], pts[s + 1], Color(0.88, 0.97, 1.0, 0.95 * ea), 2.0) # 内层白芯
+		if i % 2 == 0: # 分叉小弧
+			var tip: Vector2 = pts[pts.size() - 2]
+			var fork := tip + dir.orthogonal() * randf_range(-22.0, 22.0) + dir * randf_range(8.0, 24.0)
+			draw_line(tip, fork, Color(0.8, 0.94, 1.0, 0.7 * ea), 1.6, true)
+	# 冲击波环：淡蓝一圈扩散
+	draw_arc(center, 10.0 + 56.0 * t, 0.0, TAU, 40,
+		Color(0.6, 0.88, 1.0, 0.75 * fade), 2.5 * fade + 0.8, true)
+
+
+func _draw_gold_fx(center: Vector2, t: float) -> void:
+	# 强光：只占前 1/3 寿命，短促刺眼，重击的"亮度"全靠这一下
+	var flash := maxf(0.0, 1.0 - t * 2.6)
+	if glow_tex != null:
+		var gs := 220.0 + 280.0 * t
+		draw_texture_rect(glow_tex, Rect2(center.x - gs * 0.5, center.y - gs * 0.5, gs, gs), false,
+			Color(1.0, 0.8, 0.34, 0.95 * flash * flash + 0.22 * (1.0 - t)))
+	if flash > 0.0:
+		# 整屏极短的暖金压光：这一帧"晃眼"才是重击的实感
+		draw_rect(Rect2(0.0, 0.0, 1280.0, 800.0), Color(1.0, 0.86, 0.46, 0.14 * flash * flash))
+		draw_circle(center, 32.0 + 56.0 * (1.0 - flash), Color(1.0, 0.92, 0.55, 0.55 * flash))
+		draw_circle(center, 15.0 + 26.0 * (1.0 - flash), Color(1.0, 1.0, 0.9, 0.9 * flash))
+	var fade := pow(1.0 - t, 0.75)
+	# 四芒星束：命中瞬间的锐利高光，比粒子更早退场
+	var star := maxf(0.0, 1.0 - t * 4.0)
+	if star > 0.0:
+		for i in range(4):
+			var dir := Vector2.RIGHT.rotated(TAU * float(i) / 4.0 + 0.4)
+			draw_line(center, center + dir * (46.0 + 62.0 * star),
+				Color(1.0, 0.98, 0.86, 0.9 * star), 4.0 * star + 1.0)
+	# 放射金星：从锤头边缘往外炸，长短交错；内半径递增避免缩成一圈齿轮
+	var inner := 22.0 + 46.0 * t
+	for i in range(12):
+		var dir := Vector2.RIGHT.rotated(TAU * float(i) / 12.0 + 0.2)
+		var outer := inner + (58.0 if i % 2 == 0 else 30.0) * (0.45 + 0.9 * (1.0 - t))
+		draw_line(center + dir * inner, center + dir * outer,
+			Color(1.0, 0.86, 0.4, fade), 3.6 if i % 2 == 0 else 1.8)
+	# 金色冲击波环
+	var r := 18.0 + 76.0 * t
+	draw_arc(center, r, 0.0, TAU, 44, Color(1.0, 0.84, 0.42, 0.85 * (1.0 - t)), 3.2 * (1.0 - t) + 1.0, true)
+
 
 func draw_hammer() -> void:
 	var over := ui_hover_at(get_local_mouse_position())
-	# 命中点就在锤头圆头（打击面）上：待机时圆头压在命中点上，指哪打哪。
-	# 真实抡锤：手臂+锤绕右肩做刚体圆弧运动，手握点是锤模型上的固定 UV 点，
-	# 由锤头位置反算，所以手锤同一变换、永不脱开、不穿模。
-	#  ① 蓄力 SWING_RAISE：绕肩缓慢后引，锤头沿圆弧抬到肩后上方，顶点减速停住
-	#  ② 挥击 SWING_DROP：肩胛/上臂先启动，锤头惯性滞后，沿同一圆弧末端加速甩出
-	#  ③ 命中 SWING_HOLD：锤头抵达最低点（命中点）钉住，顿帧 + 镜头震动（_resolve_strike）
-	#  ④ 回弹 SWING_SETTLE：锤头沿圆弧小幅上摆，阻尼衰减后停住，不悬浮、不脱手
-	const SHOULDER_OFFSET := Vector2(460.0, 320.0) # 肩关节相对命中点的偏移（右下方画外），圆弧半径恒定 ≈560px
-	const WIND_ANGLE := -0.42 # 蓄力顶点绕肩后引角（弧度，负=顺时针抬到肩后上方，约 24°）
-	const ARM_LEAD := 1.25 # 肩胛/上臂启动指数（小于锤头指数＝旋转领先，鞭梢效应）
-	const HEAD_EASE := 2.2 # 锤头位移指数（越大越晚加速、命中瞬间速度峰值，惯性甩出）
-	const BODY_FOLLOW := 1.4 # 锤身随绕肩后引的旋转倍率（腕部杠杆）
-	const REBOUND_K := 0.15 # 回弹幅度（相对蓄力角）
+	var swing_progress := clampf(1.0 - swing / 0.48, 0.0, 1.0)
+	# punch: 0=抬起待机，缓挥下砸（总长 0.48s，下砸段 42%），短暂停在命中点，再回弹。
+	# 旧曲线把 0 和 1 的姿势反了，导致动画一开始就平贴桌面。
+	var rec := swing_progress
 	var punch := 0.0
-	var arc := 0.0 # 驱动锤头绕肩的位置角（弧度，负=蓄力后引）
-	var rot_arc := 0.0 # 驱动锤身/手臂的旋转角：领先于锤头位移（关节链鞭梢）
+	var rebound := 0.0
 	if swing > 0.0:
-		var t := clampf(SWING_TIME - swing, 0.0, SWING_TIME)
-		if t < SWING_RAISE:
-			# ① 蓄力：手臂+锤作为刚体一起绕肩慢速后引，到顶点几乎停住（smoothstep 两端慢）
-			var u := clampf(t / SWING_RAISE, 0.0, 1.0)
-			var wind := u * u * (3.0 - 2.0 * u)
-			arc = WIND_ANGLE * wind
-			rot_arc = arc
-		elif t < SWING_CONTACT:
-			# ② 挥击：肩胛/上臂先启动(s_arm 领先)→ 带动前臂 → 锤头惯性滞后被甩出(s_head 末端加速最猛)
-			var d := clampf((t - SWING_RAISE) / SWING_DROP, 0.0, 1.0)
-			var s_arm := pow(d, ARM_LEAD)
-			var s_head := pow(d, HEAD_EASE)
-			arc = WIND_ANGLE * (1.0 - s_head) # 锤头走大圆弧，命中瞬间速度峰值
-			rot_arc = WIND_ANGLE * (1.0 - s_arm) # 锤身旋转领先到位
-			punch = s_head
-		elif t < SWING_CONTACT + SWING_HOLD:
-			# ③ 命中钉住：圆弧归零，锤头正压命中点不穿过
-			punch = 1.0
-		else:
-			# ④ 阻尼回弹：沿圆弧小幅上摆，指数衰减后停住，不悬浮
-			var r := clampf((t - SWING_CONTACT - SWING_HOLD) / SWING_SETTLE, 0.0, 1.0)
-			arc = WIND_ANGLE * REBOUND_K * exp(-4.2 * r) * cos(r * PI * 1.8)
-			rot_arc = arc
-			punch = 1.0 - r * r * (3.0 - 2.0 * r)
-	# 锤身角度：待机基准 + 绕肩后引带来的腕部翻转（手在柄上位置始终不变）
-	var angle := hammer_lean + deg_to_rad(35.0) + rot_arc * BODY_FOLLOW
+		var down := clampf(swing_progress / 0.42, 0.0, 1.0)
+		down = down * down * (3.0 - 2.0 * down)
+		rebound = clampf((swing_progress - 0.52) / 0.48, 0.0, 1.0)
+		rebound = rebound * rebound * (3.0 - 2.0 * rebound)
+		punch = down * (1.0 - rebound)
+	# 回弹阶段才带弧线摆动；贴桌期间 angle=0，打击面钉在命中点上
+	var angle := hammer_lean - 0.36 * sin(rebound * PI)
 	var k: float = 0.68 if over else 1.0 # 悬停按钮：缩小并往右下让开，别挡住按钮本身
-	var anchor := hammer_position + AIM_OFFSET
-	if over:
-		anchor += Vector2(58, 46)
-	# 锤头/拳头真实位置：影子绑这两个点，抬锤时跟着锤头走，而不是钉在命中点 anchor。
-	const HS := 380.0
-	const FACE_KEYS := [
-		Vector2(0.385, 0.345), Vector2(0.305, 0.455),
-		Vector2(0.305, 0.585), Vector2(0.410, 0.665),
-	]
-	const FIST_UP := Vector2(0.426, 0.583)
-	var seg := clampf(punch * 3.0, 0.0, 2.999)
-	var fi := int(seg)
-	var face_uv: Vector2 = FACE_KEYS[fi].lerp(FACE_KEYS[fi + 1], seg - float(fi))
-	var face := anchor + SHOULDER_OFFSET.rotated(arc) - SHOULDER_OFFSET
-	var grip_pivot := face - (face_uv - FIST_UP).rotated(angle) * HS * k
-	if not over:
-		draw_hammer_shadow(face, grip_pivot, arc) # 影子绑锤头/拳头真实位置，抬锤跟着走
-	if impact_timer > 0.0:
+	var pivot := hammer_position + Vector2(13, -5) + Vector2(-8, 24) * punch
+	if impact_timer > 0.0 and impact_style == "":
 		var progress := 1.0 - impact_timer / 0.18
 		var radius := lerpf(9.0, 48.0 if impact_broken else 30.0, progress)
 		var color := Color(1.0, 0.85, 0.48, (1.0 - progress) * 0.85)
@@ -5003,24 +4854,45 @@ func draw_hammer() -> void:
 		for i in range(6):
 			var direction := Vector2.RIGHT.rotated(float(i) * TAU / 6.0 + 0.2)
 			draw_line(impact_position + direction * radius * 0.6, impact_position + direction * (radius + 9.0), color, 2.0, true)
+	_draw_strike_fx()
+	if over:
+		pivot += Vector2(58, 46)
+	if SHOW_HAND:
+		# 握点取柄的下段（不是末端）：柄尾要露在拳头外面，"握着"才看得懂
+		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	if hammer3d != null: # 3D 锤：独立透明视口的立体锤光标（贴图锤已退役，hammer_tex 只留给序幕封面）
-		# 第一人称俯视：手背朝上从右下伸进来握锤（pitch=-20，不是侧立握拳的 -55）
-		hammer3d.grip_pitch_deg = -20.0
-		hammer3d.grip_roll_deg = 0.0
+		# 挥锤下砸（对齐原作 contact 帧）：pitch 全程保持翘起不变（杜绝"向前倾倒/翻转"），
+		# 只转 yaw 让锤头以手为支点沿屏面圆弧从上（10点半）经左（9点）挥到左下，
+		# 接触帧 yaw=100：锤柄大致平行桌面（用户反馈 155 转过头了），圆打击面朝下压在目标上。
+		hammer3d.grip_pitch_deg = -55.0
 		hammer3d.grip_yaw_deg = lerpf(-25.0, 100.0, punch)
-		# face/grip_pivot/face_uv 已在外层算好，影子与锤本体共用同一组坐标
+		const HS := 380.0
+		# 圆打击面 UV 随 yaw 走圆弧（直线插值会切角脱靶）：4 个 yaw 关键帧
+		# (-25/20/65/100) 分段线性插值，均为 uv_probe 十字实测。
+		const FACE_KEYS := [
+			Vector2(0.420, 0.225), Vector2(0.240, 0.344),
+			Vector2(0.223, 0.555), Vector2(0.332, 0.699),
+		]
+		const FIST_UP := Vector2(0.426, 0.583) # 拳头 UV（在锚点恒等式里相消，不参与定位）
+		var seg := clampf(punch * 3.0, 0.0, 2.999)
+		var fi := int(seg)
+		var face_uv: Vector2 = FACE_KEYS[fi].lerp(FACE_KEYS[fi + 1], seg - float(fi))
+		var fist_uv := FIST_UP
+		var anchor := hammer_position + AIM_OFFSET # 命中判定点
+		if over:
+			anchor += Vector2(58, 46)
+		# 待机时锤头悬在目标上方；下砸时走完这段距离，打击面在接触帧落到准心。
+		var face_anchor := anchor + Vector2(0.0, -64.0 * (1.0 - punch))
+		# 反算贴图原点，补偿当前旋转和悬停缩放，保证接触帧打击面准确压在准心上。
+		var grip_pivot := face_anchor - (face_uv - fist_uv).rotated(angle) * HS * k
 		draw_set_transform(grip_pivot, angle, Vector2(k, k))
 		draw_texture_rect(hammer3d.get_texture(),
-			Rect2(-FIST_UP.x * HS, -FIST_UP.y * HS, HS, HS), false)
+			Rect2(-fist_uv.x * HS, -fist_uv.y * HS, HS, HS), false)
 		draw_set_transform(Vector2.ZERO)
 		if SHOW_HAND:
-			draw_shadow_arm(grip_pivot + Vector2(19, 74).rotated(angle))
 			draw_shadow_fist(grip_pivot, angle)
+		_draw_aim_reticle(grip_pivot + (face_uv - fist_uv).rotated(angle) * HS * k)
 		return
-	# 贴图锤备用路径（hammer3d 缺失时）：face 已在外层算好，同样按绕肩圆弧摆位
-	var pivot := face - Vector2(-60.0, -48.0).rotated(angle)
-	if SHOW_HAND:
-		draw_shadow_arm(pivot + Vector2(19, 74).rotated(angle))
 	draw_set_transform(pivot, angle, Vector2(k, k))
 	panel(Rect2(11, -2, 17, 100), Color("#5e412f"), 6)
 	panel(Rect2(8, -5, 15, 98), Color("#c59859"), 5)
@@ -5030,28 +4902,7 @@ func draw_hammer() -> void:
 	draw_set_transform(Vector2.ZERO)
 	if SHOW_HAND:
 		draw_shadow_fist(pivot + Vector2(19, 74).rotated(angle), angle) # 拳头画在锤子之上，才像真的攥着柄
-
-
-## 手+锤投在桌面上的影子：统一光源=画面正上方吊灯(俯视)，影子落在物体正下方、不横偏。
-## 由锤头真实位置(face)和拳头位置(grip)驱动——抬锤时锤头走到哪影子就跟到哪，不是钉在命中点。
-## 形状按锤子的真实轮廓拆三段：锤头椭圆影 + 锤柄带 + 拳头椭圆影，都贴桌、顺锤身朝向。
-## 抬锤越高影子越淡越大越散，落锤收紧。画在锤本体之前(桌面层)。
-func draw_hammer_shadow(face: Vector2, grip: Vector2, arc: float) -> void:
-	var lift := clampf(absf(arc) / 0.42, 0.0, 1.0) * 70.0 # 抬锤越高影子越散
-	var fade := clampf(lift / 70.0, 0.0, 1.0)
-	var grow := 1.0 + fade * 0.28
-	var a: float = lerp(0.26, 0.10, fade)
-	# 俯视光源：影子只在物体正下方一点点，不往右下拖（之前往右下偏是用了侧光的逻辑）
-	var drop := Vector2(0.0, lerp(9.0, 20.0, fade))
-	# 锤柄带：从锤头到拳头的一条压扁暗带，顺着两者连线（锤身朝向）
-	var mid := (face + grip) * 0.5 + drop
-	draw_set_transform(mid, 0.0, Vector2(1.0, 0.34))
-	draw_limb(face - mid, grip - mid, 30.0 * grow, 44.0 * grow, Color(0.04, 0.026, 0.015, a * 0.72))
-	draw_set_transform(Vector2.ZERO)
-	# 锤头椭圆影 + 拳头椭圆影：绑真实位置，抬锤跟着走；拳头影略小、略淡
-	# 内部 draw_soft_contact_shadow 已自带正下方 drop，这里不再额外叠加，保持三段对齐
-	draw_soft_contact_shadow(face, 42.0 * grow, lift, 0.30, 1.0)
-	draw_soft_contact_shadow(grip, 30.0 * grow, lift, 0.30, 0.85)
+	_draw_aim_reticle()
 
 
 ## 一段肢体：从 a 到 b 的锥形胶囊（起点粗 → 终点细），两端补圆当关节
@@ -5219,66 +5070,38 @@ func draw_hud_plate(rect: Rect2) -> void:
 		Color(0.85, 0.70, 0.45, 0.22), 1.5) # 左上一线受光
 
 
+func draw_table_money_stack() -> void:
+	# 桌边只画一摞较大的金币，避开小猪活动区；余额数字贴着钱堆显示。
+	var total_coins := balance_coin_total(hud_coin_balance)
+	var base := MONEY_STACK_POS
+	draw_set_transform(base + Vector2(0.0, 5.0), 0.0, Vector2(1.0, 0.34))
+	draw_circle(Vector2.ZERO, 24.0, Color(0.05, 0.035, 0.02, 0.48))
+	draw_set_transform(Vector2.ZERO)
+	for layer in range(total_coins):
+		var center := base - Vector2(0.0, float(layer) * 5.2)
+		# 钱堆也金银相间：每三层夹一枚银币，最顶上也是银币，一眼能看出两种钱
+		var coin_variant := "silver" if layer % 3 == 1 or layer == total_coins - 1 else "gold"
+		draw_balance_coin(center, 16.0 + coin_land_pulse * 1.2, layer == total_coins - 1, coin_variant)
+	var label_y := base.y - float(maxi(total_coins, 1)) * 5.2 - 10.0
+	text_fit_center("¥" + str(score), base.x, label_y, 18, 100.0, Color("#ffe092"))
+
+
 func balance_coin_total(balance: float) -> int:
-	# 1 枚硬币 = ¥1：余额多少就摞多少枚，不再用对数压缩成 1~12 枚的"假币"。
-	# 砸猪赚到的钱因此看得见一枚一枚落到钱堆上；超出桌面容量后封顶，¥ 数字照常显示真实余额。
 	if balance <= 0.0:
 		return 0
-	return clampi(int(floor(balance)), 0, PILE_MAX_COINS)
-
-
-func coin_slot_pos(index: int) -> Vector2:
-	# 第 index 枚硬币的落位：PILE_COINS_PER_STACK 枚一摞，摞满后从左往右开新摞。
-	var stack := index / PILE_COINS_PER_STACK
-	var layer := index % PILE_COINS_PER_STACK
-	return PILE_ORIGIN + Vector2(float(stack) * PILE_STACK_GAP, -float(layer) * PILE_LAYER_STEP)
-
-
-func draw_table_money_stack() -> void:
-	# 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满从左往右开新摞。
-	# 逐枚绘制 pile_coins_shown（它以 PILE_FILL_RATE 追平余额），所以砸猪时能看见硬币一枚一枚摞上去。
-	var shown := int(pile_coins_shown)
-	if shown > 0:
-		var stacks := (shown + PILE_COINS_PER_STACK - 1) / PILE_COINS_PER_STACK
-		for stack in range(stacks):
-			var count := mini(PILE_COINS_PER_STACK, shown - stack * PILE_COINS_PER_STACK)
-			var base := coin_slot_pos(stack * PILE_COINS_PER_STACK)
-			# 贴桌阴影：整摞压在桌面上的一圈暗影，硬币才像落在桌上而不是浮着
-			draw_set_transform(base + Vector2(0.0, 3.0), 0.0, Vector2(1.0, 0.44))
-			draw_circle(Vector2.ZERO, PILE_COIN_RADIUS * 1.2, Color(0.05, 0.035, 0.02, 0.42))
-			draw_set_transform(Vector2.ZERO)
-			for layer in range(count):
-				var index := stack * PILE_COINS_PER_STACK + layer
-				var is_top := index == shown - 1
-				# 钱堆金银相间：每三枚夹一枚银币，一眼能看出两种钱
-				var coin_variant := "silver" if index % 3 == 1 else "gold"
-				var radius := PILE_COIN_RADIUS + (coin_land_pulse * 1.6 if is_top else 0.0)
-				draw_balance_coin(coin_slot_pos(index), radius, is_top, coin_variant)
-	# ¥ 数字跟着最右那摞走，高度固定在"满摞顶端"上方：只在开新摞时跳一次，不随每枚硬币抖
-	var last_stack := maxi(0, (shown - 1) / PILE_COINS_PER_STACK)
-	var label_x := PILE_ORIGIN.x + float(last_stack) * PILE_STACK_GAP
-	var label_y := PILE_ORIGIN.y - float(PILE_COINS_PER_STACK - 1) * PILE_LAYER_STEP - PILE_COIN_RADIUS - 14.0
-	text_fit_center("¥" + str(score), label_x, label_y, 18, 100.0, Color("#ffe092"))
+	return clampi(ceili(log(balance + 1.0) * 1.5), 1, 12)
 
 
 func draw_balance_coin(center: Vector2, radius: float, is_top: bool, variant := "gold") -> void:
-	# 钱堆用真 3D 俯角渲染的平躺帧：椭圆币面 + 前缘侧壁厚度。
-	# 上一枚盖住下一枚的币面，只露出下面那条侧壁 —— 摞起来才是真的硬币叠硬币。
-	var flat_frames: Array = coin_flat_frames.get(variant, [])
-	if flat_frames.size() == 2 and flat_frames[0] != null:
-		var d: float = radius * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px
-		draw_set_transform(center, 0.0, Vector2.ONE)
-		draw_texture_rect(flat_frames[0], Rect2(-d * 0.5, -d * 0.5, d, d), false)
-		draw_set_transform(Vector2.ZERO)
-		return
+	# 钱堆也用用户的 3D 硬币模型纹理：纵向压扁堆出摞起来的透视感
 	var viewport: SubViewport = coin3d_silver if variant == "silver" else coin3d_gold
 	if viewport == null:
 		_draw_balance_coin_2d(center, radius, is_top)
 		return
-	var d2: float = radius * 2.0 * (256.0 / 230.0)
+	var d: float = radius * 2.0 * (256.0 / 230.0)
 	var tex := viewport.get_texture()
 	draw_set_transform(center, 0.0, Vector2(1.0, 0.48))
-	draw_texture_rect(tex, Rect2(-d2 * 0.5, -d2 * 0.5, d2, d2), false)
+	draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false)
 	draw_set_transform(Vector2.ZERO)
 
 
@@ -5310,7 +5133,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3
 		var portion := int(value / count) if i < count - 1 else value - assigned
 		assigned += portion
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
-		var target := coin_slot_pos(maxi(0, slot))
+		var target := MONEY_STACK_POS - Vector2(0.0, float(slot) * 5.2)
 		# 桌面落点：横向错开避免叠成一坨；枚数多时收窄间距、分两排，避免飞出画面
 		var cols := mini(count, 6)
 		var col := i % cols
@@ -5354,15 +5177,6 @@ func update_coin_flights(delta: float) -> void:
 	if coin_flights.is_empty():
 		var difference := float(score) - hud_coin_balance
 		hud_coin_balance = move_toward(hud_coin_balance, float(score), maxf(1.0, absf(difference) * delta * 2.2))
-	# 钱堆逐枚追平余额：赚的钱一枚一枚摞上去（花钱时一枚一枚撤下来），而不是整堆瞬间变样。
-	# 基础速度 PILE_FILL_RATE 保证"看得清一枚一枚落定"；余额差很大时按比例提速，免得大额入账拖好几秒。
-	var pile_target := float(balance_coin_total(hud_coin_balance))
-	if pile_coins_shown < pile_target:
-		var gain_rate := maxf(PILE_FILL_RATE, (pile_target - pile_coins_shown) * 1.6)
-		pile_coins_shown = minf(pile_target, pile_coins_shown + gain_rate * delta)
-	elif pile_coins_shown > pile_target:
-		var drop_rate := maxf(PILE_FILL_RATE * 4.0, (pile_coins_shown - pile_target) * 6.0)
-		pile_coins_shown = maxf(pile_target, pile_coins_shown - drop_rate * delta)
 
 
 func draw_coin_flights() -> void:
@@ -5432,21 +5246,6 @@ func draw_coin_flights() -> void:
 		draw_coin_shadow(v["ground"], 19.0, float(v["lift"]))
 	for v in visuals:
 		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, 19.0, String(v["variant"]), bool(v["back"]), float(v["flatness"]))
-
-
-## 通用柔和接触阴影：三层同心椭圆（外淡内深），贴桌、跟着物体走、边缘不硬。
-## 供猪脚 / 手+锤 / 道具共用，比单层 draw_circle(0.27) 更有重量感、又不像一团死黑。
-## ground=桌面落点，radius=基准半径，lift=离桌高度(0 贴桌→越大影子越淡越散)，squash=纵向压扁比。
-func draw_soft_contact_shadow(ground: Vector2, radius: float, lift: float, squash: float, strength := 1.0) -> void:
-	var fade := clampf(lift / 70.0, 0.0, 1.0)
-	var grow := 1.0 + fade * 0.30
-	var drop: float = lerp(6.0, 20.0, fade)
-	var a: float = lerp(0.30, 0.09, fade) * clampf(strength, 0.0, 1.0)
-	draw_set_transform(ground + Vector2(0.0, drop), 0.0, Vector2(1.0, squash))
-	draw_circle(Vector2.ZERO, radius * grow * 1.20, Color(0.05, 0.035, 0.02, a * 0.30)) # 外层柔和散开
-	draw_circle(Vector2.ZERO, radius * grow, Color(0.04, 0.026, 0.015, a * 0.62)) # 中层
-	draw_circle(Vector2.ZERO, radius * grow * 0.70, Color(0.03, 0.02, 0.012, a)) # 接触核心最深
-	draw_set_transform(Vector2.ZERO)
 
 
 func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float, alpha_scale := 1.0) -> void:
@@ -5805,7 +5604,7 @@ func draw_day_end() -> void:
 	text_center("本日入账" if deposit_progress >= 1.0 else "正在清点并入库…",
 		bank_rect.get_center().x, 504, 13, Color("#bba385"))
 	text_fit_center("收入 ¥" + str(today_earned) + "　·　休息后恢复体力", 640, 568, 15, 700, Color("#e5d0ad"))
-	button(DAY_END_SHOP_RECT, "商店 [T]")
+	button(DAY_END_SHOP_RECT, "锤子商店 [T]")
 	button(DAY_END_NEXT_RECT, "休息，进入下一天")
 
 
