@@ -29,8 +29,9 @@ const PIGDEX_NAV_RECT := Rect2(908, 23, 88, 46) # 存钱罐：查看猪的等级
 const BAG_NAV_RECT := Rect2(996, 23, 80, 46) # 背包：打开独立 BagLayer（锤子 + 技能道具）
 const GAME_MONEY_RECT := Rect2(1076, 23, 112, 46) # GAME FOR MONEY：赌徒心理小游戏入口（玩法未做，占位）
 const RESET_RECT := Rect2(1188, 23, 74, 46)
-const DAY_END_SHOP_RECT := Rect2(450, 634, 170, 48)
-const DAY_END_NEXT_RECT := Rect2(634, 634, 196, 48)
+const DAY_END_SHOP_RECT := Rect2(360, 634, 170, 48)
+const DAY_END_PAY_RECT := Rect2(546, 634, 188, 48) # 底部中间「还账单」：休息前依次弹出未还账单警示
+const DAY_END_NEXT_RECT := Rect2(750, 634, 190, 48)
 ## —— 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满往右开新摞 ——
 const PILE_ORIGIN := Vector2(232.0, 248.0) # 第一摞硬币的落位（桌面远端左起）
 const PILE_STACK_GAP := 33.0 # 摞与摞的横向间距（略大于币径，摞之间留一条缝）
@@ -91,6 +92,11 @@ var paid_count := 0 # 本局已还掉的张数
 var paid_stamp_elapsed := -1.0 # 已付印章动画；-1 表示当前没有动画
 var paid_stamp_bill: Dictionary = {}
 var paid_stamp_rect := DETAIL_RECT
+var card_return_phase := "playing" # 抽完奖励卡回到哪个阶段：游玩中还款回 playing，收工核对还账回 day_end
+var bill_review_active := false # 收工画面「还账单」：依次弹出未还账单警示
+var bill_review_queue: Array[Dictionary] = [] # 待过一遍的账单（直接持有 bills 里的字典引用，排序/删除后仍可定位）
+var bill_review_bill: Dictionary = {} # 当前弹出的那张账单
+var bill_review_total := 0 # 本轮共要警示几张（用于「第 x / n 张」）
 var settlement_elapsed := 0.0 # 结算金币入库动画计时
 var day_end_elapsed := 0.0
 var day_start_broken := 0
@@ -491,6 +497,11 @@ func roll_bills() -> void:
 	bill_detail = -1
 	bill_notice_open = false
 	bill_notice_tag = ""
+	bill_review_active = false
+	bill_review_queue.clear()
+	bill_review_bill = {}
+	bill_review_total = 0
+	card_return_phase = "playing"
 	var first := make_bill_for_day(1)
 	if not first.is_empty():
 		bills.append(first)
@@ -782,7 +793,7 @@ func meta_unlock_summary() -> String:
 
 ## 主动还掉第 index 张：钱够才扣；还完回一点体力（"手头松快些，能多挥几锤"）
 func pay_bill(index: int, receipt_rect: Rect2 = DETAIL_RECT) -> void:
-	if phase != "playing" or index < 0 or index >= bills.size():
+	if (phase != "playing" and phase != "day_end") or index < 0 or index >= bills.size():
 		return
 	var b: Dictionary = bills[index]
 	var synergies_before := active_bill_synergies()
@@ -1056,6 +1067,93 @@ func resolve_bill_notice(pay_now: bool) -> void:
 	queue_redraw()
 
 
+## —— 收工画面「还账单」：把未还账单依次弹出来警示玩家，可逐张选择现在支付或暂缓 ——
+## 统计会在下一次休息后马上到期/已经逾期的账单张数（用来在按钮和提示行上闪红警示）。
+func day_end_urgent_bill_count() -> int:
+	var n := 0
+	for b in bills:
+		if bool(b.get("overdue", false)) or int(b.get("due_day", 9999)) <= game_day + 1:
+			n += 1
+	return n
+
+
+## 当前正在核对的账单在 bills 里的下标；不在列表里（已付出/被合并删除）返回 -1
+func bill_review_index() -> int:
+	if not bill_review_active or bill_review_bill.is_empty():
+		return -1
+	for i in range(bills.size()):
+		if is_same(bills[i], bill_review_bill):
+			return i
+	return -1
+
+
+## 点「还账单」：按「逾期优先 → 到期日近的优先 → 金额小的优先」排好队，逐张弹出警示
+func start_bill_review() -> void:
+	if bill_review_active:
+		return
+	if bills.is_empty():
+		popups.append({"position": Vector2(640, 300), "life": 1.4, "text": "当前没有待还账单，可以放心休息"})
+		queue_redraw()
+		return
+	var order: Array = []
+	for b in bills:
+		order.append(b)
+	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var oa := 1 if bool(a.get("overdue", false)) else 0
+		var ob := 1 if bool(b.get("overdue", false)) else 0
+		if oa != ob:
+			return oa > ob
+		var da := int(a.get("due_day", 9999))
+		var db := int(b.get("due_day", 9999))
+		if da != db:
+			return da < db
+		return int(a.get("amount", 0)) < int(b.get("amount", 0)))
+	bill_review_queue.clear()
+	for b in order:
+		bill_review_queue.append(b)
+	bill_review_total = bill_review_queue.size()
+	bill_review_active = true
+	bill_review_bill = {}
+	Sound.play("page", 1.05, 0.8)
+	_advance_bill_review()
+
+
+## 取队列里的下一张还存在的账单；全部过完自动关闭，回到「今天收工了」画面
+func _advance_bill_review() -> void:
+	bill_review_bill = {}
+	while not bill_review_queue.is_empty():
+		var b: Variant = bill_review_queue.pop_front()
+		if b is Dictionary:
+			for i in range(bills.size()):
+				if is_same(bills[i], b):
+					bill_review_bill = b
+					queue_redraw()
+					return
+	bill_review_active = false
+	bill_review_total = 0
+	queue_redraw()
+
+
+func resolve_bill_review(pay_now: bool) -> void:
+	if not bill_review_active:
+		return
+	var index := bill_review_index()
+	if pay_now and index >= 0:
+		var amount := bill_pay_amount(index)
+		if score < amount:
+			popups.append({"position": Vector2(640, 566), "life": 1.4,
+				"text": "余额不足，还差 ¥" + str(amount - score)})
+			queue_redraw()
+			return
+		pay_bill(index) # 结清后弹奖励卡；选完卡会自动回到收工画面继续警示下一张
+		if bill_review_active and bill_review_index() < 0 and phase == "day_end":
+			_advance_bill_review()
+		return
+	# 暂缓支付：翻到下一张；最后一张暂缓完就回到收工画面
+	Sound.play("page", 1.12, 0.7)
+	_advance_bill_review()
+
+
 func ledger_cell_rect(i: int) -> Rect2:
 	var col := i % LEDGER_COLS
 	var row := i / LEDGER_COLS
@@ -1091,7 +1189,7 @@ func draw_ledger() -> void:
 		if idx >= bills.size():
 			break
 		var b: Dictionary = bills[idx]
-		var can_pay: bool = phase == "playing" and score >= bill_pay_amount(idx)
+		var can_pay: bool = (phase == "playing" or phase == "day_end") and score >= bill_pay_amount(idx)
 		draw_bill_paper(ledger_cell_rect(i), b, can_pay, sin(float(idx) * 2.3) * 0.035, 3.0 if can_pay else 0.0)
 	var active_rules := active_bill_synergies()
 	if active_rules.is_empty():
@@ -1111,13 +1209,21 @@ func draw_bill_detail(index: int) -> void:
 	var bill := bills[index].duplicate()
 	var amount := bill_pay_amount(index)
 	bill["amount"] = amount
-	var can_pay := phase == "playing" and score >= amount
+	var can_pay := (phase == "playing" or phase == "day_end") and score >= amount
 	draw_rect(Rect2(0, 0, 1280, 800), Color(0.035, 0.025, 0.018, 0.74))
 	draw_bill_paper(DETAIL_RECT, bill, true, 0.0, 0.0)
 	button(DETAIL_PAY, "现在支付", can_pay, Color("#d5a45f"))
 	button(DETAIL_CLOSE, "暂缓支付", true, Color("#956444"))
 	if score < amount:
 		text_center("余额不足，还差 ¥" + str(amount - score), 640, DETAIL_RECT.end.y - 26, 16, Color("#8b3930"))
+	if bill_review_active and phase == "day_end" and index == bill_review_index():
+		var pos := maxi(1, bill_review_total - bill_review_queue.size())
+		var pulse := 0.72 + 0.28 * (0.5 + 0.5 * sin(day_end_elapsed * 6.0))
+		var urgent := bool(bill.get("overdue", false)) or int(bill.get("due_day", 9999)) <= game_day + 1
+		var head_col := Color(0.96, 0.42, 0.32, pulse) if urgent else Color(0.88, 0.66, 0.36, pulse)
+		text_center("还账单 · 第 " + str(pos) + " / " + str(bill_review_total) + " 张未还账单"
+			+ ("（已到期，休息后会逾期）" if urgent else ""), 640, 78, 20, head_col)
+		text_center("Enter / 现在支付：还这一张　·　Esc / 暂缓支付：看下一张", 640, 716, 15, Color("#c9b08a"))
 
 
 func random_pig_velocity(type := {}) -> Vector2:
@@ -2083,6 +2189,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.keycode in [KEY_ESCAPE, KEY_N]:
 				resolve_bill_notice(false)
 		return
+	if bill_review_active and phase == "day_end": # 收工画面「还账单」依次警示：每张只认支付/暂缓，其余输入吞掉
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var review_point := get_global_mouse_position()
+			if DETAIL_PAY.has_point(review_point):
+				resolve_bill_review(true)
+			elif DETAIL_CLOSE.has_point(review_point):
+				resolve_bill_review(false)
+		elif event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode in [KEY_ENTER, KEY_SPACE, KEY_P]:
+				resolve_bill_review(true)
+			elif event.keycode in [KEY_ESCAPE, KEY_N, KEY_B]:
+				resolve_bill_review(false)
+		return
 	if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_H or (help_open and event.keycode == KEY_ESCAPE)):
 		help_open = not help_open
 		sync_cursor()
@@ -2275,6 +2394,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				bill_open = false
 				Sound.play("page", 1.25, 0.7) # 收账本：音调略高一点，区分"开/合"
 			queue_redraw()
+			return
+		if phase == "day_end" and DAY_END_PAY_RECT.has_point(point):
+			start_bill_review() # 依次弹出未还账单警示（可逐张支付或暂缓）
 			return
 		if phase == "day_end" and DAY_END_SHOP_RECT.has_point(point):
 			# 收工画面的「商店」和顶栏入口一致：进新商店（ShopLayer），不再是旧的道具商店。
@@ -3032,6 +3154,9 @@ func roll_crit(combo: int) -> bool:
 	return randf() < crit_chance(combo)
 
 func open_card() -> void:
+	# 记住从哪个阶段抽的卡：游玩中还款选完卡回 playing，收工画面核对还账选完卡回 day_end，
+	# 不会因为提前还了一张账就把收工画面顶掉、把当天重新开局。
+	card_return_phase = phase if phase in ["playing", "day_end"] else "playing"
 	card_type = "reward"
 	card_offers.clear()
 	card_offers = make_card_offers()
@@ -3173,21 +3298,30 @@ func apply_card(choice := -1) -> void:
 				pay_greed_per_pay += 0.05
 		popups.append({"position": Vector2(640, 420), "life": 1.5, "text": String(offer.name) + " 已生效"})
 		card_offers.clear()
-		phase = "playing"
-		finish_campaign_if_clear()
+		_return_from_card()
 		return
 	if card_type == "reward":
 		var amount := int(settings.reward_card_amount)
 		score += amount
 		Sound.play("cash")
 		popups.append({"position": Vector2(640, 420), "life": 1.4, "text": "+¥" + str(amount)})
-		phase = "playing"
+		_return_from_card()
 	elif card_type == "double":
 		double_timer = float(settings.double_duration)
 		popups.append({"position": Vector2(640, 420), "life": 1.4, "text": "双倍 ×2 激活"})
 		phase = "playing"
 	else:
 		start_challenge()
+
+
+## 选完奖励卡后回到来的地方（playing 或 day_end）；若是在收工画面核对账单中途还清了一张，
+## 继续把剩下的未还账单依次警示完，而不是直接跳回桌面开打。
+func _return_from_card() -> void:
+	phase = card_return_phase
+	card_return_phase = "playing"
+	if phase == "day_end" and bill_review_active and bill_review_index() < 0:
+		_advance_bill_review() # 刚才那张已结清，接着弹剩下的未还账单
+	finish_campaign_if_clear()
 
 ## 催收效果挂在没还的房租上：房东催收告示牌用它判断"还有没有账要催"。
 func _collection_bill_tag() -> String:
@@ -4973,10 +5107,12 @@ func _draw() -> void:
 	day_events.draw(self) # 天数小游戏弹窗（当铺/赌桌/电话）：盖在一切之上，输入已被转发
 	if shop_open:
 		draw_legacy_shop() # 技能树：最顶层。商店只在序幕/结算画面打开，不会和小游戏弹窗同时存在
-	if phase == "day_end" and not bill_open and bill_detail < 0 and not shop_open and (shop == null or not shop.is_open()):
+	if phase == "day_end" and not bill_review_active and not bill_open and bill_detail < 0 and not shop_open and (shop == null or not shop.is_open()):
 		draw_day_end()
 	if bill_notice_open:
 		draw_bill_detail(bill_notice_index())
+	if bill_review_active and phase == "day_end":
+		draw_bill_detail(bill_review_index())
 	draw_paid_stamp()
 
 
@@ -5217,7 +5353,8 @@ func ui_hover_at(p: Vector2) -> bool:
 	if (phase == "card" or phase == "finished" or phase == "bankrupt") and CONTINUE_RECT.has_point(p):
 		return true
 	return BILL_NAV_RECT.has_point(p) or SKILL_TREE_BUTTON_RECT.has_point(p) or SHOP_NAV_RECT.has_point(p) or PIGDEX_NAV_RECT.has_point(p) or BAG_NAV_RECT.has_point(p) \
-		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
+		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 or bill_review_active \
+		or (phase == "day_end" and (DAY_END_SHOP_RECT.has_point(p) or DAY_END_PAY_RECT.has_point(p) or DAY_END_NEXT_RECT.has_point(p))) # 点功能按钮或翻账本时手本来就该放下
 
 
 ## 手臂跟随：整条手+锤像从屏幕右下角伸出来的胳膊，绕着锤头（打击面）转 ——
@@ -6145,8 +6282,34 @@ func draw_day_end() -> void:
 	text_center("+¥" + str(deposited), bank_x, 470, 36, Color("#ffe092"))
 	text_center("本日入账" if landed == coin_count else "正在入库", bank_x, 502, 14, Color("#c9b08a"))
 	text_fit_center("收入 ¥" + str(today_earned) + "　·　休息后恢复体力", 640, 568, 15, 700, Color("#e5d0ad"))
+	var urgent := day_end_urgent_bill_count()
+	if urgent > 0:
+		var warn_pulse := 0.55 + 0.45 * (0.5 + 0.5 * sin(day_end_elapsed * 6.0))
+		text_fit_center("注意：还有 " + str(urgent) + " 张账单已到期/即将逾期，先点「还账单」核对再休息", 640, 598, 15, 720,
+			Color(0.95, 0.42, 0.32, 0.55 + 0.45 * warn_pulse))
+	elif not bills.is_empty():
+		text_fit_center("还有 " + str(bills.size()) + " 张账单待还，可先点「还账单」逐张核对", 640, 598, 14, 700, Color("#b59a7c"))
 	button(DAY_END_SHOP_RECT, "商店 [T]")
+	_draw_day_end_pay_button()
 	button(DAY_END_NEXT_RECT, "休息，进入下一天")
+
+
+## 收工画面底部中间的「还账单」按钮：有到期/逾期账单时红色描边呼吸闪烁，警示玩家先还账再休息
+func _draw_day_end_pay_button() -> void:
+	var label := "还账单 · " + str(bills.size()) + " 张" if not bills.is_empty() else "还账单"
+	if bills.is_empty() or day_end_urgent_bill_count() <= 0:
+		button(DAY_END_PAY_RECT, label)
+		return
+	var pulse := 0.55 + 0.45 * (0.5 + 0.5 * sin(day_end_elapsed * 6.0))
+	var hovered := DAY_END_PAY_RECT.has_point(get_local_mouse_position())
+	var fill := Color("#4a1f17") if hovered else Color("#341712")
+	var border := Color(0.94, 0.38, 0.30, 0.65 + 0.35 * pulse)
+	panel(DAY_END_PAY_RECT, fill, 12, 2, border)
+	var col: Color = UI_GOLD_HOVER if hovered else Color("#ff9d80")
+	var font_size := 21
+	var center := DAY_END_PAY_RECT.get_center()
+	var baseline := center.y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
+	text_center(label, center.x, baseline, font_size, col)
 
 
 ## —— 结算高光：本局之最，让每一局都有值得记住的瞬间 ——
