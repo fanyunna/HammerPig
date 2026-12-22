@@ -20,6 +20,29 @@ static var grip_roll_deg := 0.0 # 屏面内绕纵轴的旋转：砸击末端把�
 const GOLDEN_ALBEDO := Color(0.85, 0.65, 0.3)
 const GOLDEN_METALLIC := 0.3
 const GOLDEN_ROUGHNESS := 0.4
+const GOLDEN_HAND_MAX_Y := 0.12 # 黄金锤是单个白模网格：局部 Y 低于此值的部分是手，保留肤色
+const HAND_SKIN := Color("#e89a73") # 手皮肤色（与默认握锤手一致）
+## 黄金锤按压染：锤体金色、握锤的手保留肤色，用料表面的局部 Y 分界，避免整只手被染成金色
+const GOLDEN_SHADER_CODE := """
+shader_type spatial;
+uniform vec3 hammer_color : source_color = vec3(0.85, 0.65, 0.3);
+uniform vec3 hand_color : source_color = vec3(0.91, 0.60, 0.45);
+uniform float hand_max_y = 0.12;
+uniform float hand_blend = 0.03;
+uniform float hammer_metallic = 0.3;
+uniform float hammer_roughness = 0.4;
+uniform float hand_roughness = 0.75;
+varying vec3 local_pos;
+void vertex() {
+	local_pos = VERTEX;
+}
+void fragment() {
+	float mask = smoothstep(hand_max_y - hand_blend, hand_max_y + hand_blend, local_pos.y);
+	ALBEDO = mix(hand_color, hammer_color, mask);
+	METALLIC = mix(0.0, hammer_metallic, mask);
+	ROUGHNESS = mix(hand_roughness, hammer_roughness, mask);
+}
+"""
 var _grip_model: Node3D
 var _grip_path := ""
 
@@ -189,23 +212,23 @@ func set_hand_model(path: String) -> void:
 	_build_grip_asset(target)
 
 
-## 黄金锤模型本身是无贴图白模：直接给金色底色 + 适中金属度，避免在无反射场景里发灰发黑
+## 黄金锤模型本身是无贴图白模：锤体上金色 + 手保留肤色（按局部 Y 分界，不把整只手染金）
 static func _tune_golden(root: Node) -> void:
+	var sh := Shader.new()
+	sh.code = GOLDEN_SHADER_CODE
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	mat.set_shader_parameter("hammer_color", GOLDEN_ALBEDO)
+	mat.set_shader_parameter("hand_color", HAND_SKIN)
+	mat.set_shader_parameter("hand_max_y", GOLDEN_HAND_MAX_Y)
+	mat.set_shader_parameter("hammer_metallic", GOLDEN_METALLIC)
+	mat.set_shader_parameter("hammer_roughness", GOLDEN_ROUGHNESS)
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		if mi.mesh == null:
 			continue
 		for i in mi.mesh.get_surface_count():
-			var mat := mi.get_active_material(i)
-			var tuned: StandardMaterial3D
-			if mat is StandardMaterial3D:
-				tuned = (mat as StandardMaterial3D).duplicate()
-			else:
-				tuned = StandardMaterial3D.new()
-			tuned.albedo_color = GOLDEN_ALBEDO
-			tuned.metallic = GOLDEN_METALLIC
-			tuned.roughness = GOLDEN_ROUGHNESS
-			mi.set_surface_override_material(i, tuned)
+			mi.set_surface_override_material(i, mat)
 
 var _holder: Node3D
 
