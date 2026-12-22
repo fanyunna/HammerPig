@@ -1859,17 +1859,17 @@ func _process(delta: float) -> void:
 		p.velocity.y += 480.0 * delta # 金币轻，掉得比陶片"慢"一点才飘得起来
 		p.spin += float(p.get("spin_speed", 0.0)) * delta # 金币在空中翻跟头
 		if p.get("coin", false):
-			# 撒出的金币要真的落在桌面上：碰到桌面高度就弹两下，然后倒向平躺躺着淡出。
+			# 撒出的金币要真的落在桌面上：碰到桌面高度就弹三下，然后倒向平躺躺着淡出。
 			# 原来金币一路飞出去、在半空中淡没，视觉上就是"钱浮在桌子上方"。
 			var gy: float = float(p.get("ground_y", p.position.y))
 			if p.position.y >= gy:
 				p.position.y = gy
 				var hits: int = int(p.get("bounces", 0))
-				if hits < 2 and p.velocity.y > 70.0:
-					p.velocity.y = -absf(p.velocity.y) * 0.34
-					p.velocity.x *= 0.6
+				if hits < 3 and p.velocity.y > 60.0:
+					p.velocity.y = -absf(p.velocity.y) * 0.42
+					p.velocity.x *= 0.68 # 弹起保留更多水平速度：弹跳越弹越远
 					p.bounces = hits + 1
-					p.spin_speed = float(p.get("spin_speed", 0.0)) * 0.5
+					p.spin_speed = float(p.get("spin_speed", 0.0)) * 0.62
 				else:
 					p.velocity = Vector2.ZERO
 					p.spin_speed = 0.0 # 躺定后停止翻转/自转，保持随机落桌朝向
@@ -3524,16 +3524,16 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			break # 逐个判断：一批就是十几个，整批判断能从 65 一口气冲过 70
 		var is_coin := i < coins
 		# 金币飞得比陶片更远更飘（轻、会弹），陶片是闷着往下掉的
-		var speed := randf_range(280.0, 540.0) if is_coin else randf_range(130.0, 290.0)
+		var speed := randf_range(380.0, 680.0) if is_coin else randf_range(130.0, 290.0)
 		var vx: float
 		var vy: float
 		if is_coin:
-			# 撒币向四周发散：整圈随机方向（不是只往左右两股喷），速度再各自浮动，
-			# 落到桌面后弹两下散开，才像存钱罐被砸碎后钱从罐里崩出来。
+			# 撒币向四周发散：整圈随机水平方向 + 向上抛起（不再一出来就掉桌面），
+			# 飞得远、滞空久，落地后再弹几下散开，像存钱罐被砸碎后钱从罐里崩出来。
 			var ang := randf() * TAU
-			var spd := speed * randf_range(0.72, 1.18)
+			var spd := speed * randf_range(0.8, 1.12)
 			vx = cos(ang) * spd
-			vy = sin(ang) * spd * 0.88 # 纵向略收一点，俯视桌面上看起来是均匀散开的
+			vy = -spd * randf_range(0.22, 0.48) * 0.88 # 向上抛：滞空更久，翻转动作看得清
 		else:
 			# 陶片保持原来的两侧上方抛洒，和四散的金币区分开
 			vx = (1.0 if randf() < 0.5 else -1.0) * randf_range(0.35, 1.0) * speed
@@ -3545,7 +3545,7 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 		if not is_coin:
 			shard_size = randf_range(0.95, 1.4) if kind == "wood" else (randf_range(1.1, 1.7) if kind == "dots" else randf_range(1.2, 1.9))
 		particles.append({"position": center, "velocity": Vector2(vx, vy),
-			"life": randf_range(1.0, 1.5) if not is_coin else randf_range(0.6, 1.0),
+			"life": randf_range(1.0, 1.5) if not is_coin else randf_range(1.5, 2.0),
 			"coin": is_coin, "tint": kind,
 			"coin_variant": "gold" if i % 5 < 3 else "silver", # 撒出的钱三金两银，每批两种都看得见
 			"size": shard_size,
@@ -3553,7 +3553,7 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			"ground_y": center.y + 16.0, # 这枚币落回桌面的高度：不设的话币永远停在半空，看着像贴在桌面上方
 			"flat": 0.0, "bounces": 0,
 			"spin": randf_range(0.0, TAU) if is_coin else randf_range(0.0, TAU), # 撒币初相随机整圈：翻转面+平面朝向每枚都不同
-			"spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(6.0, 11.0)})
+			"spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(7.0, 12.0)})
 		particles[particles.size() - 1].merge(shard_data)
 
 
@@ -5582,11 +5582,11 @@ func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3
 		# 看起来像金币从碎掉的罐子里向四周崩出来再落桌。
 		var base_ang := randf() * TAU
 		var ang := base_ang + TAU * (float(i) / float(count)) + randf_range(-0.32, 0.32)
-		var radius := randf_range(48.0, 112.0)
+		var radius := randf_range(95.0, 205.0) # 弹得更远：从猪位置向四周崩开再落桌
 		var table_spot: Vector2 = origin + Vector2(
 			cos(ang) * radius,
 			sin(ang) * radius * 0.58 + 30.0 # 纵向压扁贴合桌面透视，整体略偏下
-		) + Vector2(randf_range(-6.0, 6.0), randf_range(-5.0, 5.0))
+		) + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0))
 		coin_flights.append({
 			"from": origin + Vector2(randf_range(-14.0, 14.0), randf_range(-12.0, 6.0)),
 			"table_spot": table_spot,
@@ -5594,13 +5594,13 @@ func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3
 			"variant": "silver" if i == silver_index else "gold", # 每把里一枚银，位置随机
 			"table_spin": randf_range(0.0, TAU), # 落桌朝向随机整圈：每枚币躺下时的方向/正反都不一样
 			"back": randf() < 0.5, # 正反面随机混搭
-			"duration": randf_range(0.94, 1.22),
+			"duration": randf_range(1.25, 1.6),
 			"delay": randf_range(0.0, 0.26), # 弹出先后每轮随机，不再固定 0/1/2 顺序
 			"arc": randf_range(62.0, 132.0),
 			"spin": randf_range(0.0, TAU),
-			"spin_speed": randf_range(11.0, 17.0),
-			"pop_height": randf_range(30.0, 58.0),
-			"return_arc": randf_range(70.0, 115.0)
+			"spin_speed": randf_range(12.0, 18.0),
+			"pop_height": randf_range(58.0, 108.0),
+			"return_arc": randf_range(85.0, 140.0)
 		})
 
 
@@ -5651,18 +5651,18 @@ func draw_coin_flights() -> void:
 		var lift := 0.0 # 离桌高度：越高影子越淡越大
 		if flight.has("table_spot"):
 			var table_spot: Vector2 = flight["table_spot"]
-			var pop_t := 0.24 # 弹出段结束：落在桌上
-			var rest_t := 0.58 # 桌面停留段结束：起飞（停留占比拉长，看得清币面）
+			var pop_t := 0.34 # 弹出段结束：落在桌上（拉长翻滚滞空，不再一闪就躺平）
+			var rest_t := 0.66 # 桌面停留段结束：起飞（停留占比拉长，看得清币面）
 			if t < pop_t:
 				var raw_k := t / pop_t
 				var k := raw_k
-				k = 1.0 - pow(1.0 - k, 2.0) # 弹出缓动：先快后慢落在桌上
+				k = 1.0 - pow(1.0 - k, 1.6) # 弹出缓动：先快后慢落在桌上
 				var arc := float(flight.get("pop_height", 42.0)) * sin(k * PI)
 				ground = start.lerp(table_spot, k)
 				pos = ground + Vector2(0.0, -arc)
 				lift = arc
-				# 落地最后 45% 从翻滚姿态平滑倒向平躺，不是瞬间切换角度
-				land_blend = smoothstep(0.55, 1.0, raw_k)
+				# 落地最后 34% 才从翻滚姿态平滑倒向平躺，给空中翻面留足时间
+				land_blend = smoothstep(0.66, 1.0, raw_k)
 			elif t < rest_t:
 				pos = table_spot # 明显地躺在桌上停一拍
 				ground = table_spot
