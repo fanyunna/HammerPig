@@ -3982,26 +3982,25 @@ func draw_special_coin_face(c: Vector2, r: float, sx: float, heads: bool) -> voi
 ## 加载 3D 倾角帧：模型真实旋转渲染，倾斜帧带侧壁厚度，避免平面贴图压扁的 2D 感
 func _load_coin_frames() -> void:
 	var dir := "res://assets/art/coin_frames_hi/" # 金/银都已重烘 512px，旧 256px 目录不再引用
-	var variant := "silver"
-	var frames: Array[Texture2D] = []
-	for i in range(COIN_TILTS.size()):
-		var path := "%scoin_%s_%02d.png" % [dir, variant, i]
-		frames.append(_load_png_texture(path)) # 走 Image.load_from_file，不依赖 .import
-	coin_frames[variant] = frames
-	# 每种币另有一套"背面朝镜头"的帧：赌正反时必须真的换面，不能只把倾角取反
-	var back_frames: Array[Texture2D] = []
-	for i in range(COIN_TILTS.size()):
-		back_frames.append(_load_png_texture("%scoin_%s_back_%02d.png" % [dir, variant, i]))
-	coin_frames[variant + "_back"] = back_frames
-	# 平躺帧：真 3D 俯角渲染，自带椭圆币面 + 前缘侧壁厚度，落桌停留时替代 2D 压扁
-	var flat: Array[Texture2D] = [
-		_load_png_texture("%scoin_%s_flat.png" % [dir, variant]),
-		_load_png_texture("%scoin_%s_flat_back.png" % [dir, variant])
-	]
-	coin_flat_frames[variant] = flat
-	coin_frames["gold"] = frames
-	coin_frames["gold_back"] = back_frames
-	coin_flat_frames["gold"] = flat
+	# 金、银各用自己那套 3D 渲染帧：不能再拿银币帧整体染色充金币，
+	# 染色会压平金色高光与浮雕明暗，飞起来就像一片黄纸。
+	for variant in ["silver", "gold"]:
+		var frames: Array[Texture2D] = []
+		for i in range(COIN_TILTS.size()):
+			var path := "%scoin_%s_%02d.png" % [dir, variant, i]
+			frames.append(_load_png_texture(path)) # 走 Image.load_from_file，不依赖 .import
+		coin_frames[variant] = frames
+		# 每种币另有一套"背面朝镜头"的帧：赌正反时必须真的换面，不能只把倾角取反
+		var back_frames: Array[Texture2D] = []
+		for i in range(COIN_TILTS.size()):
+			back_frames.append(_load_png_texture("%scoin_%s_back_%02d.png" % [dir, variant, i]))
+		coin_frames[variant + "_back"] = back_frames
+		# 平躺帧：真 3D 俯角渲染，自带椭圆币面 + 前缘侧壁厚度，落桌停留时替代 2D 压扁
+		var flat: Array[Texture2D] = [
+			_load_png_texture("%scoin_%s_flat.png" % [dir, variant]),
+			_load_png_texture("%scoin_%s_flat_back.png" % [dir, variant])
+		]
+		coin_flat_frames[variant] = flat
 
 const GOLD_COIN_TINT := Color(1.0, 0.82, 0.48)
 
@@ -4010,7 +4009,8 @@ func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0,
 	# 落桌用真 3D 俯角渲染的平躺帧（椭圆币面 + 侧壁厚度），不再把正圆帧压扁成薄片；
 	# 飞行段仍用倾角帧，倒下过程交叉淡入平躺帧，避免突变。
 	var flat_t := clampf(flatness, 0.0, 1.0)
-	var coin_tint := GOLD_COIN_TINT if variant == "gold" else Color.WHITE
+	# 金/银帧本身已是带高光与侧壁明暗的 3D 渲染图，不再整体染色（旧代码拿银币帧乘金色，浮雕层次被压平）
+	var coin_tint := Color.WHITE
 	# 背面朝上时换成背面那一套帧（gold_back）：只把倾角取反的话，翻一百圈玩家看到的仍是同一面
 	var frames: Array = coin_frames.get(variant + "_back" if back_face else variant, [])
 	if frames.is_empty():
@@ -4020,12 +4020,26 @@ func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0,
 	if frames.size() == COIN_TILTS.size() and frames[0] != null:
 		# 空中：倾角帧随 spin 翻滚，α 随 flat_t 淡出
 		if flat_t < 0.999:
-			var tilt_deg: float = sin(spin) * 75.0
+			# 真正的立体感来自两轴旋转：cos 做绕竖轴的横向压扁（转到侧面币身变窄），
+			# sin 选俯仰倾角帧（带侧壁厚度）；再叠轻微屏幕内翻滚与随角度变化的高光。
+			var yaw := cos(spin)
+			var x_scale := maxf(absf(yaw), 0.14)
+			var tilt_deg: float = sin(spin * 0.8) * 68.0
 			if back_face:
 				tilt_deg = -tilt_deg
 			var idx := clampi(roundi((tilt_deg + 75.0) / 15.0), 0, COIN_TILTS.size() - 1)
-			draw_set_transform(c, 0.0, Vector2.ONE)
-			draw_texture_rect(frames[idx], Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(coin_tint, alpha * (1.0 - flat_t)))
+			var glint := 0.80 + 0.24 * absf(cos(spin + 0.4)) # 正面亮、侧边暗
+			glint += 0.10 * pow(maxf(0.0, cos(spin * 2.0 + 1.1)), 6.0) # 一道扫过的高光
+			var roll := sin(spin * 0.55 + 0.3) * 0.26 # 轻微倾斜翻滚，不直上直下翻面
+			var col := Color(glint, glint, glint, alpha * (1.0 - flat_t)) * coin_tint
+			if x_scale < 0.5:
+				# 接近侧立：垫一层略宽的暗金边当侧壁厚度，避免币只剩一条透明细线
+				var edge_a := (0.5 - x_scale) / 0.5
+				draw_set_transform(c + Vector2(1.0, 0.0), roll, Vector2(x_scale * 1.12, 1.0))
+				draw_texture_rect(frames[idx], Rect2(-d * 0.5, -d * 0.5, d, d), false,
+					Color(0.22, 0.14, 0.05, alpha * (1.0 - flat_t) * edge_a * 0.55))
+			draw_set_transform(c, roll, Vector2(x_scale, 1.0))
+			draw_texture_rect(frames[idx], Rect2(-d * 0.5, -d * 0.5, d, d), false, col)
 		# 落桌：平躺帧自带厚度，不压扁；α 随 flat_t 淡入
 		if flat_t > 0.001 and flat_frames.size() == 2 and flat_frames[0] != null:
 			var face_tex: Texture2D = flat_frames[1] if back_face else flat_frames[0]
@@ -4776,7 +4790,7 @@ func _draw() -> void:
 		var gp := Vector2(p.position.x, float(p.get("ground_y", p.position.y)))
 		if shake > 0.0:
 			gp += Vector2(shake_x, shake_y)
-		draw_coin_shadow(gp, 13.0, maxf(0.0, gp.y - p.position.y), minf(1.0, p.life * 2.0))
+		draw_coin_shadow(gp, 14.0, maxf(0.0, gp.y - p.position.y), minf(1.0, p.life * 2.0))
 	for p in particles:
 		var pp: Vector2 = p.position
 		if shake > 0.0:
@@ -4784,7 +4798,7 @@ func _draw() -> void:
 		var alpha: float = minf(1.0, p.life * 2.0) # 最后半秒淡出，不然是一堆碎片凭空消失
 		if p.coin:
 			# 砸猪爆出的撒币金/银、正/反混搭：每枚初相不同，落桌过程持续翻滚
-			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 11.0,
+			draw_burst_coin(pp, float(p.get("spin", 0.0)), alpha, 12.5,
 				String(p.get("coin_variant", "silver")), bool(p.get("coin_back", false)),
 				float(p.get("flat", 0.0)))
 			continue
@@ -5681,16 +5695,19 @@ func draw_coin_flights() -> void:
 			spin_delta += TAU
 		spin_delta -= PI
 		var render_spin: float = spin + spin_delta * land_blend
+		# 透视大小：越靠桌面近端（y 越大）币略大、远端略小，散币才有前后层次
+		var depth := clampf((ground.y - 320.0) / 310.0, 0.0, 1.0)
 		visuals.append({
 			"pos": pos, "spin": render_spin, "ground": ground, "lift": lift,
-			"flatness": land_blend,
+			"flatness": land_blend, "radius": lerpf(17.2, 21.2, depth),
 			"variant": String(flight.get("variant", "gold")), "back": bool(flight.get("back", false))
 		})
 	# 先画所有贴桌投影再画币，避免后一枚的影子盖住前一枚币面
 	for v in visuals:
-		draw_coin_shadow(v["ground"], 19.0, float(v["lift"]))
+		var vr := float(v["radius"])
+		draw_coin_shadow(v["ground"], vr, float(v["lift"]))
 	for v in visuals:
-		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, 19.0, String(v["variant"]), bool(v["back"]), float(v["flatness"]))
+		draw_burst_coin(v["pos"], float(v["spin"]), 1.0, float(v["radius"]), String(v["variant"]), bool(v["back"]), float(v["flatness"]))
 
 
 ## 通用柔和接触阴影：三层同心椭圆（外淡内深），贴桌、跟着物体走、边缘不硬。
