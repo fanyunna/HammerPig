@@ -190,7 +190,7 @@ func set_hand_model(path: String) -> void:
 
 
 ## 黄金锤模型本身是无贴图白模：直接给金色底色 + 适中金属度，避免在无反射场景里发灰发黑
-func _tune_golden(root: Node) -> void:
+static func _tune_golden(root: Node) -> void:
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		if mi.mesh == null:

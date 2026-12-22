@@ -188,9 +188,13 @@ func apply_equipped_hand() -> void:
 func _apply_hand_model(id: String) -> void:
 	if host == null:
 		return
+	var hand_path := String(HAMMER_HAND_PATHS.get(id, ""))
 	var hammer_3d: Variant = host.get("hammer3d")
 	if hammer_3d != null and hammer_3d.has_method("set_hand_model"):
-		hammer_3d.call("set_hand_model", String(HAMMER_HAND_PATHS.get(id, "")))
+		hammer_3d.call("set_hand_model", hand_path)
+	# 3D 木桌模式实际显示的是 main.desk_grip（hammer3d 只是非桌面/备用光标），必须同步切换
+	if host.has_method("set_hammer_hand_model"):
+		host.call("set_hammer_hand_model", hand_path)
 
 
 ## 使用技能道具。成功返回 {ok:true}；失败返回 {ok:false, reason:"..."}。

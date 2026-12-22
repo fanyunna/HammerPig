@@ -177,7 +177,8 @@ var coin3d_silver_back # 银币背面：掉落币正反面混搭
 const COIN_TILTS := [-75.0, -60.0, -45.0, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0, 60.0, 75.0]
 var coin_frames: Dictionary = {} # "gold"/"silver" -> Array[Texture2D]
 var coin_flat_frames: Dictionary = {} # "gold"/"silver" -> [正面, 背面]，平躺币：椭圆币面 + 侧壁厚度（真 3D 俯视渲染）
-var desk_grip: Node3D
+var desk_grip: Node3D # 桌面 3D 模式实际手持的「手+锤」模型节点（draw_hammer 驱动）
+var _desk_grip_path := "" # desk_grip 当前加载的模型路径，避免重复重建
 var fate_view: Coin3D
 var hammer3d # 独立透明视口中的立体锤光标
 var earned_total := 0 # 本局累计赚到的钱（房租催收按它跨阈值触发）
@@ -384,6 +385,7 @@ func _ready() -> void:
 					desk_grip = grip_scene.instantiate() as Node3D
 					desk_grip.hide()
 					desk3d.add_child(desk_grip) # 桌板尺寸按猪活动区反算（不再画围栏）
+					_desk_grip_path = Hammer3DScript.GRIP_ASSET
 		for i in range(pig_count()): # 一只猪一个 SubViewport，数量跟着网格走
 			var vp := Pig3D.new()
 			add_child(vp)
@@ -1625,6 +1627,9 @@ func reset_game() -> void:
 	build.reset() # 新局：本局构筑卡全部清空
 	if shop != null:
 		shop.reset_run() # 新局：已买锤子/技能/快捷栏全部清回初始（商店是局内资源）
+	var shop_layer := get_node_or_null("ShopLayer")
+	if shop_layer != null and shop_layer.has_method("reset_purchases"):
+		shop_layer.reset_purchases() # 新局：道具商店已购锤子/道具与装备状态一并清空
 	day_events.reset_run() # 新局：里程碑日程重排，排队事件清空
 	escape.reset_run() # 逃跑场面复位（防结算瞬间残留在 intro/run 态）
 	queue_redraw()
@@ -5137,6 +5142,35 @@ func _hammer_contact_clearance(point: Vector2) -> float:
 	if target.is_empty():
 		return 0.02
 	return 0.02 + 1.48 * pig_size() / 2.9 / 90.0 * pig_scale(target.type)
+
+
+## 背包切换锤子：替换桌面 3D 模式实际驱动的手+锤模型（desk_grip）。
+## hammer3d.set_hand_model 只换独立光标视口，桌面模式走这里；path 传空恢复默认铁锤。
+func set_hammer_hand_model(path: String) -> void:
+	var target := path if path != "" else Hammer3DScript.GRIP_ASSET
+	if target == _desk_grip_path and is_instance_valid(desk_grip):
+		return
+	if desk3d == null:
+		return # 2D/headless 模式没有桌面 3D 握锤
+	if not ResourceLoader.exists(target):
+		push_warning("握锤模型缺失：" + target)
+		return
+	var scene := load(target) as PackedScene
+	if scene == null:
+		return
+	if is_instance_valid(desk_grip):
+		desk_grip.hide()
+		desk_grip.queue_free()
+	desk_grip = null
+	var grip := scene.instantiate() as Node3D
+	if grip == null:
+		return
+	grip.hide()
+	desk3d.add_child(grip)
+	desk_grip = grip
+	_desk_grip_path = target
+	if target.contains("golden"):
+		Hammer3DScript._tune_golden(grip) # 黄金锤是无贴图白模：给金色材质，避免发灰发黑
 
 
 func draw_hammer() -> void:
