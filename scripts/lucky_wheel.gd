@@ -410,10 +410,10 @@ func _draw_popup() -> void:
 		_text_center(String(s.desc), 640.0, 636.0, 16, Color("#c9b08a"))
 		var hover: bool = CONFIRM_RECT.has_point(get_global_mouse_position())
 		var bcol := Color("#3a2714") if hover else Color("#2a1c12")
-		var box := _button_box(bcol)
-		box.set_border_width_all(2)
-		box.border_color = Color("#ffe0b0") if hover else Color("#c79a5e")
-		draw_style_box(box, CONFIRM_RECT)
+		var btn := _button_box(bcol)
+		btn.set_border_width_all(2)
+		btn.border_color = Color("#ffe0b0") if hover else Color("#c79a5e")
+		draw_style_box(btn, CONFIRM_RECT)
 		_text_center("确认", CONFIRM_RECT.get_center().x, CONFIRM_RECT.position.y + 34.0, 22,
 			Color("#ffffff") if hover else Color("#c79a5e"))
 	_text_center("余额达到 ¥500 或连续砸中 12 只小猪，均可再获得一次机会", 640.0, 706.0, 13,
