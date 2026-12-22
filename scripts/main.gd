@@ -2343,22 +2343,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_R:
 			Sound.play("click")
 			reset_game()
-	elif phase == "card" and card_offers.size() == 3 and event.keycode in [KEY_1, KEY_2, KEY_3]:
-		if card_ui.cards_ready(card_pop): # 翻牌动画没播完不结算，免得玩家盲选
-			apply_card(int(event.keycode - KEY_1))
-		else:
-			Sound.play("click", 0.85, 0.3) # 牌还没翻完：按了也算收到
-	elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
-		if phase == "card":
-			if card_type == "reward" and card_offers.size() == 3 and not card_ui.cards_ready(card_pop):
-				Sound.play("click", 0.85, 0.3)
+		elif phase == "card" and card_offers.size() == 3 and event.keycode in [KEY_1, KEY_2, KEY_3]:
+			if card_ui.cards_ready(card_pop): # 翻牌动画没播完不结算，免得玩家盲选
+				apply_card(int(event.keycode - KEY_1))
 			else:
-				apply_card()
-		elif phase == "day_end":
-			start_next_day()
-		elif phase == "finished" or phase == "bankrupt":
-			Sound.play("click")
-			reset_game()
+				Sound.play("click", 0.85, 0.3) # 牌还没翻完：按了也算收到
+		elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER:
+			if phase == "card":
+				if card_type == "reward" and card_offers.size() == 3 and not card_ui.cards_ready(card_pop):
+					Sound.play("click", 0.85, 0.3)
+				else:
+					apply_card()
+			elif phase == "day_end":
+				start_next_day()
+			elif phase == "finished" or phase == "bankrupt":
+				Sound.play("click")
+				reset_game()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		# 松开鼠标：这一锤落下去。轻点 = 快锤（和以前一模一样），按住 = 重锤。
 		if charging:
