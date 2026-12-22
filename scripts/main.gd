@@ -3523,11 +3523,20 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			break # 逐个判断：一批就是十几个，整批判断能从 65 一口气冲过 70
 		var is_coin := i < coins
 		# 金币飞得比陶片更远更飘（轻、会弹），陶片是闷着往下掉的
-		var speed := randf_range(280.0, 520.0) if is_coin else randf_range(130.0, 290.0)
-		# 横向必须真的分开：只用 cos(均匀角度) 的话大部分金币是直上直下的，
-		# 落在屏幕上就是一柱"喷泉"，砸碎存钱罐要的是钱往两边撒。
-		var vx := (1.0 if randf() < 0.5 else -1.0) * randf_range(0.35, 1.0) * speed
-		var vy := -randf_range(0.45, 1.0) * speed
+		var speed := randf_range(280.0, 540.0) if is_coin else randf_range(130.0, 290.0)
+		var vx: float
+		var vy: float
+		if is_coin:
+			# 撒币向四周发散：整圈随机方向（不是只往左右两股喷），速度再各自浮动，
+			# 落到桌面后弹两下散开，才像存钱罐被砸碎后钱从罐里崩出来。
+			var ang := randf() * TAU
+			var spd := speed * randf_range(0.72, 1.18)
+			vx = cos(ang) * spd
+			vy = sin(ang) * spd * 0.88 # 纵向略收一点，俯视桌面上看起来是均匀散开的
+		else:
+			# 陶片保持原来的两侧上方抛洒，和四散的金币区分开
+			vx = (1.0 if randf() < 0.5 else -1.0) * randf_range(0.35, 1.0) * speed
+			vy = -randf_range(0.45, 1.0) * speed
 		# 陶片活得久一点、翻滚慢一点：碎片是"砸碎"的视觉主体，不能一闪就没
 		var shard_data: Dictionary = {} if is_coin else _make_shard_data(kind)
 		# 木屑本来就细长，再乘大倍数会像飞刀；波点瓷片稍大一点才看得清斑点
@@ -5560,15 +5569,15 @@ func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3
 		assigned += portion
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
 		var target := coin_slot_pos(maxi(0, slot))
-		# 桌面落点：横向错开避免叠成一坨；枚数多时收窄间距、分两排，避免飞出画面
-		var cols := mini(count, 6)
-		var col := i % cols
-		var row := i / cols
-		var spread := 42.0 if count <= 5 else 34.0
+		# 桌面落点：绕猪一圈径向散开（而不是排成整齐的横排），每枚角度/距离/先后都随机，
+		# 看起来像金币从碎掉的罐子里向四周崩出来再落桌。
+		var base_ang := randf() * TAU
+		var ang := base_ang + TAU * (float(i) / float(count)) + randf_range(-0.32, 0.32)
+		var radius := randf_range(48.0, 112.0)
 		var table_spot: Vector2 = origin + Vector2(
-			(float(col) - float(cols - 1) * 0.5) * spread + randf_range(-10.0, 10.0),
-			48.0 + float(row) * 30.0 + randf_range(-10.0, 10.0)
-		)
+			cos(ang) * radius,
+			sin(ang) * radius * 0.58 + 30.0 # 纵向压扁贴合桌面透视，整体略偏下
+		) + Vector2(randf_range(-6.0, 6.0), randf_range(-5.0, 5.0))
 		coin_flights.append({
 			"from": origin + Vector2(randf_range(-14.0, 14.0), randf_range(-12.0, 6.0)),
 			"table_spot": table_spot,
