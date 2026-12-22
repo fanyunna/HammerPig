@@ -76,6 +76,7 @@ func _ready() -> void:
 	item_system = _host.get_node_or_null("ItemSystem")
 	_build_styles()
 	_apply_round_button_styles()
+	shop_button.hide() # 去掉右上角浮动店铺图标：商店统一从顶栏「商店」/T 键进入
 
 	shop_button.pressed.connect(toggle_panel)
 	close_button.pressed.connect(close_panel)
