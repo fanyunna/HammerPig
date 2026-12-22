@@ -305,6 +305,7 @@ var skill_feedback_until := 0
 var meta_shop: Dictionary = {} # 饰品 id → 已买等级
 var shop_open := false # 技能树面板开着时：整局暂停、输入只认商店
 var shop # 局内道具商店（锤子/技能/背包/快捷栏）：独立子节点，挂在最上层自绘
+var item_system # 道具背包与限时效果全局管理器（ItemSystem 节点），装备锤子换手模靠它
 var base_stamina_max := 100.0
 var deferred_grip_bonus := 0.0
 var base_stamina_decay := 5.0
@@ -356,6 +357,7 @@ func _ready() -> void:
 	shop = ItemShopScript.new()
 	add_child(shop) # 最后挂上：商店/背包/快捷栏 HUD 要画在其他界面之上
 	shop.setup(self)
+	item_system = get_node_or_null("ItemSystem") # 道具背包：独立于商店界面常驻
 	load_meta()
 	bills_fx.setup(bill_data)
 	bills_fx.collection_triggered.connect(_on_collection_triggered)
@@ -393,6 +395,8 @@ func _ready() -> void:
 	if not DisplayServer.get_name().contains("headless"):
 		hammer3d = Hammer3DScript.new()
 		add_child(hammer3d)
+		if item_system != null:
+			item_system.apply_equipped_hand() # 已装备的锤子补建后补换模型
 		coin3d_gold = Coin3DScript.new()
 		coin3d_gold.variant = "gold"
 		add_child(coin3d_gold)
@@ -1123,6 +1127,7 @@ func cursor_hide_at(mp: Vector2) -> bool:
 	# 否则鼠标在商店里彻底消失；关掉后这里会在下一帧把箭头收回、锤子重新当光标。
 	var top_shop := get_node_or_null("ShopLayer")
 	hide = hide and not (top_shop != null and top_shop.has_method("is_panel_open") and bool(top_shop.call("is_panel_open")))
+	hide = hide and not (item_system != null and item_system.is_modal()) # 延期印章选账单：要看得见箭头
 	hide = hide and gamble_state != "bet" # 下注面板要普通箭头拖滑条：锤子画在面板下方会被盖住
 	hide = hide and not ui_hover_at(mp) # 鼠标悬停在顶栏/帮助/图鉴等按钮上：切回箭头，别让锤子盖住要点的地方
 	return hide
@@ -1360,7 +1365,7 @@ func update_pig_motion(pig: Dictionary, delta: float, hammer_at: Vector2) -> voi
 		if pig.wander_t <= 0.0: # 随机换向：快猪换得勤（更活蹦乱跳），慢猪懒得动
 			pig.wander_t = randf_range(0.8, 2.4) / maxf(float(pig.type.get("speed", 1.0)), 0.4)
 			pig.velocity = random_pig_velocity(pig.type)
-	pig.position += pig.velocity * delta * wheel_speed_mul() * (shop.speed_mul() if shop != null else 1.0)
+	pig.position += pig.velocity * delta * wheel_speed_mul() * (shop.speed_mul() if shop != null else 1.0) * (item_system.speed_mul() if item_system != null else 1.0)
 	# 走路弹跳：相位随位移推进（每 40px 一步、蹦一下），速度越快蹦得越快
 	pig.hop_phase = fmod(float(pig.get("hop_phase", 0.0)) + pig.velocity.length() * delta / 40.0 * PI, TAU)
 	if absf(pig.velocity.x) > 4.0: # 近乎竖直走时别乱翻朝向
@@ -1697,7 +1702,7 @@ func _process(delta: float) -> void:
 		return
 	# 账单通知在赌局独立舞台期间让路：舞台把弹窗遮住了，若这里还在 bill_notice_open 上提前 return，
 	# 赌局状态机（含锤子跟手）就永远不推进 —— 画面看似正常、锤子却钉死在金币上（实测复现）。
-	if bill_open or (bill_notice_open and not _gamble_stage_active()) or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()): # 账单/构筑/小游戏/商店都是模态界面
+	if bill_open or (bill_notice_open and not _gamble_stage_active()) or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()) or (item_system != null and item_system.is_modal()): # 账单/构筑/小游戏/商店都是模态界面
 		queue_redraw()
 		return
 	if shop != null:
@@ -1888,6 +1893,8 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if paid_stamp_elapsed >= 0.0:
 		return # 印章落下期间锁住输入，避免跳过缴费反馈
+	if item_system != null and item_system.is_modal():
+		return # 延期印章正在选账单：点击/按键由 ItemSystem 自己处理
 	# 序幕期间一切游戏内模态都不许抢输入：否则开局资金恰好够赌局门槛时，
 	# bet 态会吞掉序幕页的点击，玩家点「敲开第一只」毫无反应（F5 复现过）。
 	# 加 not intro_open 守卫，让点击落到下面的 intro_open 分支。

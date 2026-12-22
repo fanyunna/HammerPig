@@ -3,15 +3,121 @@
 [ext_resource type="Script" uid="uid://ndtwhloc4o6p" path="res://scripts/main.gd" id="1"]
 [ext_resource type="Script" path="res://scripts/shop_panel.gd" id="2_shop"]
 [ext_resource type="PackedScene" uid="uid://ct3cgtul6xw3g" path="res://scenes/PropShop.tscn" id="3_shop"]
+[ext_resource type="Texture2D" path="res://assets/art/shop_icon.png" id="4_icon"]
+[ext_resource type="Script" path="res://scripts/bag_page.gd" id="5_bagart"]
+[ext_resource type="Script" path="res://scripts/item_system.gd" id="6_items"]
 [ext_resource type="Script" path="res://scripts/pigdex_panel.gd" id="4_dex"]
 [ext_resource type="Script" path="res://scripts/pig_unlock_panel.gd" id="5_unlock"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bag_frame"]
+bg_color = Color(0.3, 0.17, 0.08, 1)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(0.62, 0.45, 0.2, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+shadow_color = Color(0, 0, 0, 0.45)
+shadow_size = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bag_inner"]
+bg_color = Color(0.38, 0.23, 0.11, 0)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.78, 0.6, 0.28, 1)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_slot_frame"]
+bg_color = Color(0, 0, 0, 0)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+shadow_color = Color(0, 0, 0, 0.4)
+shadow_size = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_detail"]
+bg_color = Color(0.16, 0.11, 0.07, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.62, 0.47, 0.22, 1)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_use_normal"]
+bg_color = Color(0.68, 0.42, 0.12, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.95, 0.8, 0.45, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_use_hover"]
+bg_color = Color(0.82, 0.54, 0.18, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.91, 0.62, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_use_pressed"]
+bg_color = Color(0.52, 0.31, 0.09, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.85, 0.68, 0.35, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [node name="HammerPig" type="Node2D" unique_id=1323280961]
 script = ExtResource("1")
 
+[node name="ItemSystem" type="Control" parent="."]
+layout_mode = 3
+offset_right = 1280.0
+offset_bottom = 800.0
+mouse_filter = 2
+script = ExtResource("6_items")
+
 [node name="ShopLayer" type="CanvasLayer" parent="."]
 layer = 10
 script = ExtResource("2_shop")
+
+[node name="ShopButton" type="Button" parent="ShopLayer"]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -84.0
+offset_top = 16.0
+offset_right = -16.0
+offset_bottom = 84.0
+grow_horizontal = 0
+theme_override_font_sizes/font_size = 22
+icon = ExtResource("4_icon")
+expand_icon = true
 
 [node name="ShopPanel" type="Control" parent="ShopLayer"]
 visible = false
@@ -39,7 +145,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="PiggyBankPage" type="SubViewportContainer" parent="ShopLayer/ShopPanel/Pages"]
+[node name="PiggyBankPage" type="Control" parent="ShopLayer/ShopPanel/Pages"]
 visible = false
 layout_mode = 1
 anchors_preset = 15
@@ -47,13 +153,220 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-stretch = true
+script = ExtResource("5_bagart")
 
-[node name="ShopViewportPiggy" type="SubViewport" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage"]
-own_world_3d = true
-size = Vector2i(1280, 800)
+[node name="BagFrame" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 40.0
+offset_top = 160.0
+offset_right = -40.0
+offset_bottom = -30.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_bag_frame")
 
-[node name="PropShopPiggy" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/ShopViewportPiggy" instance=ExtResource("3_shop")]
+[node name="BagInner" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 30.0
+offset_top = 30.0
+offset_right = -30.0
+offset_bottom = -30.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_bag_inner")
+
+[node name="BagBody" type="MarginContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 26
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 26
+theme_override_constants/margin_bottom = 22
+
+[node name="BagRow" type="HBoxContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody"]
+layout_mode = 2
+theme_override_constants/separation = 26
+
+[node name="LeftCol" type="VBoxContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
+
+[node name="HammerTitle" type="Label" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.97, 0.93, 0.85, 1)
+theme_override_font_sizes/font_size = 34
+text = "锤子区"
+
+[node name="HammerRow" type="HBoxContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol"]
+layout_mode = 2
+theme_override_constants/separation = 34
+
+[node name="HammerSlot1" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/HammerRow"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="HammerSlot2" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/HammerRow"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="HammerSlot3" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/HammerRow"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="SkillHeader" type="HBoxContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="SkillTitle" type="Label" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/SkillHeader"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.97, 0.93, 0.85, 1)
+theme_override_font_sizes/font_size = 28
+text = "技能道具区"
+
+[node name="SkillNote" type="Label" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/SkillHeader"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.85, 0.78, 0.65, 1)
+theme_override_font_sizes/font_size = 18
+text = "（限时道具）"
+
+[node name="SkillGrid" type="GridContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol"]
+layout_mode = 2
+theme_override_constants/h_separation = 34
+theme_override_constants/v_separation = 26
+columns = 3
+
+[node name="SkillSlot1" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/SkillGrid"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="SkillSlot2" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/SkillGrid"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="SkillSlot3" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/SkillGrid"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="SkillSlot4" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/SkillGrid"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="SkillSlot5" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/SkillGrid"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="SkillSlot6" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol/SkillGrid"]
+custom_minimum_size = Vector2(112, 112)
+layout_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="LeftSpacer" type="Control" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/LeftCol"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="DetailPanel" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow"]
+custom_minimum_size = Vector2(500, 0)
+layout_mode = 2
+size_flags_vertical = 3
+clip_contents = true
+theme_override_styles/panel = SubResource("StyleBoxFlat_detail")
+
+[node name="DetailMargin" type="MarginContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 16
+
+[node name="DetailBox" type="VBoxContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DetailTitle" type="Label" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.97, 0.93, 0.85, 1)
+theme_override_font_sizes/font_size = 26
+text = "详情面板"
+horizontal_alignment = 1
+
+[node name="DetailLine" type="ColorRect" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox"]
+custom_minimum_size = Vector2(0, 2)
+layout_mode = 2
+color = Color(0.62, 0.47, 0.22, 0.7)
+
+[node name="DetailScroll" type="ScrollContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="ScrollBody" type="VBoxContainer" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox/DetailScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="PreviewFrame" type="Panel" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox/DetailScroll/ScrollBody"]
+custom_minimum_size = Vector2(120, 120)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_styles/panel = SubResource("StyleBoxFlat_slot_frame")
+
+[node name="ItemName" type="Label" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox/DetailScroll/ScrollBody"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.97, 0.93, 0.85, 1)
+theme_override_font_sizes/font_size = 26
+text = "道具名"
+horizontal_alignment = 1
+
+[node name="ItemCount" type="Label" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox/DetailScroll/ScrollBody"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.85, 0.78, 0.65, 1)
+theme_override_font_sizes/font_size = 20
+text = "数量：1"
+horizontal_alignment = 1
+
+[node name="SkillIntro" type="Label" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox/DetailScroll/ScrollBody"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.82, 0.72, 1)
+theme_override_font_sizes/font_size = 18
+text = "技能介绍"
+
+[node name="UseButton" type="Button" parent="ShopLayer/ShopPanel/Pages/PiggyBankPage/BagFrame/BagInner/BagBody/BagRow/DetailPanel/DetailMargin/DetailBox"]
+custom_minimum_size = Vector2(170, 50)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_colors/font_color = Color(1, 0.96, 0.86, 1)
+theme_override_colors/font_hover_color = Color(1, 1, 1, 1)
+theme_override_colors/font_pressed_color = Color(1, 0.96, 0.86, 1)
+theme_override_font_sizes/font_size = 24
+theme_override_styles/hover = SubResource("StyleBoxFlat_use_hover")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_use_pressed")
+theme_override_styles/normal = SubResource("StyleBoxFlat_use_normal")
+text = "使用"
 
 [node name="PropShopPage" type="SubViewportContainer" parent="ShopLayer/ShopPanel/Pages"]
 layout_mode = 1
@@ -84,7 +397,7 @@ alignment = 1
 custom_minimum_size = Vector2(180, 48)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
-text = "存钱罐"
+text = "我的背包"
 
 [node name="TabPropShop" type="Button" parent="ShopLayer/ShopPanel/TabBar"]
 custom_minimum_size = Vector2(180, 48)
@@ -92,21 +405,18 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "道具商店"
 
-[node name="ContinueButton" type="Button" parent="ShopLayer/ShopPanel"]
+[node name="CloseButton" type="Button" parent="ShopLayer/ShopPanel"]
 layout_mode = 1
-anchors_preset = 3
+anchors_preset = 1
 anchor_left = 1.0
-anchor_top = 1.0
 anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = -216.0
-offset_top = -76.0
-offset_right = -20.0
-offset_bottom = -20.0
+offset_left = -100.0
+offset_top = 100.0
+offset_right = -44.0
+offset_bottom = 156.0
 grow_horizontal = 0
-grow_vertical = 0
-theme_override_font_sizes/font_size = 22
-text = "继续"
+theme_override_font_sizes/font_size = 28
+text = "✕"
 
 [node name="PigdexLayer" type="CanvasLayer" parent="."]
 layer = 11
