@@ -9,6 +9,7 @@ const COLOR_BUTTON_HOVER := Color(0.26, 0.2, 0.14, 0.96)
 const COLOR_BUTTON_PRESSED := Color(0.1, 0.08, 0.06, 0.96)
 const COLOR_BORDER := Color(0.55, 0.42, 0.25)
 const COLOR_TEXT_LIGHT := Color(0.92, 0.88, 0.82)
+const COLOR_UI_GOLD := Color("#c79a5e") # 与鼠标光标同色：常态金色，悬停/按下变白
 
 var _main: Node = null
 var item_system = null # 全局道具管理器（ItemSystem 节点）
@@ -85,6 +86,6 @@ func _style_close_button() -> void:
 		sb.content_margin_bottom = 4.0
 		close_button.add_theme_stylebox_override(state, sb)
 	close_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	close_button.add_theme_color_override("font_color", COLOR_TEXT_LIGHT)
+	close_button.add_theme_color_override("font_color", COLOR_UI_GOLD)
 	close_button.add_theme_color_override("font_hover_color", Color.WHITE)
-	close_button.add_theme_color_override("font_pressed_color", COLOR_TEXT_LIGHT)
+	close_button.add_theme_color_override("font_pressed_color", Color.WHITE)

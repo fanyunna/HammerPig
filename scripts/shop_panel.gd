@@ -37,6 +37,8 @@ const COLOR_BUTTON_PRESSED := Color(0.1, 0.08, 0.06, 0.96)
 const COLOR_BORDER := Color(0.55, 0.42, 0.25)
 const COLOR_TEXT_LIGHT := Color(0.92, 0.88, 0.82)
 const COLOR_TEXT_DARK := Color(0.18, 0.13, 0.07) # 黄底上的深色文字
+const COLOR_UI_GOLD := Color("#c79a5e") # 与鼠标光标同色：按钮/标签文字常态金色，悬停点击变白
+const COLOR_UI_HOVER := Color.WHITE
 
 # ---- 左侧技能锤介绍卡 ----
 const HAMMER_CARD_BG := Color(0.11, 0.085, 0.06, 0.98)
@@ -197,7 +199,8 @@ func _select_tab(tab: Tab) -> void:
 func _build_styles() -> void:
 	_tab_normal = _make_style(COLOR_TAB_NORMAL, 10, COLOR_BORDER, 1)
 	_tab_hover = _make_style(COLOR_TAB_HOVER, 10, COLOR_BORDER, 1)
-	_tab_selected = _make_style(COLOR_TAB_SELECTED, 10, Color(0.72, 0.55, 0.12), 2)
+	# 选中标签：深棕底 + 金色描边（白字才读得清），未选中为普通深色标签
+	_tab_selected = _make_style(Color(0.30, 0.22, 0.14), 10, COLOR_UI_GOLD, 2)
 	_btn_normal = _make_style(COLOR_BUTTON_BG, 12, COLOR_BORDER, 2)
 	_btn_hover = _make_style(COLOR_BUTTON_HOVER, 12, COLOR_BORDER, 2)
 	_btn_pressed = _make_style(COLOR_BUTTON_PRESSED, 12, COLOR_BORDER, 2)
@@ -234,9 +237,9 @@ func _apply_button_styles(btn: Button, margin_h: float, margin_v: float, corner:
 		sb.content_margin_bottom = margin_v
 		btn.add_theme_stylebox_override(states[i], sb)
 	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	btn.add_theme_color_override("font_color", COLOR_TEXT_LIGHT)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("font_pressed_color", COLOR_TEXT_LIGHT)
+	btn.add_theme_color_override("font_color", COLOR_UI_GOLD)
+	btn.add_theme_color_override("font_hover_color", COLOR_UI_HOVER)
+	btn.add_theme_color_override("font_pressed_color", COLOR_UI_HOVER)
 
 
 func _refresh_tab_styles() -> void:
@@ -248,10 +251,11 @@ func _refresh_tab_styles() -> void:
 		btn.add_theme_stylebox_override("hover", _tab_selected if selected else _tab_hover)
 		btn.add_theme_stylebox_override("pressed", _tab_selected if selected else _tab_hover)
 		btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-		var font_color := COLOR_TEXT_DARK if selected else COLOR_TEXT_LIGHT
-		btn.add_theme_color_override("font_color", font_color)
-		btn.add_theme_color_override("font_hover_color", font_color)
-		btn.add_theme_color_override("font_pressed_color", font_color)
+		# 常态金色；悬停/按下/选中变白
+		btn.add_theme_color_override("font_color", COLOR_UI_HOVER if selected else COLOR_UI_GOLD)
+		btn.add_theme_color_override("font_hover_color", COLOR_UI_HOVER)
+		btn.add_theme_color_override("font_pressed_color", COLOR_UI_HOVER)
+		btn.add_theme_color_override("font_focus_color", COLOR_UI_HOVER if selected else COLOR_UI_GOLD)
 
 
 # 把道具的世界包围盒 8 个角反投影到屏幕，取外接矩形作为点击区域
@@ -385,9 +389,9 @@ func _style_card_button(btn: Button) -> void:
 	btn.add_theme_stylebox_override("pressed", _make_style(Color(0.34, 0.2, 0.07), 10, Color(0.72, 0.55, 0.12), 2))
 	btn.add_theme_stylebox_override("disabled", _make_style(Color(0.24, 0.2, 0.15), 10, Color(0.45, 0.38, 0.26), 2))
 	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	btn.add_theme_color_override("font_color", Color("#ffe5ad"))
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("font_pressed_color", Color("#ffe5ad"))
+	btn.add_theme_color_override("font_color", COLOR_UI_GOLD)
+	btn.add_theme_color_override("font_hover_color", COLOR_UI_HOVER)
+	btn.add_theme_color_override("font_pressed_color", COLOR_UI_HOVER)
 	btn.add_theme_color_override("font_disabled_color", Color("#a49a86"))
 	btn.add_theme_font_size_override("font_size", 24)
 	if _card_font_bold != null:

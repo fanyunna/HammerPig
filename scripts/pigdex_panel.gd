@@ -24,6 +24,7 @@ const PIG_TARGET_HEIGHT := 0.40 # 按包围盒高度归一化，保证各猪种�
 # ---- 配色：与商店面板统一 ----
 const COLOR_TEXT_LIGHT := Color(0.92, 0.88, 0.82)
 const COLOR_TEXT_GOLD := Color(0.96, 0.78, 0.25)
+const COLOR_UI_GOLD := Color("#c79a5e") # 与鼠标光标同色：可点文字常态金色，悬停/按下变白
 const COLOR_TIP_BG := Color(0.12, 0.09, 0.07, 0.97)
 const COLOR_TIP_BORDER := Color(0.72, 0.55, 0.12)
 
@@ -57,6 +58,10 @@ func _ready() -> void:
 	_silhouette_mat.metallic_specular = 0.25
 
 	close_button.pressed.connect(close_panel)
+	close_button.add_theme_color_override("font_color", COLOR_UI_GOLD)
+	close_button.add_theme_color_override("font_hover_color", Color.WHITE)
+	close_button.add_theme_color_override("font_pressed_color", Color.WHITE)
+	close_button.add_theme_color_override("font_focus_color", COLOR_UI_GOLD)
 	panel.gui_input.connect(_on_panel_input)
 	# 全屏底板和 3D 视口容器默认会吞鼠标：让它们透传，点击才能落到 panel 上点开猪的介绍
 	for node_name in ["Background", "ShelfViewport"]:
@@ -429,7 +434,7 @@ func _refresh_states() -> void:
 			else:
 				name_label.text = "？？？"
 			name_label.add_theme_color_override(
-				"font_color", COLOR_TEXT_GOLD if is_unlocked else Color(0.45, 0.4, 0.35))
+				"font_color", COLOR_UI_GOLD if is_unlocked else Color(0.45, 0.4, 0.35))
 			# 名字变长后重新居中到猪头顶
 			name_label.reset_size()
 			var center_x: float = (entry["rect"] as Rect2).get_center().x

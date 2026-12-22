@@ -17,9 +17,10 @@ const COLOR_TEXT_DIM := Color(0.72, 0.66, 0.58)
 const COLOR_TEXT_DARK := Color(0.18, 0.13, 0.07)
 const COLOR_CARD_BG := Color(0.10, 0.08, 0.06, 0.96)
 const COLOR_CARD_BORDER := Color(0.72, 0.55, 0.12)
-const COLOR_BTN_BG := Color(0.96, 0.78, 0.25)
-const COLOR_BTN_HOVER := Color(1.0, 0.87, 0.40)
-const COLOR_BTN_PRESSED := Color(0.80, 0.62, 0.15)
+const COLOR_BTN_BG := Color(0.16, 0.12, 0.09)
+const COLOR_BTN_HOVER := Color(0.26, 0.2, 0.14)
+const COLOR_BTN_PRESSED := Color(0.1, 0.08, 0.06)
+const COLOR_UI_GOLD := Color("#c79a5e") # 与鼠标光标同色：文字常态金色，悬停/按下变白
 
 # ---- 布局 ----
 const PIG_CENTER := Vector2(430.0, 410.0) # 猪 + 放射光的中心（原作里猪在画面中间偏左，右侧放信息卡）
@@ -204,10 +205,10 @@ func _build_ui() -> void:
 	_continue.size = Vector2(220.0, 58.0)
 	_continue.position = Vector2(640.0 - 110.0, 656.0)
 	_continue.add_theme_font_size_override("font_size", 24)
-	_continue.add_theme_color_override("font_color", COLOR_TEXT_DARK)
-	_continue.add_theme_color_override("font_hover_color", COLOR_TEXT_DARK)
-	_continue.add_theme_color_override("font_pressed_color", COLOR_TEXT_DARK)
-	_continue.add_theme_color_override("font_focus_color", COLOR_TEXT_DARK)
+	_continue.add_theme_color_override("font_color", COLOR_UI_GOLD)
+	_continue.add_theme_color_override("font_hover_color", Color.WHITE)
+	_continue.add_theme_color_override("font_pressed_color", Color.WHITE)
+	_continue.add_theme_color_override("font_focus_color", COLOR_UI_GOLD)
 	_continue.add_theme_stylebox_override("normal", _btn_style(COLOR_BTN_BG))
 	_continue.add_theme_stylebox_override("hover", _btn_style(COLOR_BTN_HOVER))
 	_continue.add_theme_stylebox_override("pressed", _btn_style(COLOR_BTN_PRESSED))
@@ -240,7 +241,7 @@ func _btn_style(bg: Color) -> StyleBoxFlat:
 	sb.bg_color = bg
 	sb.set_corner_radius_all(10)
 	sb.set_border_width_all(2)
-	sb.border_color = Color(0.45, 0.32, 0.08)
+	sb.border_color = COLOR_UI_GOLD
 	return sb
 
 

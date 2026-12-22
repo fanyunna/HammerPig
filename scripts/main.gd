@@ -63,11 +63,14 @@ const CHARGE_MAX := 0.55
 const CHARGE_POWER := 0.5 # 满蓄力最终倍率 = 1 + 0.5 = 1.5
 const CHARGE_DAMAGE_AT := 0.75 # 蓄力超过七成才加伤害，避免"轻轻按住"就白拿一血
 const ART_DIR := "res://assets/art/" # AI 生成的西部风素材目录（运行时直接读 PNG，不依赖 import）
-# 自定义鼠标光标：卡通木柄锤（常态银锤头 / 悬停可点按钮时金色高亮锤），
-# 由 tools/gen_cursor.gd 生成；热点是锤头敲击面中心，点击感像拿锤子去敲按钮。
-const CURSOR_NORMAL_ART := "res://assets/art/cursor_hammer.png"
-const CURSOR_HOVER_ART := "res://assets/art/cursor_hammer_hover.png"
-const CURSOR_HOTSPOT := Vector2(5.5, 16.0) # 与 tools/gen_cursor.gd 的 HOT 一致
+# 自定义鼠标光标：金色立体箭头（常态 / 悬停可点按钮时更亮），由 tools/gen_cursor.gd 生成；
+# 热点在箭尖，点击时刚好用箭尖指在目标上。
+const CURSOR_NORMAL_ART := "res://assets/art/cursor_gold.png"
+const CURSOR_HOVER_ART := "res://assets/art/cursor_gold_hover.png"
+const CURSOR_HOTSPOT := Vector2(3.0, 2.0) # 与 tools/gen_cursor.gd 的 HOT 一致
+# 界面按钮 / 导航文字统一用与光标相同的金色；鼠标悬停、按下或选中时变成白色
+const UI_GOLD := Color("#c79a5e")
+const UI_GOLD_HOVER := Color.WHITE
 const PIG_TEXTURE_FILES := { # 猪种 id → 素材文件名（不含扩展名）；没列到/没生成的种类回退 3D 图元
 	"piggy": "pig_normal",
 	"stripe": "pig_stripe",
@@ -374,8 +377,8 @@ func _ready() -> void:
 	spotlight_tex = _make_spotlight() # 场景聚光灯遮罩：中央光池透明、四周压暗
 	glow_tex = _make_glow_texture() # 灯泡光晕/光锥共用：比叠圆片平滑得多，没有硬边色带
 	_load_art_textures() # 美术贴图：读不到的键不进字典，绘制处自动回退 3D 图元 / 2D 自绘
-	_setup_custom_cursor() # 自定义锤子鼠标光标：系统箭头/手型都换成主题光标（headless 自动跳过）
-	# 商店/背包/图鉴里的 Button 是 Control 节点：统一设成手型悬停，这样悬停时自动用金色锤光标
+	_setup_custom_cursor() # 自定义金色箭头光标：系统箭头/手型都换成主题光标（headless 自动跳过）
+	# 商店/背包/图鉴里的 Button 是 Control 节点：统一设成手型悬停，这样悬停时自动用高亮箭头光标
 	get_tree().node_added.connect(_on_node_added)
 	for existing_btn in find_children("*", "BaseButton", true, false):
 		_on_node_added(existing_btn)
@@ -1172,7 +1175,7 @@ func _exit_tree() -> void:
 		Input.set_custom_mouse_cursor(null, Input.CURSOR_POINTING_HAND)
 
 
-## 面板里的按钮（含运行时动态创建的购买卡片/继续按钮）悬停时切手型，让金色锤光标生效
+## 面板里的按钮（含运行时动态创建的购买卡片/继续按钮）悬停时切手型，让悬停高亮光标生效
 func _on_node_added(node: Node) -> void:
 	if node is BaseButton:
 		(node as BaseButton).mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -1181,7 +1184,7 @@ func _on_node_added(node: Node) -> void:
 func sync_cursor() -> void:
 	var mp := get_global_mouse_position()
 	var hide := cursor_hide_at(mp)
-	# 悬停在自绘的顶栏/帮助等可点区域时，把默认形态切到手型 → 使用金色高亮锤光标
+	# 悬停在自绘的顶栏/帮助等可点区域时，把默认形态切到手型 → 使用金色高亮箭头光标
 	var want_shape := Input.CURSOR_POINTING_HAND if (not hide and ui_hover_at(mp)) else Input.CURSOR_ARROW
 	if want_shape != _cursor_default_shape:
 		_cursor_default_shape = want_shape
@@ -3666,16 +3669,20 @@ func panel(rect: Rect2, color: Color, radius := 18, border := 0, border_color :=
 		style.border_color = border_color
 	draw_style_box(style, rect)
 
-func button(rect: Rect2, label: String, active := true, color := Color("#d49f59")) -> void:
-	var col: Color = color if active else Color("#454b4c")
+func button(rect: Rect2, label: String, active := true, color := UI_GOLD) -> void:
+	# 统一按钮配色：深棕底 + 光标同色描边，文字常态与光标同金色；悬停 / 按下变白
 	var hovered: bool = active and rect.has_point(get_local_mouse_position())
+	var fill := Color("#2a1c12") if active else Color("#211f1d")
+	var border := color if active else Color("#3b3734")
 	if hovered:
-		col = col.lightened(0.16) # 悬停：填色亮一档 + 一圈亮边
-	panel(rect, col, 12, 2 if hovered else 0, Color("#fff2d0"))
+		fill = Color("#422a18")
+		border = color.lightened(0.24)
+	panel(rect, fill, 12, 2, border)
+	var col: Color = (UI_GOLD_HOVER if hovered else UI_GOLD) if active else Color("#6f6558")
 	var font_size := 21
 	var center := rect.get_center()
 	var baseline := center.y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5
-	text_center(label, center.x, baseline, font_size, Color("#252c2b"))
+	text_center(label, center.x, baseline, font_size, col)
 
 
 ## 顶部导航条
@@ -3699,9 +3706,7 @@ func draw_shop_button() -> void:
 
 func _draw_nav_item(rect: Rect2, label: String, selected: bool) -> void:
 	var hovered := rect.has_point(get_local_mouse_position())
-	var color := Color("#f1f0f4") if selected else Color("#b7b7c0")
-	if hovered:
-		color = color.lightened(0.22)
+	var color: Color = UI_GOLD_HOVER if (hovered or selected) else UI_GOLD # 常态金色，悬停/选中变白
 	var fs := 16
 	var center := rect.get_center()
 	var baseline := center.y + (font.get_ascent(fs) - font.get_descent(fs)) * 0.5
@@ -4514,7 +4519,7 @@ func draw_cover_button(rect: Rect2, label: String, primary: bool) -> void:
 	panel(rect, fill, 6, 1, Color("#b4864d") if primary else Color("#705033"))
 	var size := 19
 	var baseline := rect.get_center().y + (cover_font.get_ascent(size) - cover_font.get_descent(size)) * 0.5
-	draw_string(cover_font, Vector2(rect.position.x, baseline), label, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, size, Color("#edcd92") if primary else Color("#bfa381"))
+	draw_string(cover_font, Vector2(rect.position.x, baseline), label, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, size, UI_GOLD_HOVER if hovered else UI_GOLD)
 
 func draw_cover_texture(texture: Texture2D, center: Vector2, longest_side: float) -> void:
 	var texture_size := texture.get_size()
@@ -6290,7 +6295,8 @@ func draw_legacy_shop() -> void:
 		for i in range(int(item.max)):
 			var dot := center + Vector2((float(i) - (float(item.max) - 1.0) * 0.5) * 7.0, 18)
 			draw_circle(dot, 2.1, Color("#ffd076") if i < lv else Color("#6c5137"))
-		text_fit_center(String(item.name), center.x, center.y + 36, 13, 100, Color("#927e69") if locked else Color("#ead4b2"))
+		text_fit_center(String(item.name), center.x, center.y + 36, 13, 100,
+			Color("#6f6558") if locked else (UI_GOLD_HOVER if (hover or selected_skill == id) else UI_GOLD))
 		var branch := SkillTreeV2.route(id)
 		if id == String(SkillTreeV2.BRANCH_NODES[branch][0]):
 			text_center(String(SkillTreeV2.BRANCH_NAMES[branch]), center.x, center.y - 33, 15, colors[branch])

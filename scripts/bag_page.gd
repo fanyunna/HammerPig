@@ -23,6 +23,7 @@ const GOLDEN_ROUGHNESS := 0.45
 const COLOR_GOLD := Color(0.96, 0.78, 0.25)
 const COLOR_TEXT := Color(0.97, 0.93, 0.85)
 const COLOR_DIM := Color(0.6, 0.55, 0.47)
+const COLOR_UI_GOLD := Color("#c79a5e") # 与鼠标光标同色：格子名常态金色，选中变白
 const COLOR_BAD := Color(0.91, 0.65, 0.64)
 const COLOR_OK := Color(0.66, 0.85, 0.56)
 
@@ -236,7 +237,8 @@ func refresh() -> void:
 			icon.texture = null
 		else:
 			name_label.text = String(info.get("name", "锤子"))
-			name_label.add_theme_color_override("font_color", COLOR_TEXT)
+			var sel := _selected_kind == "hammer" and _selected_index == i
+			name_label.add_theme_color_override("font_color", Color.WHITE if sel else COLOR_UI_GOLD)
 			count_label.visible = false
 			equipped = String(info.get("id", "")) == String(item_system.equipped_hammer)
 			tag.visible = false # 已装备状态用金色描边高亮表达，避免文字压住缩略图
@@ -258,7 +260,8 @@ func refresh() -> void:
 			icon.texture = null
 		else:
 			name_label.text = String(info.get("name", "道具"))
-			name_label.add_theme_color_override("font_color", COLOR_TEXT)
+			var sel := _selected_kind == "item" and _selected_index == j
+			name_label.add_theme_color_override("font_color", Color.WHITE if sel else COLOR_UI_GOLD)
 			count_label.text = "×" + str(int(info.get("count", 1)))
 			count_label.visible = true
 			_apply_slot_icon(icon, info)
