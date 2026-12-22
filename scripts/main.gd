@@ -2648,7 +2648,7 @@ func _stamina_short(point: Vector2) -> void:
 
 ## 起手：锤子定位到命中点、开始播整个挥锤动作、扣冷却与体力。
 func _begin_swing(point: Vector2, power: float) -> void:
-	Sound.play("swing", randf_range(0.94, 1.06), 0.42)
+	# 挥锤本身不出声：只有真正砸到猪的那一刻才有声音（空挥/落锤风声全部去掉）
 	hammer_position = point - AIM_OFFSET # 锤子原点跟着鼠标走，圆头压在命中点上（见 draw_hammer）
 	swing = SWING_TIME
 	cooldown = SWING_TIME + build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 动作结束后进入冷却，升级缩短间隔
@@ -2863,19 +2863,17 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 			wheel.on_landed_hit()
 		else:
 			wheel.on_missed_swing()
-	if not landed: # 挥空的“风声”要比命中轻，否则每次空挥都像打到了东西
+	if not landed: # 挥空不出声：只有砸到猪才有声音
 		build.register_miss(self) # 卡片2.0：校准锤上膛 / 破罐保险计次
 		stamina = maxf(0.0, stamina - float(settings.get("stamina_miss_extra", 0.0)))
 		stamina = minf(float(settings.get("stamina_max", 100)), stamina + minf(swing_stamina_cost(), 0.25 * legacy_level("steady")))
-		Sound.play("miss", 1.0, 0.7)
 		if power >= 1.30:
-			# 重锤砸在桌面上：手会震、桌子会响。轻锤打偏不罚（那是正常瞄偏），
+			# 重锤砸在桌面上：手会震。轻锤打偏不罚（那是正常瞄偏），
 			# 重锤打偏才罚 —— 这样"蓄力"才是个真正的决定。
 			stamina = maxf(0.0, stamina - 2.0)
 			shake = maxf(shake, 0.2)
 			popups.append({"position": point + Vector2(-30, -70), "life": 0.9,
 				"text": "砸空了", "color": Color("#d08f7a"), "size": 20})
-			Sound.play("stamp", 0.6, 0.8)
 
 ## 重力锤：按下时按蓄力比例结算，伤害/范围递增，落地后自身短暂硬直。
 ## 只砸一个落点范围，不挑猪种 —— 范围越大越容易顺手把旁边的猪也带走。
@@ -2908,9 +2906,7 @@ func _gravity_strike(point: Vector2 = Vector2.INF) -> void:
 		impact_timer = 0.2
 		shake = maxf(shake, 0.22)
 		hit_stop = maxf(hit_stop, 0.07)
-		Sound.play("pop", 0.7, 0.9)
-	else:
-		Sound.play("miss", 0.9, 0.6)
+		Sound.play("pop", 0.7, 0.9) # 只有砸到猪才出声，重力锤砸空保持安静
 	stun_t = float(shop.current_hammer().get("stun", 0.45))
 	charge_t = 0.0
 	queue_redraw()
