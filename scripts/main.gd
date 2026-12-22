@@ -211,6 +211,10 @@ var blackout_fade := 0.0 # 停电暗化的渐入进度（0→1，避免闪进闪
 var collection_flash := 0.0 # 房东催收的红色警告脉冲
 var hammer_position := Vector2(1030, 540)
 var hammer_lean := 0.0 # 手+锤整体绕打击面转的角度：由光标相对右下角手臂基点的方位决定，鼠标走到哪手就转到哪
+## 手+锤模型在每个仰角下「最低点比打击面低多少」（未乘缩放）：用来把整件手锤在竖直方向垫高到桌面上方，
+## 避免手/柄插进桌面。角度（elevation）本身一律不改，只调高度。
+const GRIP_SAFE_GAP := 0.025 # 手/锤最低点离桌面的安全间隙（世界单位）
+var _grip_low_table := PackedFloat32Array() # 下标=仰角度数 0..90，值=最低点在打击面下方多少（负=更低）
 ## 命中点相对鼠标的偏移：系统箭头藏起来后锤子就是指针，判定点 = 鼠标 + 这个偏移。
 ## 准心画在判定点，锤头圆头（打击面）也压在判定点上 —— 所见即所判，指哪打哪。
 const AIM_OFFSET := Vector2(-42, 38)
@@ -409,6 +413,7 @@ func _ready() -> void:
 					desk_grip.hide()
 					desk3d.add_child(desk_grip) # 桌板尺寸按猪活动区反算（不再画围栏）
 					_desk_grip_path = Hammer3DScript.GRIP_ASSET
+					_rebuild_grip_low_table()
 		for i in range(pig_count()): # 一只猪一个 SubViewport，数量跟着网格走
 			var vp := Pig3D.new()
 			add_child(vp)
@@ -5462,6 +5467,65 @@ func set_hammer_hand_model(path: String) -> void:
 	_desk_grip_path = target
 	if target.contains("golden"):
 		Hammer3DScript._tune_golden(grip) # 黄金锤是无贴图白模：给金色材质，避免发灰发黑
+	_rebuild_grip_low_table()
+
+
+## 预计算：模型绕打击面转到每个仰角时，最低顶点比打击面低多少（只跟局部 x/y 有关；
+## 绕竖直轴的转向不改变高度）。按 0.01 的 dx 分格只留每格最低 dy，避免逐帧扫几十万顶点。
+func _rebuild_grip_low_table() -> void:
+	_grip_low_table = PackedFloat32Array()
+	if desk_grip == null:
+		return
+	var face := Hammer3DScript.FACE_CENTER
+	const BINS := 800
+	const X_MIN := -4.0
+	const BIN_SCALE := 100.0
+	var low_dy := PackedFloat32Array()
+	low_dy.resize(BINS)
+	low_dy.fill(INF)
+	var low_dx := PackedFloat32Array()
+	low_dx.resize(BINS)
+	for node in desk_grip.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var arr := mi.mesh.surface_get_arrays(s)
+			if arr.size() <= Mesh.ARRAY_VERTEX:
+				continue
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var stride := 1 if verts.size() <= 120000 else 4 # 高面数换装模型抽样，安全间隙兜住误差
+			var i := 0
+			while i < verts.size():
+				var v := verts[i]
+				var dx := v.x - face.x
+				var dy := v.y - face.y
+				var b := int((dx - X_MIN) * BIN_SCALE)
+				if b >= 0 and b < BINS and dy < low_dy[b]:
+					low_dy[b] = dy
+					low_dx[b] = dx
+				i += stride
+	_grip_low_table.resize(91)
+	for deg in range(91):
+		var th := deg_to_rad(float(deg))
+		var c := cos(th)
+		var sn := sin(th)
+		var best := INF
+		for b in range(BINS):
+			if low_dy[b] == INF:
+				continue
+			var val := low_dx[b] * c + low_dy[b] * sn
+			if val < best:
+				best = val
+		_grip_low_table[deg] = -best if best != INF else 0.0
+
+
+func _grip_low_at(elevation_deg: float) -> float:
+	if _grip_low_table.is_empty():
+		return 0.0
+	var d := clampf(elevation_deg, 0.0, 90.0)
+	var i := mini(int(floor(d)), 89)
+	return lerpf(_grip_low_table[i], _grip_low_table[i + 1], d - float(i))
 
 
 func draw_hammer() -> void:
@@ -5495,10 +5559,15 @@ func draw_hammer() -> void:
 	var shared := desk_grip != null and not _gamble_stage_active()
 	if shared:
 		var clearance := _hammer_contact_clearance(anchor)
+		var scl := 0.85 if over else 1.24
 		var contact := Basis(Vector3.UP, Vector3.FORWARD, Vector3.LEFT)
 		var pose := Basis(Vector3.UP, -angle) * Basis(Vector3.RIGHT, deg_to_rad(elevation)) * contact
-		pose = pose.scaled(Vector3.ONE * (0.85 if over else 1.24))
-		var y := desk3d._surface_y() + clearance + 1.55 * lift
+		pose = pose.scaled(Vector3.ONE * scl)
+		var surface := desk3d._surface_y()
+		var y := surface + clearance + 1.55 * lift
+		# 仰角越大，手+柄越容易被转到桌面以下：按该仰角的最低点把整件垫高到桌面上方（角度不变）。
+		var safe_y := surface + GRIP_SAFE_GAP + _grip_low_at(elevation) * scl
+		y = maxf(y, safe_y)
 		var point := desk3d.at_height(anchor + Vector2(42.0 * lift * lift, -clampf(anchor.y - 58.0, 60.0, 165.0) * lift), y)
 		desk_grip.transform = Transform3D(pose, point - pose * Hammer3DScript.FACE_CENTER)
 		desk_grip.show()
