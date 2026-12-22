@@ -6,12 +6,12 @@ func check(ok: bool, message: String) -> void:
 		failures += 1
 		printerr("FAIL: ", message)
 func _initialize() -> void:
-	check(SkillTree.LEGACY_ITEMS.size() == 16, "16 nodes")
+	check(SkillTree.LEGACY_ITEMS.size() == 23, "23 nodes")
 	var levels := {}
 	check(SkillTree.next_cost(levels, "heavy") == -1, "locked")
-	check(SkillTree.next_cost(levels, "watch") == 4, "old cost")
+	check(SkillTree.next_cost(levels, "watch") == 20, "old cost")
 	levels = {"grip": 1, "wrist": 1, "force": 2}
-	check(SkillTree.next_cost(levels, "heavy") == 12, "unlock")
+	check(SkillTree.next_cost(levels, "heavy") == 300, "unlock")
 	levels["heavy"] = 2
 	check(SkillTree.next_cost(levels, "heavy") == -1, "max level")
 	check(SkillTree.rebate(100, 2) == 6, "rebate")

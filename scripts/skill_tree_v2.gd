@@ -93,12 +93,13 @@ static func bonus_preview(id: String, lv: int, full: bool) -> String:
 	return result
 
 ## 金币价格按购买等级递增。已拥有的技能等级不受价格调整影响。
+## 仅入门第一级保留低价；第二级起及后期节点统一 200 以上。
 const COIN_PRICES := {
-	4: [15, 75, 220],
-	5: [20, 100, 300],
-	6: [30, 140, 380],
-	10: [60, 240],
-	12: [80, 320],
+	4: [20, 220, 480],
+	5: [30, 260, 560],
+	6: [45, 320, 720],
+	10: [220, 680],
+	12: [300, 900],
 }
 
 static func level(levels: Dictionary, id: String) -> int:
