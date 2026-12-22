@@ -23,11 +23,12 @@ const LEGACY_CLOSE_RECT := Rect2(1050, 600, 110, 40) # 商店关闭按钮（鼠�
 const INTRO_RECT := Rect2(112, 476, 234, 52) # 开场序幕的「敲开第一只」按钮
 const NAV_BAR_RECT := Rect2(612, 18, 652, 56)
 const BILL_NAV_RECT := Rect2(616, 23, 124, 46)
-const SKILL_TREE_BUTTON_RECT := Rect2(740, 23, 100, 46)
-const SHOP_NAV_RECT := Rect2(840, 23, 76, 46) # 商店：打开 ShopLayer 的存钱罐/道具商店合页面板
-const PIGDEX_NAV_RECT := Rect2(916, 23, 100, 46) # 存钱罐：查看猪的等级/图鉴
-const GAME_MONEY_RECT := Rect2(1016, 23, 166, 46) # GAME FOR MONEY：赌徒心理小游戏入口（玩法未做，占位）
-const RESET_RECT := Rect2(1182, 23, 78, 46)
+const SKILL_TREE_BUTTON_RECT := Rect2(740, 23, 96, 46)
+const SHOP_NAV_RECT := Rect2(836, 23, 72, 46) # 商店：打开 ShopLayer（存钱罐猪猪货架 + 道具商店）
+const PIGDEX_NAV_RECT := Rect2(908, 23, 88, 46) # 存钱罐：查看猪的等级/图鉴
+const BAG_NAV_RECT := Rect2(996, 23, 80, 46) # 背包：打开独立 BagLayer（锤子 + 技能道具）
+const GAME_MONEY_RECT := Rect2(1076, 23, 112, 46) # GAME FOR MONEY：赌徒心理小游戏入口（玩法未做，占位）
+const RESET_RECT := Rect2(1188, 23, 74, 46)
 const DAY_END_SHOP_RECT := Rect2(450, 634, 170, 48)
 const DAY_END_NEXT_RECT := Rect2(634, 634, 196, 48)
 ## —— 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满往右开新摞 ——
@@ -1129,6 +1130,8 @@ func cursor_hide_at(mp: Vector2) -> bool:
 	# 否则鼠标在商店里彻底消失；关掉后这里会在下一帧把箭头收回、锤子重新当光标。
 	var top_shop := get_node_or_null("ShopLayer")
 	hide = hide and not (top_shop != null and top_shop.has_method("is_panel_open") and bool(top_shop.call("is_panel_open")))
+	var top_bag := get_node_or_null("BagLayer")
+	hide = hide and not (top_bag != null and top_bag.has_method("is_panel_open") and bool(top_bag.call("is_panel_open")))
 	hide = hide and not (item_system != null and item_system.is_modal()) # 延期印章选账单：要看得见箭头
 	hide = hide and gamble_state != "bet" # 下注面板要普通箭头拖滑条：锤子画在面板下方会被盖住
 	hide = hide and not ui_hover_at(mp) # 鼠标悬停在顶栏/帮助/图鉴等按钮上：切回箭头，别让锤子盖住要点的地方
@@ -1654,6 +1657,9 @@ func _process(delta: float) -> void:
 	var shop_layer := get_node_or_null("ShopLayer")
 	if shop_layer != null:
 		shop_layer.visible = not _gamble_stage_active()
+	var bag_layer := get_node_or_null("BagLayer")
+	if bag_layer != null:
+		bag_layer.visible = not _gamble_stage_active()
 	card_ui.tick(delta, get_global_mouse_position(), UPGRADE_CARD_RECTS, phase == "card", card_pop)
 	quick_paid_timer = maxf(0.0, quick_paid_timer - delta)
 	sync_cursor() # 必须排在所有提前 return 之前：翻账本时整局是停的，但箭头得还回来
@@ -1707,7 +1713,7 @@ func _process(delta: float) -> void:
 		return
 	# 账单通知在赌局独立舞台期间让路：舞台把弹窗遮住了，若这里还在 bill_notice_open 上提前 return，
 	# 赌局状态机（含锤子跟手）就永远不推进 —— 画面看似正常、锤子却钉死在金币上（实测复现）。
-	if bill_open or (bill_notice_open and not _gamble_stage_active()) or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()) or (item_system != null and item_system.is_modal()): # 账单/构筑/小游戏/商店都是模态界面
+	if bill_open or (bill_notice_open and not _gamble_stage_active()) or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()) or (item_system != null and item_system.is_modal()) or (bag_layer != null and bag_layer.has_method("is_panel_open") and bool(bag_layer.call("is_panel_open"))): # 账单/构筑/小游戏/商店/背包都是模态界面
 		queue_redraw()
 		return
 	if shop != null:
@@ -1900,6 +1906,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return # 印章落下期间锁住输入，避免跳过缴费反馈
 	if item_system != null and item_system.is_modal():
 		return # 延期印章正在选账单：点击/按键由 ItemSystem 自己处理
+	var bag_hud := get_node_or_null("BagLayer")
+	if bag_hud != null and bag_hud.has_method("is_panel_open") and bool(bag_hud.call("is_panel_open")):
+		if event is InputEventKey and event.pressed and not event.echo and (event.keycode == KEY_I or event.keycode == KEY_ESCAPE):
+			bag_hud.call("close_panel")
+		return # 背包开着：鼠标/键盘交给 BagLayer，别让游戏本体收到
 	# 序幕期间一切游戏内模态都不许抢输入：否则开局资金恰好够赌局门槛时，
 	# bet 态会吞掉序幕页的点击，玩家点「敲开第一只」毫无反应（F5 复现过）。
 	# 加 not intro_open 守卫，让点击落到下面的 intro_open 分支。
@@ -2076,7 +2087,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				queue_redraw()
 				return
 			if event.keycode == KEY_I:
-				shop.try_open_backpack()
+				var bag_layer := get_node_or_null("BagLayer")
+				if bag_layer != null and bag_layer.has_method("toggle_panel"):
+					bag_layer.call("toggle_panel") # 独立背包（锤子 / 技能道具）
+				else:
+					shop.try_open_backpack() # 回退：旧商店背包
 				sync_cursor()
 				queue_redraw()
 				return
@@ -2159,6 +2174,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			var shop_layer := get_node_or_null("ShopLayer")
 			if shop_layer != null and shop_layer.has_method("toggle_panel"):
 				shop_layer.call("toggle_panel")
+			Sound.play("click")
+			sync_cursor()
+			queue_redraw()
+			return
+		if phase in ["playing", "day_end"] and BAG_NAV_RECT.has_point(point):
+			# 背包：独立 BagLayer（已从商店面板拆出）
+			var bag_layer := get_node_or_null("BagLayer")
+			if bag_layer != null and bag_layer.has_method("toggle_panel"):
+				bag_layer.call("toggle_panel")
 			Sound.play("click")
 			sync_cursor()
 			queue_redraw()
@@ -3602,14 +3626,17 @@ func button(rect: Rect2, label: String, active := true, color := Color("#d49f59"
 func draw_shop_button() -> void:
 	panel(NAV_BAR_RECT, Color("#050609", 0.96), 0)
 	var xs := [SKILL_TREE_BUTTON_RECT.position.x, SHOP_NAV_RECT.position.x, PIGDEX_NAV_RECT.position.x,
-		GAME_MONEY_RECT.position.x, RESET_RECT.position.x]
+		BAG_NAV_RECT.position.x, GAME_MONEY_RECT.position.x, RESET_RECT.position.x]
 	for x in xs:
 		draw_line(Vector2(float(x), NAV_BAR_RECT.position.y + 10),
 			Vector2(float(x), NAV_BAR_RECT.end.y - 10), Color("#24252b"), 1.0)
+	var bag_layer := get_node_or_null("BagLayer")
+	var bag_open := bag_layer != null and bag_layer.has_method("is_panel_open") and bool(bag_layer.call("is_panel_open"))
 	_draw_nav_item(BILL_NAV_RECT, "账单 · %d" % bills.size(), bill_open or bill_detail >= 0)
 	_draw_nav_item(SKILL_TREE_BUTTON_RECT, "技能树 [K]", false)
 	_draw_nav_item(SHOP_NAV_RECT, "商店", false)
 	_draw_nav_item(PIGDEX_NAV_RECT, "存钱罐", false)
+	_draw_nav_item(BAG_NAV_RECT, "背包 [I]", bag_open)
 	_draw_nav_item(GAME_MONEY_RECT, "命运金币", false)
 	_draw_nav_item(RESET_RECT, "重新开始", false)
 
@@ -5118,7 +5145,7 @@ func ui_hover_at(p: Vector2) -> bool:
 		return true
 	if (phase == "card" or phase == "finished" or phase == "bankrupt") and CONTINUE_RECT.has_point(p):
 		return true
-	return BILL_NAV_RECT.has_point(p) or SKILL_TREE_BUTTON_RECT.has_point(p) or SHOP_NAV_RECT.has_point(p) or PIGDEX_NAV_RECT.has_point(p) \
+	return BILL_NAV_RECT.has_point(p) or SKILL_TREE_BUTTON_RECT.has_point(p) or SHOP_NAV_RECT.has_point(p) or PIGDEX_NAV_RECT.has_point(p) or BAG_NAV_RECT.has_point(p) \
 		or GAME_MONEY_RECT.has_point(p) or bill_open or bill_detail >= 0 # 点功能按钮或翻账本时手本来就该放下
 
 
