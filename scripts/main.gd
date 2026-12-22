@@ -1872,6 +1872,7 @@ func _process(delta: float) -> void:
 					p.spin_speed = float(p.get("spin_speed", 0.0)) * 0.5
 				else:
 					p.velocity = Vector2.ZERO
+					p.spin_speed = 0.0 # 躺定后停止翻转/自转，保持随机落桌朝向
 					p.flat = minf(1.0, float(p.get("flat", 0.0)) + delta * 14.0)
 		if p.life <= 0.0:
 			particles.remove_at(i)
@@ -3551,8 +3552,8 @@ func spawn_particles(center: Vector2, kind := "", value := 0) -> void:
 			"coin_back": i % 5 == 4, # 每批一枚背面朝上，掉落的币不能全是同一面
 			"ground_y": center.y + 16.0, # 这枚币落回桌面的高度：不设的话币永远停在半空，看着像贴在桌面上方
 			"flat": 0.0, "bounces": 0,
-			"spin": randf_range(-1.2, 1.2) if is_coin else randf_range(0.0, TAU), # 撒币初相覆盖左右两侧倾角的帧
-			"spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(4.0, 9.0)})
+			"spin": randf_range(0.0, TAU) if is_coin else randf_range(0.0, TAU), # 撒币初相随机整圈：翻转面+平面朝向每枚都不同
+			"spin_speed": randf_range(3.0, 7.0) if not is_coin else randf_range(6.0, 11.0)})
 		particles[particles.size() - 1].merge(shard_data)
 
 
@@ -4007,45 +4008,41 @@ const GOLD_COIN_TINT := Color(1.38, 1.08, 0.56) # 乘色超过 1 提亮高光，
 
 func draw_burst_coin(c: Vector2, spin: float, alpha: float, coin_radius := 12.0, variant := "silver", back_face := false, flatness := 0.0) -> void:
 	# flatness：0=空中翻滚，1=贴桌平躺。
-	# 落桌用真 3D 俯角渲染的平躺帧（椭圆币面 + 侧壁厚度），不再把正圆帧压扁成薄片；
-	# 飞行段仍用倾角帧，倒下过程交叉淡入平躺帧，避免突变。
+	# 空中用一整套真 3D 倾角帧做「翻面」：cos 判定正/背面、acos(|cos|) 选倾角（0°正对→75°侧立），
+	# 同时在屏幕平面内自转（turn），所以每枚币任意时刻都有不同朝向，不再是一张正脸贴图被横向压扁。
 	var flat_t := clampf(flatness, 0.0, 1.0)
 	# 金、银共用同一枚 "$" 币模，金色靠染色：乘色会保留银币原有的明暗/浮雕层次
 	var coin_tint := GOLD_COIN_TINT if variant == "gold" else Color.WHITE
-	# 背面朝上时换成背面那一套帧（gold_back）：只把倾角取反的话，翻一百圈玩家看到的仍是同一面
-	var frames: Array = coin_frames.get(variant + "_back" if back_face else variant, [])
-	if frames.is_empty():
-		frames = coin_frames.get(variant, [])
+	var frames: Array = coin_frames.get(variant, [])
+	var back_frames: Array = coin_frames.get(variant + "_back", [])
+	if back_frames.is_empty():
+		back_frames = frames
 	var flat_frames: Array = coin_flat_frames.get(variant, [])
 	var d: float = coin_radius * 2.0 * (256.0 / 223.0) # 贴图 256px 中币径约 223px，按目标屏幕直径换算
+	var turn := spin * 0.62 # 平面内自转角：每枚初相不同，翻滚时朝向一直变化
 	if frames.size() == COIN_TILTS.size() and frames[0] != null:
-		# 空中：倾角帧随 spin 翻滚，α 随 flat_t 淡出
 		if flat_t < 0.999:
-			# 真正的立体感来自两轴旋转：cos 做绕竖轴的横向压扁（转到侧面币身变窄），
-			# sin 选俯仰倾角帧（带侧壁厚度）；再叠轻微屏幕内翻滚与随角度变化的高光。
-			var yaw := cos(spin)
-			var x_scale := maxf(absf(yaw), 0.14)
-			var tilt_deg: float = sin(spin * 0.8) * 68.0
-			if back_face:
-				tilt_deg = -tilt_deg
+			var phase := spin + (PI if back_face else 0.0) # 翻面相位：让「落地面」对应当前翻转起点
+			var cos_p := cos(phase)
+			var sin_p := sin(phase)
+			# 真实翻滚：币面法线与视线夹角在 0°(正对)↔75°(侧立，露出齿边)之间连续变化，
+			# 正/背面由 cos 符号决定；倾角帧自带侧壁厚度，无需再 2D 压扁。
+			var tilt_abs := rad_to_deg(acos(clampf(absf(cos_p), 0.0, 1.0)))
+			var tilt_deg := clampf(tilt_abs, 0.0, 75.0) * (1.0 if sin_p >= 0.0 else -1.0)
 			var idx := clampi(roundi((tilt_deg + 75.0) / 15.0), 0, COIN_TILTS.size() - 1)
-			var glint := 0.80 + 0.24 * absf(cos(spin + 0.4)) # 正面亮、侧边暗
-			glint += 0.10 * pow(maxf(0.0, cos(spin * 2.0 + 1.1)), 6.0) # 一道扫过的高光
-			var roll := sin(spin * 0.55 + 0.3) * 0.26 # 轻微倾斜翻滚，不直上直下翻面
+			var tex: Texture2D = (back_frames if cos_p < 0.0 else frames)[idx]
+			# 光照：正/背面朝镜头最亮，侧立看见齿边时压暗；再叠一道扫过的高光
+			var glint := 0.74 + 0.30 * absf(cos_p)
+			glint += 0.12 * pow(maxf(0.0, cos(phase * 2.0 + 1.1)), 6.0)
 			var col := Color(glint, glint, glint, alpha * (1.0 - flat_t)) * coin_tint
-			if x_scale < 0.5:
-				# 接近侧立：垫一层略宽的暗金边当侧壁厚度，避免币只剩一条透明细线
-				var edge_a := (0.5 - x_scale) / 0.5
-				draw_set_transform(c + Vector2(1.0, 0.0), roll, Vector2(x_scale * 1.12, 1.0))
-				draw_texture_rect(frames[idx], Rect2(-d * 0.5, -d * 0.5, d, d), false,
-					Color(0.22, 0.14, 0.05, alpha * (1.0 - flat_t) * edge_a * 0.55))
-			draw_set_transform(c, roll, Vector2(x_scale, 1.0))
-			draw_texture_rect(frames[idx], Rect2(-d * 0.5, -d * 0.5, d, d), false, col)
-		# 落桌：平躺帧自带厚度，不压扁；α 随 flat_t 淡入
+			draw_set_transform(c, turn, Vector2.ONE)
+			draw_texture_rect(tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, col)
+		# 落桌：平躺帧自带厚度与桌面透视，按各自的 turn 朝向旋转（不再所有币同一个角度），α 随 flat_t 淡入
 		if flat_t > 0.001 and flat_frames.size() == 2 and flat_frames[0] != null:
 			var face_tex: Texture2D = flat_frames[1] if back_face else flat_frames[0]
-			draw_set_transform(c, 0.0, Vector2.ONE)
-			draw_texture_rect(face_tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(coin_tint, alpha * flat_t))
+			var settle := 0.88 + 0.12 * absf(cos(spin)) # 轻微明暗差异，避免每枚币一模一样
+			draw_set_transform(c, turn, Vector2.ONE)
+			draw_texture_rect(face_tex, Rect2(-d * 0.5, -d * 0.5, d, d), false, Color(settle, settle, settle, alpha * flat_t) * coin_tint)
 		draw_set_transform(Vector2.ZERO)
 		return
 	# 回退：无 3D 帧时用原 SubViewport 平面贴图；headless 无渲染视口再退到 2D 手绘币
@@ -5576,9 +5573,6 @@ func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3
 	var count := clampi(requested_count, 1, mini(value, 16))
 	var assigned := 0
 	var silver_index := randi_range(0, count - 1) # 银币落点每轮随机，不再总是最右那枚
-	var rest_tilts := [-0.20, -0.10, 0.0, 0.10, 0.20]
-	rest_tilts.shuffle() # 落地后基本平躺：只留 ±15° 以内的小倾角，靠正反面和落点区分
-	var tilt_i := 0
 	for i in range(count):
 		var portion := int(value / count) if i < count - 1 else value - assigned
 		assigned += portion
@@ -5598,17 +5592,16 @@ func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3
 			"table_spot": table_spot,
 			"to": target, "value": portion, "elapsed": 0.0,
 			"variant": "silver" if i == silver_index else "gold", # 每把里一枚银，位置随机
-			"table_spin": float(rest_tilts[tilt_i % rest_tilts.size()]) + randf_range(-0.03, 0.03), # 落地后平躺，最多 15° 倾角保留一点侧壁厚度
+			"table_spin": randf_range(0.0, TAU), # 落桌朝向随机整圈：每枚币躺下时的方向/正反都不一样
 			"back": randf() < 0.5, # 正反面随机混搭
 			"duration": randf_range(0.94, 1.22),
 			"delay": randf_range(0.0, 0.26), # 弹出先后每轮随机，不再固定 0/1/2 顺序
 			"arc": randf_range(62.0, 132.0),
 			"spin": randf_range(0.0, TAU),
-			"spin_speed": randf_range(13.0, 20.0),
+			"spin_speed": randf_range(11.0, 17.0),
 			"pop_height": randf_range(30.0, 58.0),
 			"return_arc": randf_range(70.0, 115.0)
 		})
-		tilt_i += 1
 
 
 func update_coin_flights(delta: float) -> void:
@@ -5682,6 +5675,8 @@ func draw_coin_flights() -> void:
 				pos = table_spot * (1.0 - eased) * (1.0 - eased) + control * 2.0 * (1.0 - eased) * eased + finish * eased * eased
 				ground = table_spot.lerp(finish, eased) # 影子沿桌面走直线，币身走拱线
 				lift = 2.0 * return_arc * (1.0 - eased) * eased
+				# 离开桌面重新翻滚：起飞前 25% 从平躺姿态平滑翻起，避免角度突跳
+				land_blend = 1.0 - smoothstep(0.0, 0.25, k2)
 		else:
 			# 旧数据兜底：无桌面落点时保持原来的单段弧线
 			var eased := 1.0 - pow(1.0 - t, 2.0)
