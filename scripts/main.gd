@@ -63,6 +63,11 @@ const CHARGE_MAX := 0.55
 const CHARGE_POWER := 0.5 # 满蓄力最终倍率 = 1 + 0.5 = 1.5
 const CHARGE_DAMAGE_AT := 0.75 # 蓄力超过七成才加伤害，避免"轻轻按住"就白拿一血
 const ART_DIR := "res://assets/art/" # AI 生成的西部风素材目录（运行时直接读 PNG，不依赖 import）
+# 自定义鼠标光标：卡通木柄锤（常态银锤头 / 悬停可点按钮时金色高亮锤），
+# 由 tools/gen_cursor.gd 生成；热点是锤头敲击面中心，点击感像拿锤子去敲按钮。
+const CURSOR_NORMAL_ART := "res://assets/art/cursor_hammer.png"
+const CURSOR_HOVER_ART := "res://assets/art/cursor_hammer_hover.png"
+const CURSOR_HOTSPOT := Vector2(5.5, 16.0) # 与 tools/gen_cursor.gd 的 HOT 一致
 const PIG_TEXTURE_FILES := { # 猪种 id → 素材文件名（不含扩展名）；没列到/没生成的种类回退 3D 图元
 	"piggy": "pig_normal",
 	"stripe": "pig_stripe",
@@ -125,6 +130,7 @@ var pigs: Array[Dictionary] = []
 var particles: Array[Dictionary] = []
 var popups: Array[Dictionary] = []
 var cursor_hidden := false # 系统箭头有没有被锤子顶掉（见 sync_cursor）
+var _cursor_default_shape := Input.CURSOR_ARROW # 当前给系统设定的默认光标形态（箭头/手型），避免每帧重复 set
 var seen_types := {} # 已经见过哪些种类的猪（用来决定要不要弹一句说明）
 var tip_queue: Array = [] # 排队待显示的说明，一条一条放，别一次糊三条
 var tip_text := ""
@@ -368,6 +374,11 @@ func _ready() -> void:
 	spotlight_tex = _make_spotlight() # 场景聚光灯遮罩：中央光池透明、四周压暗
 	glow_tex = _make_glow_texture() # 灯泡光晕/光锥共用：比叠圆片平滑得多，没有硬边色带
 	_load_art_textures() # 美术贴图：读不到的键不进字典，绘制处自动回退 3D 图元 / 2D 自绘
+	_setup_custom_cursor() # 自定义锤子鼠标光标：系统箭头/手型都换成主题光标（headless 自动跳过）
+	# 商店/背包/图鉴里的 Button 是 Control 节点：统一设成手型悬停，这样悬停时自动用金色锤光标
+	get_tree().node_added.connect(_on_node_added)
+	for existing_btn in find_children("*", "BaseButton", true, false):
+		_on_node_added(existing_btn)
 	# 开场标题封面：headless 下关掉，否则自动化测试第一下点击会被封面吃掉。
 	# 对话式剧情已移除（原作直接开打），封面点一下就进游戏。
 	intro_open = bool(story.get("intro_enabled", true)) and not DisplayServer.get_name().contains("headless")
@@ -1139,8 +1150,42 @@ func cursor_hide_at(mp: Vector2) -> bool:
 	return hide
 
 
+## 自定义光标：把系统箭头/悬停手型注册成锤子主题光标；headless 或素材缺失时静默跳过
+func _setup_custom_cursor() -> void:
+	if DisplayServer.get_name().contains("headless"):
+		return
+	var normal := _load_png_texture(CURSOR_NORMAL_ART)
+	if normal == null:
+		return
+	Input.set_custom_mouse_cursor(normal, Input.CURSOR_ARROW, CURSOR_HOTSPOT)
+	var hover_tex := _load_png_texture(CURSOR_HOVER_ART)
+	if hover_tex != null:
+		Input.set_custom_mouse_cursor(hover_tex, Input.CURSOR_POINTING_HAND, CURSOR_HOTSPOT) # 悬停按钮 → 金色高亮锤
+	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+	_cursor_default_shape = Input.CURSOR_ARROW
+
+
+func _exit_tree() -> void:
+	# 退出时把自定义光标交还系统：否则光标纹理被 OS 光标缓存抓着，关游戏时控制台会报纹理泄漏
+	if not DisplayServer.get_name().contains("headless"):
+		Input.set_custom_mouse_cursor(null, Input.CURSOR_ARROW)
+		Input.set_custom_mouse_cursor(null, Input.CURSOR_POINTING_HAND)
+
+
+## 面板里的按钮（含运行时动态创建的购买卡片/继续按钮）悬停时切手型，让金色锤光标生效
+func _on_node_added(node: Node) -> void:
+	if node is BaseButton:
+		(node as BaseButton).mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
 func sync_cursor() -> void:
-	var hide := cursor_hide_at(get_global_mouse_position())
+	var mp := get_global_mouse_position()
+	var hide := cursor_hide_at(mp)
+	# 悬停在自绘的顶栏/帮助等可点区域时，把默认形态切到手型 → 使用金色高亮锤光标
+	var want_shape := Input.CURSOR_POINTING_HAND if (not hide and ui_hover_at(mp)) else Input.CURSOR_ARROW
+	if want_shape != _cursor_default_shape:
+		_cursor_default_shape = want_shape
+		Input.set_default_cursor_shape(want_shape)
 	if hide == cursor_hidden:
 		return
 	cursor_hidden = hide
