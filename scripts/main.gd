@@ -5516,8 +5516,7 @@ func set_hammer_hand_model(path: String) -> void:
 	(grip3d if grip3d != null else desk3d).add_child(grip)
 	desk_grip = grip
 	_desk_grip_path = target
-	if target.contains("golden"):
-		Hammer3DScript._tune_golden(grip) # 黄金锤是无贴图白模：给金色材质，避免发灰发黑
+	Hammer3DScript._tune_swapped_hand(grip, target) # 换装手锤统一回默认手外观，锤体保留各自贴图/金色
 	_rebuild_grip_low_table()
 
 
