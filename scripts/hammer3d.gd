@@ -22,35 +22,6 @@ const GOLDEN_METALLIC := 0.3
 const GOLDEN_ROUGHNESS := 0.4
 const GOLDEN_HAND_MAX_Y := 0.12 # 黄金锤是单个白模网格：局部 Y 低于此值的部分是手，保留肤色
 const HAND_SKIN := Color("#e89a73") # 手皮肤色（与默认握锤手一致）
-## 换装手锤统一回默认手：把换装模型的手/柄部分（局部 Y 低于锤头起点）直接裁掉，
-## 只显示新锤自己的锤头；手与柄改用默认 hammer_grip.glb 的 Skin/Wood 网格，全场只出现一只手。
-const SWAP_TOOL_CUT_Y := 0.30
-const SWAP_HAND_SHADER_CODE := """
-shader_type spatial;
-render_mode cull_disabled;
-uniform float cut_y = 0.30;
-uniform vec3 tool_color : source_color = vec3(1.0, 1.0, 1.0);
-uniform sampler2D tool_tex;
-uniform float use_tool_tex = 0.0;
-uniform float tool_metallic = 0.0;
-uniform float tool_roughness = 0.62;
-varying vec3 local_pos;
-void vertex() {
-	local_pos = VERTEX;
-}
-void fragment() {
-	if (local_pos.y < cut_y) {
-		discard;
-	}
-	vec3 tcol = tool_color;
-	if (use_tool_tex > 0.5) {
-		tcol *= texture(tool_tex, UV).rgb;
-	}
-	ALBEDO = tcol;
-	METALLIC = tool_metallic;
-	ROUGHNESS = tool_roughness;
-}
-"""
 ## 黄金锤按压染：锤体金色、握锤的手保留肤色，用料表面的局部 Y 分界，避免整只手被染成金色
 const GOLDEN_SHADER_CODE := """
 shader_type spatial;
@@ -224,7 +195,8 @@ func _build_grip_asset(path := GRIP_ASSET) -> void:
 	_holder.add_child(grip)
 	_grip_model = grip
 	_grip_path = path
-	_tune_swapped_hand(grip, path)
+	if path.contains("golden"):
+		_tune_golden(grip)
 
 
 ## 切换手持锤模型：path 传空字符串则恢复默认握锤资产
@@ -257,107 +229,6 @@ static func _tune_golden(root: Node) -> void:
 			continue
 		for i in mi.mesh.get_surface_count():
 			mi.set_surface_override_material(i, mat)
-
-
-static var _default_hand_mesh: ArrayMesh # 默认 Skin（手）
-static var _default_handle_mesh: ArrayMesh # 默认 Wood（柄）
-static var _white_tex: ImageTexture
-
-static func _white_texture() -> ImageTexture:
-	if _white_tex != null:
-		return _white_tex
-	var img := Image.create(1, 1, false, Image.FORMAT_RGBA8)
-	img.fill(Color.WHITE)
-	_white_tex = ImageTexture.create_from_image(img)
-	return _white_tex
-
-static func _extract_default_surface(surface: int) -> ArrayMesh:
-	var sc := load(GRIP_ASSET) as PackedScene
-	if sc == null:
-		return null
-	var root := sc.instantiate()
-	var result: ArrayMesh = null
-	for node in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		if mi.mesh == null or mi.mesh.get_surface_count() <= surface:
-			continue
-		var am := ArrayMesh.new()
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mi.mesh.surface_get_arrays(surface))
-		var m := mi.mesh.surface_get_material(surface)
-		if m != null:
-			am.surface_set_material(0, m)
-		result = am
-		break
-	root.free()
-	return result
-
-static func _default_hand_resource() -> ArrayMesh:
-	if _default_hand_mesh == null:
-		_default_hand_mesh = _extract_default_surface(2)
-	return _default_hand_mesh
-
-static func _default_handle_resource() -> ArrayMesh:
-	if _default_handle_mesh == null:
-		_default_handle_mesh = _extract_default_surface(1)
-	return _default_handle_mesh
-
-
-## 换装手锤统一回默认手：裁掉换装模型自身的手/柄，只保留新锤头；
-## 手与柄用默认 hammer_grip.glb 的 Skin/Wood 网格，避免两只手重叠。
-static func _tune_swapped_hand(root: Node, path: String) -> void:
-	if path == GRIP_ASSET or path == "":
-		return # 默认握锤资产自带完整手+锤，不需要裁切或补件
-	var is_golden := path.contains("golden")
-	var sh := Shader.new()
-	sh.code = SWAP_HAND_SHADER_CODE
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	mat.set_shader_parameter("cut_y", SWAP_TOOL_CUT_Y)
-	mat.set_shader_parameter("tool_tex", _white_texture())
-	var tool_tex: Texture2D = null
-	for node in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		if mi.mesh == null:
-			continue
-		for i in mi.mesh.get_surface_count():
-			var src := mi.mesh.surface_get_material(i)
-			if src is StandardMaterial3D and (src as StandardMaterial3D).albedo_texture != null:
-				tool_tex = (src as StandardMaterial3D).albedo_texture
-				break
-	if tool_tex != null:
-		mat.set_shader_parameter("tool_tex", tool_tex)
-		mat.set_shader_parameter("use_tool_tex", 1.0)
-		mat.set_shader_parameter("tool_color", Color.WHITE)
-		mat.set_shader_parameter("tool_roughness", 0.62)
-	else:
-		mat.set_shader_parameter("use_tool_tex", 0.0)
-		mat.set_shader_parameter("tool_color", GOLDEN_ALBEDO if is_golden else Color.WHITE)
-		mat.set_shader_parameter("tool_metallic", GOLDEN_METALLIC if is_golden else 0.0)
-		mat.set_shader_parameter("tool_roughness", GOLDEN_ROUGHNESS if is_golden else 0.62)
-	for node in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		if mi.mesh == null:
-			continue
-		for i in mi.mesh.get_surface_count():
-			mi.set_surface_override_material(i, mat)
-	var handle_mesh := _default_handle_resource()
-	if handle_mesh != null:
-		var handle := MeshInstance3D.new()
-		handle.name = "DefaultHandlePart"
-		handle.mesh = handle_mesh
-		if is_golden:
-			var gold := StandardMaterial3D.new()
-			gold.albedo_color = GOLDEN_ALBEDO
-			gold.metallic = GOLDEN_METALLIC
-			gold.roughness = GOLDEN_ROUGHNESS
-			handle.material_override = gold
-		root.add_child(handle)
-	var hand_mesh := _default_hand_resource()
-	if hand_mesh != null:
-		var hand := MeshInstance3D.new()
-		hand.name = "DefaultHandPart"
-		hand.mesh = hand_mesh
-		root.add_child(hand)
 
 var _holder: Node3D
 
