@@ -25,6 +25,15 @@ const GOALS = {
 	"berserker": [15, 30, 50], "hunter": [10, 25, 50, 100], "broker": [1, 2, 3, 5],
 	"collector": [1, 3, 5], "steadiness": [2, 4, 6], "artisan": [4, 8, 12]
 }
+## 卡片落在技能树的哪条分支：0 体力 / 1 幸运 / 2 锤子 / 3 财富 / 4 技巧。
+## HUD 的「本局构筑」五条进度靠它决定选卡之后哪一条亮起来。
+const BRANCH_OF = {
+	"light": 0, "stamina": 0, "insurance": 0, "frugal": 0, "steadiness": 0,
+	"lucky": 1,
+	"damage": 2, "reach": 2, "heavy": 2, "long_handle": 2, "chain": 2, "berserker": 2,
+	"greed": 3, "devil": 3, "tax": 3, "hunter": 3, "broker": 3, "loan": 3, "collector": 3, "scrap": 3,
+	"swift": 4, "overdrive": 4, "focus": 4, "spurs": 4, "artisan": 4
+}
 var scrap_breaks := 0
 var insurance_misses := 0
 var focus_armed := false
@@ -38,6 +47,8 @@ var rage := 0.0
 var lucky_lock := 0.0
 var effects: Array[Dictionary] = []
 var final_paid: Dictionary = {}
+var base_cards: Dictionary = {} # 伤害/轻柄这类基础卡不在 DEFINITIONS 里，构筑面板单独记一份
+var branch_flash: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0]
 
 
 func reset() -> void:
@@ -48,12 +59,15 @@ func reset() -> void:
 	levels.clear()
 	counts.clear()
 	final_paid.clear()
+	base_cards.clear()
 	effective_hits = 0
 	crit_streak = 0
 	tax_timer = 0.0
 	rage = 0.0
 	lucky_lock = 0.0
 	effects.clear()
+	for i in range(branch_flash.size()):
+		branch_flash[i] = 0.0
 
 
 func level(id: String) -> int:
@@ -112,6 +126,24 @@ func acquire(id: String, game) -> void:
 		game.score += 45
 	if GOALS.has(id):
 		counts[id] = 0
+
+
+## 每次选卡都记一笔：点亮对应分支的构筑条；基础卡不进 DEFINITIONS，但要能在 C 面板里看到。
+func note_pick(card: Dictionary) -> void:
+	var id := String(card.get("id", ""))
+	var branch := int(BRANCH_OF.get(id, -1))
+	if branch >= 0 and branch < branch_flash.size():
+		branch_flash[branch] = 1.0
+	if DEFINITIONS.has(id):
+		return
+	if base_cards.has(id):
+		base_cards[id]["count"] = int(base_cards[id]["count"]) + 1
+	else:
+		base_cards[id] = {
+			"name": String(card.get("name", id)),
+			"desc": String(card.get("desc", "")),
+			"count": 1
+		}
 
 
 func cost(game) -> float:
@@ -268,6 +300,8 @@ func progress(id: String, game) -> void:
 func tick(delta: float, game) -> void:
 	rage = maxf(0.0, rage - delta)
 	lucky_lock = maxf(0.0, lucky_lock - delta)
+	for i in range(branch_flash.size()):
+		branch_flash[i] = maxf(0.0, branch_flash[i] - delta)
 	for e in effects:
 		e.life -= delta
 	effects = effects.filter(func(e): return e.life > 0.0)
@@ -343,11 +377,9 @@ func draw_status(game) -> void:
 		return
 	game.draw_rect(Rect2(0, 0, 1280, 800), Color(0.02, 0.02, 0.02, 0.90))
 	game.text_at("本局构筑 · 已暂停 · C 返回", Vector2(180, 110), 26)
-	var row := 0
+	var entries: Array[Dictionary] = []
 	for id in levels:
 		var d: Array = DEFINITIONS[id]
-		var column_x := 150 + (row % 2) * 495
-		var row_y := int(row / 2.0) * 62
 		var label := String(d[0]) + " Lv." + str(level(id))
 		if GOALS.has(id):
 			var goals: Array = GOALS[id]
@@ -357,8 +389,19 @@ func draw_status(game) -> void:
 				+ "/"
 				+ str(goals[mini(level(id) - 1, goals.size() - 1)])
 			)
-		game.text_at(label, Vector2(column_x, 160 + row_y), 19, Color("#ffd166"))
-		game.text_at(String(d[2][level(id) - 1]), Vector2(column_x, 183 + row_y), 15)
-		row += 1
-	if row == 0:
+		entries.append({"label": label, "desc": String(d[2][level(id) - 1])})
+	for id in base_cards:
+		var card: Dictionary = base_cards[id]
+		var count := int(card["count"])
+		var tag := "" if count <= 1 else " ×" + str(count)
+		entries.append({"label": String(card["name"]) + tag, "desc": String(card["desc"])})
+	var rows := ceili(entries.size() / 2.0)
+	var row_h := clampf(520.0 / float(maxi(1, rows)), 40.0, 62.0)
+	for i in range(entries.size()):
+		var entry: Dictionary = entries[i]
+		var column_x := 150 + (i % 2) * 495
+		var row_y := int(i / 2.0) * row_h
+		game.text_at(String(entry.label), Vector2(column_x, 160 + row_y), 19, Color("#ffd166"))
+		game.text_at(String(entry.desc), Vector2(column_x, 183 + row_y), 15)
+	if entries.is_empty():
 		game.text_at("尚未获得成长卡", Vector2(180, 170), 20)

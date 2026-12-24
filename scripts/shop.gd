@@ -157,10 +157,12 @@ func try_open_shop() -> void:
 	ui_age = 0.0
 	if shop_open:
 		shop_open = false
+		Sound.play("click")
 	else:
 		shop_open = true
 		backpack_open = false
 		shop_tab = 0 # 打开商店默认进入锤子区
+		Sound.play("page", 1.25, 0.6)
 	queue_redraw()
 
 
@@ -168,21 +170,27 @@ func try_open_backpack() -> void:
 	ui_age = 0.0
 	if backpack_open:
 		backpack_open = false
+		Sound.play("click")
 	else:
 		backpack_open = true
 		shop_open = false
+		Sound.play("page", 1.25, 0.6)
 	queue_redraw()
 
 
 func close_all() -> void:
+	var was_open: bool = shop_open or backpack_open
 	shop_open = false
 	backpack_open = false
+	if was_open:
+		Sound.play("click")
 	queue_redraw()
 
 
 func _set_tab(tab: int) -> void:
 	ui_age = 0.0
 	shop_tab = clampi(tab, 0, 2)
+	Sound.play("click")
 	queue_redraw()
 
 
@@ -255,12 +263,14 @@ func _make_skill(id: String) -> Dictionary:
 
 
 func try_activate_skill(slot: int) -> void:
+	Sound.play("click", 0.95, 0.6) # 按快捷栏至少先有一声按键响
 	if slot < 0 or slot >= quickbar.size():
 		return
 	var item = quickbar[slot]
 	if item == null or not (item is Dictionary):
 		return
 	if float(item.get("cd", 0.0)) > 0.0:
+		Sound.play("deny") # 冷却中：否定音
 		return
 	var id := String(item.get("id", ""))
 	var def: Dictionary = data.get("skills", {}).get(id, {})
@@ -300,6 +310,7 @@ func buy_hammer(index: int) -> void:
 	var price: int = int(data.get("hammer_price", 220))
 	if main.score < price:
 		_notice("金币不足")
+		Sound.play("deny")
 		return
 	main.score -= price
 	current_hammer_id = String(hammer_stock[index])
@@ -321,18 +332,20 @@ func buy_pig_type(id: String) -> void:
 	var pig_name := String(definition.get("label", "小猪"))
 	if main.unlocked_pig_ids.has(id):
 		_notice("「" + pig_name + "」已解锁，会在猪群刷新时出现")
+		Sound.play("click", 0.95, 0.6)
 		return
 	var price := int(definition.get("unlock_price", 100))
 	if main.score < price:
 		_notice("解锁「" + pig_name + "」需要 ¥" + str(price))
+		Sound.play("deny")
 		return
 	main.score -= price
 	main.unlocked_pig_ids.append(id)
-	_notice("已解锁「" + pig_name + "」！获得一张升级卡")
+	_notice("已解锁「" + pig_name + "」！之后会加入猪群")
 	Sound.play("cash")
+	# 解锁猪只改变可用猪种，不直接发卡。三选一强化留给还清账单后的奖励节点。
 	shop_open = false
 	main.sync_cursor()
-	main.open_card()
 	main.queue_redraw()
 	queue_redraw()
 
@@ -346,9 +359,11 @@ func buy_skill(index: int) -> void:
 	var capacity: int = int(data.get("backpack_capacity", 3))
 	if main.score < price:
 		_notice("金币不足")
+		Sound.play("deny")
 		return
 	if backpack.size() >= capacity:
 		_notice("背包已满，无法购买该技能道具")
+		Sound.play("deny")
 		return
 	var sid := String(skill_stock[index])
 	main.score -= price
@@ -364,7 +379,9 @@ func buy_box() -> void:
 	var price: int = int(data.get("box_price", 200))
 	if main.score < price:
 		_notice("金币不足")
+		Sound.play("deny")
 		return
+	Sound.play("click") # 买盲盒按下：开出什么由 _roll_box 再播
 	main.score -= price
 	_roll_box() # 盲盒购买后立即补位（box_stock 保持 true，可继续购买）
 	queue_redraw()
@@ -389,6 +406,7 @@ func _roll_box() -> void:
 			var capacity: int = int(data.get("backpack_capacity", 3))
 			if backpack.size() >= capacity:
 				_notice("盲盒开出技能，但背包已满，奖励作废")
+				Sound.play("deny")
 			else:
 				var sp: Array = data.get("skill_pool", [])
 				if not sp.is_empty():
@@ -428,10 +446,12 @@ func _weighted_pick(pool: Array) -> int:
 
 func move_item(from_kind: String, from_idx: int, to_kind: String, to_idx: int) -> void:
 	if from_kind == to_kind:
+		Sound.play("click", 0.85, 0.3)
 		return
 	var capacity: int = int(data.get("backpack_capacity", 3))
 	if from_kind == "backpack":
 		if from_idx < 0 or from_idx >= backpack.size():
+			Sound.play("click", 0.85, 0.3)
 			return
 		var item = backpack[from_idx]
 		var displaced = quickbar[to_idx]
@@ -442,12 +462,15 @@ func move_item(from_kind: String, from_idx: int, to_kind: String, to_idx: int) -
 	else:
 		var item = quickbar[from_idx]
 		if item == null:
+			Sound.play("click", 0.85, 0.3)
 			return
 		if backpack.size() >= capacity:
 			_notice("背包已满")
+			Sound.play("deny")
 			return
 		backpack.insert(mini(to_idx, backpack.size()), item)
 		quickbar[from_idx] = null
+	Sound.play("page", 1.1, 0.5) # 放进/换位：一记纸页摩擦
 	queue_redraw()
 
 
@@ -503,10 +526,13 @@ func _on_release(point: Vector2) -> void:
 			var slot := _slot_at(point)
 			if slot != null:
 				move_item(drag_kind, drag_idx, String(slot["kind"]), int(slot["idx"]))
+			else:
+				Sound.play("click", 0.85, 0.3)
 			dragging = false
 			drag_kind = ""
 			drag_idx = -1
 			return
+	Sound.play("click", 0.85, 0.3) # 点在面板空白处：轻响，别让点击静音
 
 
 func _buy_cell(index: int) -> void:

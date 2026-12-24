@@ -32,14 +32,15 @@ const RESET_RECT := Rect2(1188, 23, 74, 46)
 const DAY_END_SHOP_RECT := Rect2(360, 634, 170, 48)
 const DAY_END_PAY_RECT := Rect2(546, 634, 188, 48) # 底部中间「还账单」：休息前依次弹出未还账单警示
 const DAY_END_NEXT_RECT := Rect2(750, 634, 190, 48)
-## —— 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满往右开新摞 ——
+## —— 桌边钱堆：真实硬币，1 枚 = ¥1，50 枚一摞，摞满往右开新摞 ——
 const PILE_ORIGIN := Vector2(232.0, 205.0) # 第一摞硬币的落位（桌面远端左起，靠桌后沿摆，避开锤子挥动区）
 const PILE_STACK_GAP := 33.0 # 摞与摞的横向间距（略大于币径，摞之间留一条缝）
 const PILE_COIN_RADIUS := 15.0
-const PILE_LAYER_STEP := 3.0 # 同一摞里相邻两枚的抬升（只露出一条侧壁）
-const PILE_COINS_PER_STACK := 20
-const PILE_MAX_STACKS := 14 # 一排最多摆几摞：右端停在收音机左边（超出后钱堆摆满，¥ 数字照常显示真实余额）
-const PILE_MAX_COINS := PILE_MAX_STACKS * PILE_COINS_PER_STACK
+const PILE_LAYER_STEP := 1.7 # 一摞 50 枚时的层距（只露出一条侧壁）；再高会自动压缩，让顶边停在顶部 HUD 下方
+const PILE_COINS_PER_STACK := 50
+const PILE_MAX_STACKS := 24 # 一排最多摆几摞：右端到 x≈991，铺满桌面后沿又避开右侧道具
+const PILE_MAX_LAYERS := 150 # 一排放满后不再开新排，多出来的硬币继续往上摞；单摞最多 150 枚
+const PILE_MAX_COINS := PILE_MAX_STACKS * PILE_MAX_LAYERS # ¥3600
 const PILE_FILL_RATE := 26.0 # 钱堆逐枚追平余额的速度（枚/秒）：再快就看不清"一枚一枚摞上去"
 const COLLECT_BOARD_RECT := Rect2(446, 152, 130, 70) # 催收预警牌：挂在体力牌和日历牌之间。只报信不可点 —— 躲债只由条件触发
 const PIG_BOUNDS := Rect2(270, 320, 740, 310) # 小猪在赌桌上的活动范围；同时决定 3D 桌板大小。
@@ -257,6 +258,12 @@ const SaloonCards = preload("res://scripts/saloon_cards.gd")
 var card_ui = SaloonCards.new()
 var card_pop := 0.0 # 卡片弹出动画的计时（0 → 0.16 秒内放大到位）
 var card_flip_sfx := 0 # 三张奖励牌依次翻面：已播到第几张的翻牌声（弹出过程里逐张响）
+## 本局构筑条：卡片加成分到技能树的五条分支上，常驻在体力牌正下方。
+const BUILD_BRANCH_NAMES := ["体力", "幸运", "锤子", "财富", "技巧"]
+const BUILD_BRANCH_COLORS := [
+	Color("#79b98e"), Color("#e5bc63"), Color("#d78b68"), Color("#73afc9"), Color("#b49adb")
+]
+var build_bars: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0] # 五条进度条的显示值，平滑追赶真实比例
 var challenge_streak := 0
 var bill_amount := 30
 var bill_time := 10.0
@@ -1842,6 +1849,8 @@ func reset_game() -> void:
 	if wheel != null:
 		wheel.reset_run() # 新局：机会/连击/三个 buff 计时全部清零（多余的金猪视口上面已随 pig3d 裁掉）
 	build.reset() # 新局：本局构筑卡全部清空
+	for i in range(build_bars.size()):
+		build_bars[i] = 0.0
 	if shop != null:
 		shop.reset_run() # 新局：已买锤子/技能/快捷栏全部清回初始（商店是局内资源）
 	var shop_layer := get_node_or_null("ShopLayer")
@@ -2007,6 +2016,10 @@ func _process(delta: float) -> void:
 		wheel.tick(delta) # 转盘层：余额跨线送机会、buff 独立倒计时、金猪压扁/到期
 	if phase == "playing":
 		build.tick(delta, self) # 卡片2.0：狂暴/幸运锁/贪婪税计时、闪电特效寿命
+	# 本局构筑条：五条分支平滑追到当前数值；选卡那一下的闪白由 build.tick 衰减
+	var build_targets: Array[Dictionary] = build_branch_values()
+	for i in range(build_bars.size()):
+		build_bars[i] = move_toward(build_bars[i], float(build_targets[i]["ratio"]), delta * 1.8)
 	combo_timer = maxf(0.0, combo_timer - delta)
 	if combo_timer <= 0.0:
 		combo_count = 0
@@ -3286,6 +3299,11 @@ func make_card_offers() -> Array[Dictionary]:
 		{"id":"lucky", "name":"幸运马蹄铁", "desc":"本局暴击率 +3%", "icon":"✦", "color":"#f4ce62"},
 		{"id":"stamina", "name":"体力强化", "desc":"本局体力上限 +12，恢复 12 点体力", "icon":"♥", "color":"#f472b6"}
 	]
+	# 基础池里的重锤/幸运和卡片2.0重名：统一交给 build 出带等级的版本，避免两张同名不同规则的卡
+	for i in range(pool.size() - 1, -1, -1):
+		if String(pool[i].id) in ["heavy", "lucky"]:
+			pool.remove_at(i)
+	pool = build.prepare_pool(pool) # 卡片2.0：混入进化/代价/任务卡，已持有或满级的不再重复出
 	var offers: Array[Dictionary] = []
 	while offers.size() < 3 and not pool.is_empty():
 		var idx := randi() % pool.size()
@@ -3397,6 +3415,7 @@ func apply_card(choice := -1) -> void:
 				Sound.play("cash")
 			"miser":
 				pay_greed_per_pay += 0.05
+		build.note_pick(offer) # 本局构筑条：点亮这张卡所属分支，基础卡也记进 C 面板
 		popups.append({"position": Vector2(640, 420), "life": 1.5, "text": String(offer.name) + " 已生效"})
 		card_offers.clear()
 		_return_from_card()
@@ -4166,7 +4185,7 @@ func draw_gamble_stake_stack(c: Vector2) -> void:
 	for col in range(3):
 		var count := maxi(1, layers - (1 if col != 1 else 0))
 		var base := stake_center + Vector2(float(col - 1) * 52.0, 0.0)
-		draw_coin_shadow(base, 23.0, 0.0)
+		draw_coin_pile_shadow(base, 23.0, float(count) * 4.0)
 		for layer in range(count):
 			draw_balance_coin(base - Vector2(0, float(layer) * 4.0), 23.0, layer == count - 1)
 
@@ -5148,13 +5167,15 @@ func _draw() -> void:
 		draw_texture_rect(glow_tex, Rect2(640 - 560, 400 - 430, 1120, 860), false,
 			Color(1.0, 0.84, 0.56, 0.28 * bulb_brightness())) # 暖光池扩大提亮：桌面中央层次更清楚
 	draw_stamina_plate(Rect2(18, 18, 214, 56), stamina_max, bar_color)
+	# 五条构筑条横排进体力牌和导航条之间的顶部空档，把左侧整列让回桌面/钱堆
+	draw_run_build_plate(Rect2(240, 18, 368, 56))
 	draw_shop_button() # 技能树/商店/存钱罐/GAME FOR MONEY/重新开始 五项统一导航条
 	if Sound.muted:
-		text_at("已静音 · M 恢复", Vector2(975, 103), 16, Color("#b59a7c"))
+		text_at("已静音 · M 恢复", Vector2(1090, 754), 14, Color("#b59a7c"))
 	elif Sound.music_on:
-		text_at("♪ 房间音乐 · J 关", Vector2(975, 124), 16, Color("#8a7a66"))
+		text_at("♪ 房间音乐 · J 关", Vector2(1090, 754), 14, Color("#8a7a66"))
 	if double_timer > 0.0:
-		text_at("双倍中 ×2 剩 " + ("%.0f" % double_timer) + "s", Vector2(975, 103), 20, Color("#a4d007"))
+		text_at("双倍中 ×2 剩 " + ("%.0f" % double_timer) + "s", Vector2(1060, 730), 16, Color("#a4d007"))
 	panel(Rect2(0, 664, 1280, 136), Color(0.06, 0.09, 0.09, 0.24), 0) # 3D 桌面是暖色，底部说明要压一条暗底才看得清
 	if phase == "playing":
 		draw_gamble_hint() # 赌徒心理的实时诱导，放在底部信息栏第一行
@@ -5491,6 +5512,22 @@ func _hammer_contact_clearance(point: Vector2) -> float:
 	return 0.02 + 1.48 * pig_size() / 2.9 / 90.0 * pig_scale(target.type)
 
 
+## 手+锤是独立透明视口，和 3D 猪没有深度交互。锤头压着的猪由 _hammer_contact_clearance 抬高，
+## 但拳头在锤头下方约 110px，压到别的猪身上时没人抬它 —— 整只手就从猪身里穿过去了。
+## 所以额外检查拳头落点：只要有猪在拳头底下，就把整只手一起抬到那猪头顶之上。
+func _hand_clearance(anchor: Vector2, angle: float, k: float, lift: float) -> float:
+	var result := _hammer_contact_clearance(anchor)
+	var face := anchor + Vector2(42.0 * lift * lift, -clampf(anchor.y - 58.0, 60.0, 165.0) * lift)
+	var fist := face + Vector2(0.041, 0.238).rotated(angle) * 380.0 * k
+	for pig in pigs:
+		if pig.hp <= 0:
+			continue
+		if hit_offset(fist, pig) > 1.15:
+			continue
+		result = maxf(result, 0.02 + 1.48 * pig_size() / 2.9 / 90.0 * pig_scale(pig.type))
+	return result
+
+
 ## 背包切换锤子：替换桌面 3D 模式实际驱动的手+锤模型（desk_grip）。
 ## hammer3d.set_hand_model 只换独立光标视口，桌面模式走这里；path 传空恢复默认铁锤。
 func set_hammer_hand_model(path: String) -> void:
@@ -5613,7 +5650,7 @@ func draw_hammer() -> void:
 			_grip_cam.global_transform = desk3d._cam.global_transform
 			_grip_cam.fov = desk3d._cam.fov
 			_grip_cam.force_update_transform()
-		var clearance := _hammer_contact_clearance(anchor)
+		var clearance := _hand_clearance(anchor, angle, k, lift)
 		var scl := 0.85 if over else 1.24
 		var contact := Basis(Vector3.UP, Vector3.FORWARD, Vector3.LEFT)
 		var pose := Basis(Vector3.UP, -angle) * Basis(Vector3.RIGHT, deg_to_rad(elevation)) * contact
@@ -5869,37 +5906,76 @@ func balance_coin_total(balance: float) -> int:
 	return clampi(int(floor(balance)), 0, PILE_MAX_COINS)
 
 
-func coin_slot_pos(index: int) -> Vector2:
-	# 第 index 枚硬币的落位：PILE_COINS_PER_STACK 枚一摞，摞满后从左往右开新摞。
-	var stack := index / PILE_COINS_PER_STACK
-	var layer := index % PILE_COINS_PER_STACK
-	return PILE_ORIGIN + Vector2(float(stack) * PILE_STACK_GAP, -float(layer) * PILE_LAYER_STEP)
+## 第 index 枚硬币落在第几摞、第几层：先从左往右把 24 摞各摞到 50 枚；
+## 一排放满后不再开新排，余下的硬币轮流往上加，整排一起长高。
+func pile_stack_of(index: int) -> Vector2i:
+	var row_coins := PILE_COINS_PER_STACK * PILE_MAX_STACKS
+	if index < row_coins:
+		return Vector2i(index / PILE_COINS_PER_STACK, index % PILE_COINS_PER_STACK)
+	var extra := index - row_coins
+	return Vector2i(extra % PILE_MAX_STACKS, PILE_COINS_PER_STACK + extra / PILE_MAX_STACKS)
+
+
+## 最高一摞的层数：决定层距压缩到多少，保证摞顶不顶进顶部 HUD。
+func pile_tallest_layers(total: int) -> int:
+	var layers := PILE_COINS_PER_STACK
+	if total > PILE_COINS_PER_STACK * PILE_MAX_STACKS:
+		layers += ceili(float(total - PILE_COINS_PER_STACK * PILE_MAX_STACKS) / float(PILE_MAX_STACKS))
+	return mini(layers, PILE_MAX_LAYERS)
+
+
+## 层距：50 枚以内保持 1.7px；继续往上摞时压缩层距，最高一摞的顶边固定停在 y≈104。
+func pile_layer_step(total: int) -> float:
+	return clampf(86.0 / float(maxi(1, pile_tallest_layers(total) - 1)), 0.58, PILE_LAYER_STEP)
+
+
+func coin_slot_pos(index: int, total: int = 0) -> Vector2:
+	var slot := pile_stack_of(index)
+	return PILE_ORIGIN + Vector2(float(slot.x) * PILE_STACK_GAP, -float(slot.y) * pile_layer_step(total))
 
 
 func draw_table_money_stack() -> void:
-	# 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满从左往右开新摞。
+	# 桌边钱堆：真实硬币，1 枚 = ¥1，50 枚一摞、一排 24 摞；一排满了继续向上摞。
 	# 逐枚绘制 pile_coins_shown（它以 PILE_FILL_RATE 追平余额），所以砸猪时能看见硬币一枚一枚摞上去。
 	var shown := int(pile_coins_shown)
+	var step := pile_layer_step(shown)
 	if shown > 0:
-		var stacks := (shown + PILE_COINS_PER_STACK - 1) / PILE_COINS_PER_STACK
+		var stacks := mini(
+			PILE_MAX_STACKS,
+			ceili(float(mini(shown, PILE_COINS_PER_STACK * PILE_MAX_STACKS)) / float(PILE_COINS_PER_STACK))
+		)
 		for stack in range(stacks):
-			var count := mini(PILE_COINS_PER_STACK, shown - stack * PILE_COINS_PER_STACK)
-			var base := coin_slot_pos(stack * PILE_COINS_PER_STACK)
-			# 贴桌阴影：整摞压在桌面上的一圈暗影，硬币才像落在桌上而不是浮着
-			draw_set_transform(base + Vector2(0.0, 3.0), 0.0, Vector2(1.0, 0.44))
-			draw_circle(Vector2.ZERO, PILE_COIN_RADIUS * 1.2, Color(0.05, 0.035, 0.02, 0.42))
-			draw_set_transform(Vector2.ZERO)
-			for layer in range(count):
-				var index := stack * PILE_COINS_PER_STACK + layer
-				var is_top := index == shown - 1
-				# 钱堆金银相间：每三枚夹一枚银币，一眼能看出两种钱
-				var coin_variant := "silver" if index % 3 == 1 else "gold"
-				var radius := PILE_COIN_RADIUS + (coin_land_pulse * 1.6 if is_top else 0.0)
-				draw_balance_coin(coin_slot_pos(index), radius, is_top, coin_variant)
-	# ¥ 数字跟着最右那摞走，高度固定在"满摞顶端"上方：只在开新摞时跳一次，不随每枚硬币抖
-	var last_stack := maxi(0, (shown - 1) / PILE_COINS_PER_STACK)
-	var label_x := PILE_ORIGIN.x + float(last_stack) * PILE_STACK_GAP
-	var label_y := PILE_ORIGIN.y - float(PILE_COINS_PER_STACK - 1) * PILE_LAYER_STEP - PILE_COIN_RADIUS - 14.0
+			# 贴桌阴影：往右下拖出的投影 + 底缘接触暗弧，整摞硬币像压在 3D 桌面上而不是浮着
+			var base := PILE_ORIGIN + Vector2(float(stack) * PILE_STACK_GAP, 0.0)
+			var layers := clampi(shown - stack * PILE_COINS_PER_STACK, 1, PILE_COINS_PER_STACK)
+			draw_coin_pile_shadow(base, PILE_COIN_RADIUS, float(layers - 1) * step)
+		for index in range(shown):
+			var slot := pile_stack_of(index)
+			var is_top := index == shown - 1
+			# 钱堆金银相间：每三枚夹一枚银币，一眼能看出两种钱
+			var coin_variant := "silver" if index % 3 == 1 else "gold"
+			var radius := PILE_COIN_RADIUS + (coin_land_pulse * 1.6 if is_top else 0.0)
+			var pos := PILE_ORIGIN + Vector2(
+				float(slot.x) * PILE_STACK_GAP,
+				-float(slot.y) * step
+			)
+			draw_balance_coin(pos, radius, is_top, coin_variant)
+	# ¥ 数字：没铺满时贴着最新一摞的实际高度；铺满后固定在最右一摞上方
+	var label_x := PILE_ORIGIN.x
+	var label_layers := 0
+	if shown <= PILE_COINS_PER_STACK * PILE_MAX_STACKS:
+		var last_stack := maxi(0, (shown - 1) / PILE_COINS_PER_STACK)
+		label_x = PILE_ORIGIN.x + float(last_stack) * PILE_STACK_GAP
+		label_layers = clampi(shown - last_stack * PILE_COINS_PER_STACK, 0, PILE_COINS_PER_STACK)
+	else:
+		label_x = PILE_ORIGIN.x + float(PILE_MAX_STACKS - 1) * PILE_STACK_GAP
+		label_layers = pile_tallest_layers(shown)
+	var label_y := (
+		PILE_ORIGIN.y
+		- float(maxi(0, label_layers - 1)) * step
+		- PILE_COIN_RADIUS
+		- 14.0
+	)
 	text_fit_center("¥" + str(score), label_x, label_y, 18, 100.0, Color("#ffe092"))
 
 
@@ -5949,7 +6025,7 @@ func spawn_balance_coin_flight(origin: Vector2, value: int, requested_count := 3
 		var portion := int(value / count) if i < count - 1 else value - assigned
 		assigned += portion
 		var slot := mini(displayed_total + pending_count + i, maxi(0, target_total - 1))
-		var target := coin_slot_pos(maxi(0, slot))
+		var target := coin_slot_pos(maxi(0, slot), target_total)
 		# 桌面落点：绕猪一圈径向散开（而不是排成整齐的横排），每枚角度/距离/先后都随机，
 		# 看起来像金币从碎掉的罐子里向四周崩出来再落桌。
 		var base_ang := randf() * TAU
@@ -6109,6 +6185,26 @@ func draw_coin_shadow(ground: Vector2, coin_radius: float, lift: float, alpha_sc
 	draw_set_transform(Vector2.ZERO)
 
 
+## 硬币摞的落桌阴影：按桌面台灯方向（左上照、右下投影）拖出柔影，
+## 再在币柱底缘压一圈最深的接触暗弧，让整摞硬币像实实在在坐在 3D 桌面上。
+## ground = 最底一枚硬币的中心，height = 币柱高度（越高投影拖得越长）。
+func draw_coin_pile_shadow(ground: Vector2, radius: float, height: float) -> void:
+	var stretch := clampf(height / 90.0, 0.0, 1.0)
+	var rx := radius * (1.42 + stretch * 0.38)
+	var ry := radius * (0.58 + stretch * 0.20)
+	var dir := Vector2(6.0 + stretch * 11.0, 8.0 + stretch * 8.0)
+	var shadow_center := ground + dir * 0.62
+	draw_set_transform(shadow_center, 0.0, Vector2(1.0, ry / rx))
+	draw_circle(Vector2.ZERO, rx * 1.26, Color(0.03, 0.02, 0.012, 0.16))
+	draw_circle(Vector2.ZERO, rx * 0.96, Color(0.025, 0.016, 0.010, 0.30))
+	draw_circle(Vector2.ZERO, rx * 0.66, Color(0.02, 0.013, 0.008, 0.46))
+	draw_set_transform(Vector2.ZERO)
+	# 币柱底缘接触暗弧：画在硬币之前，硬币盖住上半，只露出底边一圈深色压痕
+	draw_set_transform(ground + Vector2(2.0, 5.5), 0.0, Vector2(1.0, 0.44))
+	draw_circle(Vector2.ZERO, radius * 1.06, Color(0.02, 0.013, 0.008, 0.58))
+	draw_set_transform(Vector2.ZERO)
+
+
 func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> void:
 	draw_hud_plate(rect)
 	# 闪电图标
@@ -6130,6 +6226,54 @@ func draw_stamina_plate(rect: Rect2, stamina_max: float, bar_color: Color) -> vo
 	var tick_x := bar.position.x + bar.size.x * 0.15
 	draw_line(Vector2(tick_x, bar.position.y - 1.0), Vector2(tick_x, bar.end.y + 1.0),
 		Color("#ffe092"), 1.5)
+
+
+## 五条分支的当前数值 + 归一化比例。比例只用来画条，数值才是给玩家看的真数。
+## 卡片、商店锤子、跨局技能树的加成都会汇到同一处，所以条长和数值永远对得上。
+func build_branch_values() -> Array[Dictionary]:
+	var stamina_cap := float(settings.get("stamina_max", 100.0))
+	var lucky_bonus := 0.10 if build.level("lucky") >= 2 else (0.05 if build.level("lucky") == 1 else 0.0)
+	var crit := clampf(crit_chance(1) + lucky_bonus, 0.0, 1.0)
+	var damage := 1 + hammer_damage_bonus
+	var income: float = earnings_multiplier * build.income_multiplier()
+	var base_cooldown := float(settings.get("swing_cooldown", 0.4)) * swing_cooldown_mul()
+	var saved_cooldown := maxf(0.0, base_cooldown - build.cooldown(self))
+	return [
+		{"text": str(int(stamina_cap)), "ratio": clampf((stamina_cap - 80.0) / 100.0, 0.0, 1.0)},
+		{"text": str(int(round(crit * 100.0))) + "%", "ratio": clampf(crit / 0.40, 0.0, 1.0)},
+		{"text": "伤害 " + str(damage), "ratio": clampf(float(damage - 1) / 8.0, 0.0, 1.0)},
+		{"text": "×" + String.num(income, 2), "ratio": clampf((income - 1.0) / 1.5, 0.0, 1.0)},
+		{"text": "−" + String.num(saved_cooldown, 2) + "s", "ratio": clampf(saved_cooldown / 0.35, 0.0, 1.0)},
+	]
+
+
+## 本局构筑：五条细进度条横排在顶部空档（体力牌右侧、导航条左侧）。
+## 选卡时对应分支闪白一下，玩家能立刻看出"这一张加到了哪条属性、条变长多少"。
+func draw_run_build_plate(rect: Rect2) -> void:
+	draw_hud_plate(rect)
+	var values: Array[Dictionary] = build_branch_values()
+	var pad := 10.0
+	var gap := 6.0
+	var group_w := (rect.size.x - pad * 2.0 - gap * 4.0) / 5.0
+	for i in range(BUILD_BRANCH_NAMES.size()):
+		var flash := float(build.branch_flash[i])
+		var color: Color = BUILD_BRANCH_COLORS[i]
+		var group_x := rect.position.x + pad + float(i) * (group_w + gap)
+		var label_y := rect.position.y + 27.0
+		text_at(BUILD_BRANCH_NAMES[i], Vector2(group_x, label_y), 12,
+			color.lerp(Color.WHITE, flash * 0.6))
+		var value := String(values[i]["text"])
+		var value_width := font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+		text_at(value, Vector2(group_x + group_w - value_width, label_y), 11,
+			Color("#e8dcc0").lerp(Color.WHITE, flash))
+		var bar := Rect2(group_x, rect.position.y + 34.0, group_w, 8.0)
+		panel(bar, Color("#120c07"), 4)
+		var ratio := float(build_bars[i])
+		if ratio > 0.01:
+			panel(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)),
+				color.lerp(Color.WHITE, flash * 0.35), 3)
+		if flash > 0.0:
+			draw_rect(bar.grow(1.0), Color(1.0, 0.95, 0.80, 0.55 * flash), false, 1.0)
 
 
 func draw_date_plate(rect: Rect2) -> void:
