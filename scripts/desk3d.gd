@@ -1166,4 +1166,30 @@ func build_shuffle_coins(slots: Array, row_y: float) -> Node3D:
 	var mesh := MultiMeshInstance3D.new()
 	mesh.multimesh = coins
 	display.add_child(mesh)
+	# 贴桌投影：每摞金币在桌面右下投出一片柔影（同步台灯方向），让硬币落在桌面上而不是悬空
+	var shadow_plane := PlaneMesh.new()
+	shadow_plane.size = Vector2(2.0, 2.0) # PlaneMesh 自带 XZ 平面、法线 +Y，直接贴桌
+	var shadow_mat := StandardMaterial3D.new()
+	shadow_mat.albedo_color = Color(0.02, 0.014, 0.008, 0.38)
+	shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shadow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shadow_plane.material = shadow_mat
+	var shadows := MultiMesh.new()
+	shadows.transform_format = MultiMesh.TRANSFORM_3D
+	shadows.mesh = shadow_plane
+	var shadow_transforms: Array[Transform3D] = []
+	for slot: Vector2 in slots:
+		for row in range(2):
+			for col in range(4):
+				var pixel := Vector2(slot.x + (float(col) - 1.5) * 32.0, row_y - float(row) * 32.0)
+				var ground := at_height(pixel + Vector2(7.0, 10.0), _surface_y() + 0.006)
+				var basis := Basis().scaled(Vector3(0.24, 1.0, 0.17))
+				shadow_transforms.append(Transform3D(basis, ground))
+	shadows.instance_count = shadow_transforms.size()
+	for i in range(shadow_transforms.size()):
+		shadows.set_instance_transform(i, shadow_transforms[i])
+	var shadow_mesh := MultiMeshInstance3D.new()
+	shadow_mesh.multimesh = shadows
+	display.add_child(shadow_mesh)
 	return display
