@@ -29,9 +29,9 @@ const ITEM_CATALOG := {
 
 @export var item_scale := 0.2268 # 三个道具统一缩放（0.324 × 0.7，在当前 1.5 倍基础上缩到 0.7 倍）
 # 右货架板面顶部世界坐标 y（按 market_stall_clean.glb 实测；板面略微前高后低，按各道具实际摆放深度取值）
-@export var level1_board_y := 0.2406  # 最上层板面（道具摆放深度 place_z 处）
-@export var level2_board_y := -0.4397 # 中间层板面（印章前移后的深度 stamp_z 处）
-@export var level3_board_y := -0.99 # 第三层板面（暂空预留）
+@export var level1_board_y := 0.2406  # 最上层板面（能量饮料，道具摆放深度 place_z 处）
+@export var level2_board_y := -0.4397 # 中间层板面（时光沙漏）
+@export var level3_board_y := -1.12   # 最下层板面（延期印章）
 # 摆放深度（板面前后方向的公共位置）
 @export var place_z := 0.05
 
@@ -39,20 +39,16 @@ const ENERGY_DRINK := preload("res://models/skill_items/energy_drink.glb")
 const HOURGLASS := preload("res://models/skill_items/hourglass.glb")
 const RUBBER_STAMP := preload("res://models/skill_items/rubber_stamp.glb")
 
-# 第一层两个道具的横向位置（右货架内部 x ≈ 0.12 ~ 2.12）
-@export var drink_x := 0.62
-@export var hourglass_x := 1.60
-# 第二层橡皮章与上层 energy_drink 左右对齐（正下方），并前移到板面靠外边缘
-@export var stamp_x := 0.62
-@export var stamp_z := 0.46 # 板面前缘约在 z≈0.60，印章前沿约 0.53，留一点余量不悬空
+# 三个道具竖向对齐右货架横向中点（右货架内部 x ≈ 0.12 ~ 2.12）
+@export var drink_x := 1.12
+@export var hourglass_x := 1.12
+@export var stamp_x := 1.12
 
 
 func _ready() -> void:
-	var l1_y := _rest_y(level1_board_y)
-	_spawn(ENERGY_DRINK, Vector3(drink_x, l1_y, place_z), "energy_drink")
-	_spawn(HOURGLASS, Vector3(hourglass_x, l1_y, place_z), "hourglass")
-	_spawn(RUBBER_STAMP, Vector3(stamp_x, _rest_y(level2_board_y), stamp_z), "rubber_stamp")
-	# 第三层（level3_board_y）暂空预留
+	_spawn(ENERGY_DRINK, Vector3(drink_x, _rest_y(level1_board_y), place_z), "energy_drink")
+	_spawn(HOURGLASS, Vector3(hourglass_x, _rest_y(level2_board_y), place_z), "hourglass")
+	_spawn(RUBBER_STAMP, Vector3(stamp_x, _rest_y(level3_board_y), place_z), "rubber_stamp")
 
 
 func _rest_y(board_y: float) -> float:
