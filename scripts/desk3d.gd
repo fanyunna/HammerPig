@@ -564,8 +564,7 @@ func _decorate(_frame: Dictionary, _sc := 1.0) -> void:
 
 	# ── 远侧（屏幕上方）：台灯 · 旧报纸 · 收音机 · 牌与筹码 ──
 	_build_desk_lamp(_screen_anchor(170, 276), decor, 0.76)
-	_build_newspaper(_screen_anchor(452, 212), decor, -0.20, 1.0, 3)
-	_build_radio(_screen_anchor(712, 188), decor, -0.16)
+	# 远侧中部留给钱堆：原来这里的报纸和收音机会被硬币压住/挤在一起，已移走（近侧报纸保留）
 	_build_cards(_screen_anchor(1166, 190), decor, -0.22)
 	var chip_mats: Array[Material] = [
 		_plain_mat(Color("#a63832"), 0.45),
