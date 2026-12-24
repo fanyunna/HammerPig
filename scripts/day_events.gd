@@ -48,8 +48,11 @@ const CALL_FAIL_STAMINA := 45.0
 # 玩家先选下注额、再点一只猪把钱放进去（那只猪变绿），四猪三轮快速换位后认出它。
 const SHUFFLE_PIG_COUNT := 3
 const SHUFFLE_SLOTS := [Vector2(460, 370), Vector2(640, 370), Vector2(820, 370)]
-const SHUFFLE_BET_RECTS := [Rect2(330, 552, 160, 54), Rect2(520, 552, 160, 54), Rect2(710, 552, 160, 54)]
-const SHUFFLE_BETS := [10, 50, 100]
+const SHUFFLE_MIN_BET := 1 # 和命运金币一样：1 ~ 当前余额任意整数
+const SHUFFLE_SLIDER_TRACK := Rect2(380, 558, 520, 14)
+const SHUFFLE_SLIDER_HIT := Rect2(366, 538, 548, 54)
+const SHUFFLE_CONFIRM_RECT := Rect2(660, 622, 200, 46) # 下注阶段专用：确认押上滑条金额
+const SHUFFLE_BET_EXIT_RECT := Rect2(360, 622, 160, 46) # 下注阶段专用：退出
 const SHUFFLE_EXIT_RECT := Rect2(520, 622, 160, 46)
 const SHUFFLE_PIG_SIZE := 150.0
 const SHUFFLE_ROUNDS := 3
@@ -109,7 +112,9 @@ var forced_sequence: Array[int] = [] # 测试专用：非空时直接用它当�
 
 # —— 洗牌状态 ——
 var shuffle_state := "" # bet / place / watch / pick / result
-var shuffle_bet := 0
+var shuffle_bet := 0 # 已押上桌的金额（扣款后）
+var shuffle_bet_preview := 0 # 下注阶段滑条上的预选金额（还没扣钱）
+var shuffle_dragging := false # 下注滑条是否正在被拖动
 var shuffle_target_pig := -1 # 被下注的猪 id（0~3），它用绿猪贴图
 var shuffle_slot_of_pig: Array[int] = [] # 猪 id → 所在槽位
 var shuffle_pig_pos: Array[Vector2] = [] # 猪 id → 当前绘制位置
@@ -163,6 +168,8 @@ func reset_run() -> void:
 	calls_round = 0
 	shuffle_state = ""
 	shuffle_bet = 0
+	shuffle_bet_preview = 0
+	shuffle_dragging = false
 	shuffle_target_pig = -1
 	shuffle_swaps_done = 0
 	shuffle_round = 0
@@ -258,7 +265,7 @@ func _schedule_check() -> void:
 			break
 
 func _can_afford_event(id: String) -> bool:
-	return id != "shuffle" or int(main.score) >= SHUFFLE_BETS[0]
+	return id != "shuffle" or int(main.score) >= SHUFFLE_MIN_BET
 
 func _can_open() -> bool:
 	return main.phase == "playing" and not main.intro_open \
@@ -340,6 +347,21 @@ func _close() -> void:
 
 # ---------------------------------------------------------------- 输入
 
+## 主节点把原始输入整包转发过来：洗牌下注阶段需要滑条拖动/滚轮/方向键，
+## 其余小游戏沿用原来「点击 + 按键」的转发方式，行为不变。
+func handle_input(event: InputEvent) -> bool:
+	if active == "":
+		return false
+	if grace_t > 0.0:
+		return true # 入场缓冲：刚弹出的半秒内吞掉一切输入
+	if active == "shuffle" and shuffle_state == "bet":
+		return _shuffle_bet_input(event)
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		return handle_click(main.get_global_mouse_position())
+	if event is InputEventKey and event.pressed and not event.echo:
+		return handle_key(event.keycode)
+	return true
+
 func handle_click(point: Vector2) -> bool:
 	if active == "":
 		return false
@@ -366,8 +388,8 @@ func handle_key(keycode: int) -> bool:
 		if keycode == KEY_ESCAPE and shuffle_state in ["bet", "place"]:
 			_cancel_shuffle()
 			return true
-		if shuffle_state == "bet" and keycode >= KEY_1 and keycode <= KEY_3:
-			_shuffle_bet(int(keycode - KEY_1))
+		if shuffle_state == "bet":
+			_shuffle_bet_key(keycode)
 			return true
 		if shuffle_state == "pick" and keycode >= KEY_1 and keycode <= KEY_3:
 			_shuffle_pick(int(keycode - KEY_1))
@@ -627,6 +649,9 @@ func _calls_end(win: bool) -> void:
 func _shuffle_begin() -> void:
 	shuffle_state = "bet"
 	shuffle_bet = 0
+	shuffle_dragging = false
+	shuffle_bet_preview = mini(maxi(SHUFFLE_MIN_BET, int(main.score)),
+		maxi(SHUFFLE_MIN_BET, int(round(float(maxi(0, int(main.score))) * 0.50))))
 	shuffle_target_pig = -1
 	shuffle_win = false
 	shuffle_round = 0
@@ -689,20 +714,88 @@ func _shuffle_apply_types() -> void:
 		shuffle_viewports[i].apply_type(Dictionary(types[i]))
 
 
-func _shuffle_bet(index: int) -> void:
-	if index < 0 or index >= SHUFFLE_BETS.size():
+func _set_shuffle_bet_preview(amount: int, play_sound := true) -> void:
+	var cap := maxi(SHUFFLE_MIN_BET, int(main.score))
+	var next := clampi(amount, SHUFFLE_MIN_BET, cap)
+	if next == shuffle_bet_preview:
+		return
+	shuffle_bet_preview = next
+	if play_sound:
+		Sound.play("click")
+	main.queue_redraw()
+
+func _set_shuffle_bet_from_x(x: float, play_sound := true) -> void:
+	var ratio := clampf((x - SHUFFLE_SLIDER_TRACK.position.x) / SHUFFLE_SLIDER_TRACK.size.x, 0.0, 1.0)
+	var cap := maxi(SHUFFLE_MIN_BET, int(main.score))
+	_set_shuffle_bet_preview(maxi(SHUFFLE_MIN_BET, int(round(ratio * float(cap)))), play_sound)
+
+func _nudge_shuffle_bet(step: int) -> void:
+	_set_shuffle_bet_preview(shuffle_bet_preview + step)
+
+func _shuffle_bet_key(keycode: int) -> void:
+	match keycode:
+		KEY_ENTER, KEY_SPACE:
+			_confirm_shuffle_bet()
+		KEY_LEFT, KEY_UP:
+			_nudge_shuffle_bet(-1)
+		KEY_RIGHT, KEY_DOWN:
+			_nudge_shuffle_bet(1)
+		KEY_PAGEUP:
+			_nudge_shuffle_bet(-10)
+		KEY_PAGEDOWN:
+			_nudge_shuffle_bet(10)
+		KEY_HOME:
+			_set_shuffle_bet_preview(SHUFFLE_MIN_BET)
+		KEY_END:
+			_set_shuffle_bet_preview(int(main.score))
+
+func _shuffle_bet_input(event: InputEvent) -> bool:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		var pt: Vector2 = mb.position
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed and SHUFFLE_SLIDER_HIT.has_point(pt):
+				shuffle_dragging = true
+				_set_shuffle_bet_from_x(pt.x)
+				return true
+			if not mb.pressed and shuffle_dragging:
+				shuffle_dragging = false
+				return true
+			if mb.pressed:
+				if SHUFFLE_CONFIRM_RECT.has_point(pt):
+					_confirm_shuffle_bet()
+					return true
+				if SHUFFLE_BET_EXIT_RECT.has_point(pt):
+					_cancel_shuffle()
+					return true
+		elif mb.pressed:
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_nudge_shuffle_bet(-1)
+				return true
+			if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_nudge_shuffle_bet(1)
+				return true
+		return true
+	if event is InputEventMouseMotion and shuffle_dragging:
+		_set_shuffle_bet_from_x((event as InputEventMouseMotion).position.x, false)
+		return true
+	if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo:
+		if (event as InputEventKey).keycode == KEY_ESCAPE:
+			_cancel_shuffle()
+		else:
+			_shuffle_bet_key((event as InputEventKey).keycode)
+		return true
+	return true
+
+func _confirm_shuffle_bet() -> void:
+	if shuffle_state != "bet" or shuffle_bet_preview < SHUFFLE_MIN_BET or shuffle_bet_preview > int(main.score):
 		Sound.play("click", 0.85, 0.3)
 		return
-	var amount := int(SHUFFLE_BETS[index])
-	if int(main.score) < amount:
-		main.popups.append({"position": Vector2(640, 420), "life": 1.2,
-			"text": "余额不足 ¥" + str(amount)})
-		Sound.play("stamp", 0.7)
-		return
-	shuffle_bet = amount
-	main.score -= amount # 先押出去：猜中返 2 倍，猜错这笔就没了
+	shuffle_dragging = false
+	shuffle_bet = shuffle_bet_preview
+	main.score -= shuffle_bet # 先押出去：猜中返 2 倍，猜错这笔就没了
 	shuffle_state = "place"
-	Sound.play("click")
+	Sound.play("bet")
 
 
 func _shuffle_slot_at(point: Vector2) -> int:
@@ -811,20 +904,27 @@ func _shuffle_swap() -> void:
 func _cancel_shuffle() -> void:
 	if shuffle_state == "place":
 		main.score += shuffle_bet
+	shuffle_dragging = false
 	shuffle_bet = 0
+	shuffle_bet_preview = 0
 	shuffle_state = ""
 	_close()
 
 func _shuffle_click(point: Vector2) -> void:
-	if shuffle_state in ["bet", "place"] and SHUFFLE_EXIT_RECT.has_point(point):
+	if shuffle_state == "bet" and SHUFFLE_BET_EXIT_RECT.has_point(point):
+		_cancel_shuffle()
+		return
+	if shuffle_state == "place" and SHUFFLE_EXIT_RECT.has_point(point):
 		_cancel_shuffle()
 		return
 	match shuffle_state:
 		"bet":
-			for i in range(SHUFFLE_BET_RECTS.size()):
-				if SHUFFLE_BET_RECTS[i].has_point(point):
-					_shuffle_bet(i)
-					return
+			if SHUFFLE_SLIDER_HIT.has_point(point):
+				_set_shuffle_bet_from_x(point.x)
+				return
+			if SHUFFLE_CONFIRM_RECT.has_point(point):
+				_confirm_shuffle_bet()
+				return
 			Sound.play("click", 0.85, 0.3)
 		"place":
 			_shuffle_place(_shuffle_slot_at(point))
@@ -1172,7 +1272,7 @@ func _draw_shuffle() -> void:
 	var pour_age := SHUFFLE_POUR_TIME - shuffle_pour_t
 	var hint := ""
 	match shuffle_state:
-		"bet": hint = "选一笔钱放进去 · 猜中返 2 倍 · 猜错血本无归"
+		"bet": hint = "拖动滑条自选下注 · 猜中返 2 倍 · 猜错血本无归"
 		"place": hint = "点一只猪把 ¥" + str(shuffle_bet) + " 放进去 —— 记住是哪只"
 		"watch":
 			hint = ("¥" + str(shuffle_bet) + " 的金币正涌进这只猪 · 盯紧它！") if pouring else ("第 " + str(shuffle_round + 1) + " / " + str(SHUFFLE_ROUNDS) + " 轮 · 盯住那只猪！")
@@ -1242,14 +1342,32 @@ func _draw_shuffle() -> void:
 	if pouring and shuffle_target_pig >= 0:
 		_draw_shuffle_pour(p, pour_age, shuffle_pig_pos[shuffle_target_pig] + Vector2(0.0, -2.0))
 
-	if shuffle_state in ["bet", "place"]:
+	if shuffle_state == "place":
 		p.button(SHUFFLE_EXIT_RECT, "退出 [Esc]")
 	match shuffle_state:
 		"bet":
-			p.text_center("下注金额（余额 ¥" + str(int(main.score)) + "）", cx, 516, 16, Color("#e7c98a"))
-			for i in range(SHUFFLE_BETS.size()):
-				p.button(SHUFFLE_BET_RECTS[i], "押 ¥" + str(SHUFFLE_BETS[i]),
-					int(main.score) >= int(SHUFFLE_BETS[i]), Color("#d5a45f"))
+			var cap := maxi(SHUFFLE_MIN_BET, int(main.score))
+			p.text_center("余额 ¥" + str(int(main.score)) + "　·　下注 ¥" + str(shuffle_bet_preview), cx, 516, 22, Color("#fff0bd"))
+			var track := SHUFFLE_SLIDER_TRACK
+			p.panel(track, Color("#1c130d"), 7)
+			var ratio := 0.0 if cap <= 0 else clampf(float(shuffle_bet_preview) / float(cap), 0.0, 1.0)
+			var filled := Rect2(track.position, Vector2(track.size.x * ratio, track.size.y))
+			if filled.size.x > 0.0:
+				p.panel(filled, Color("#d5a45f"), 7)
+			for mark in [0.25, 0.5, 0.75]:
+				var mark_x := track.position.x + track.size.x * float(mark)
+				p.draw_line(Vector2(mark_x, track.position.y + 2.0), Vector2(mark_x, track.end.y - 2.0), Color(1.0, 1.0, 1.0, 0.22), 1.0)
+			var thumb := Vector2(track.position.x + track.size.x * ratio, track.get_center().y)
+			p.draw_circle(thumb, 12.0, Color("#ffe092"))
+			p.draw_circle(thumb, 6.0, Color("#8a541c"))
+			if shuffle_dragging or SHUFFLE_SLIDER_HIT.has_point(main.get_local_mouse_position()):
+				p.draw_arc(thumb, 15.0, 0.0, TAU, 32, Color("#fff2d0"), 2.0, true)
+			p.text_center("¥" + str(SHUFFLE_MIN_BET), track.position.x, track.end.y + 10, 12, Color("#bda27c"))
+			p.text_center("¥" + str(cap), track.end.x, track.end.y + 10, 12, Color("#bda27c"))
+			p.text_fit_center("滚轮/方向键微调 · 猜中返还 ¥" + str(shuffle_bet_preview * 2) + " · 猜错失去下注",
+				cx, 606, 14, 560, Color("#f2d7a2"))
+			p.button(SHUFFLE_BET_EXIT_RECT, "退出 [Esc]")
+			p.button(SHUFFLE_CONFIRM_RECT, "确认下注", int(main.score) >= SHUFFLE_MIN_BET, Color("#d5a45f"))
 		"place":
 			p.text_center("¥" + str(shuffle_bet) + " 已离手 —— 点一只猪，记住是哪只", cx, 516, 16, Color("#ffe092"))
 		"watch":

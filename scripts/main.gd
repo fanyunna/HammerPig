@@ -2237,11 +2237,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			sync_cursor()
 			queue_redraw()
 		return
-	if day_events != null and day_events.is_open(): # 天数小游戏弹窗：吞掉一切输入，只认点击与确认键
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			day_events.handle_click(get_global_mouse_position())
-		elif event is InputEventKey and event.pressed and not event.echo:
-			day_events.handle_key(event.keycode)
+	if day_events != null and day_events.is_open(): # 天数小游戏弹窗：吞掉一切输入（洗牌下注需接收滑条拖动/滚轮）
+		day_events.handle_input(event)
 		return
 	if bill_notice_open and not _gamble_stage_active(): # 自动弹出的账单通知：暂停敲猪，明确选择现在支付或暂缓；赌局期间让路给砸金币
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:

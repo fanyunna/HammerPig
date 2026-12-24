@@ -53,14 +53,56 @@ func run() -> void:
 	de = game.day_events
 	de.reset_run()
 
-	# —— 开桌：先下注，钱从余额扣 ——
+	# —— 开桌：滑条自选下注（1~余额任意整数），确认后钱才从余额扣 ——
 	game.score = 500
 	var before: int = int(game.score)
 	_open()
 	check(de.active == "shuffle" and de.shuffle_state == "bet", "shuffle opens in bet phase")
 	check(int(game.score) == before, "opening the table deducts nothing")
-	de.handle_click(Vector2(de.SHUFFLE_BET_RECTS[1].get_center()))
-	check(de.shuffle_bet == 50 and de.shuffle_state == "place", "choosing ¥50 moves to pig placement")
+	check(de.shuffle_bet_preview == 250, "default wager preview is half the balance")
+
+	# 点击滑条任意位置：不按档位，且预览不扣钱
+	var ratio37 := 0.37
+	de.handle_click(Vector2(de.SHUFFLE_SLIDER_TRACK.position.x + de.SHUFFLE_SLIDER_TRACK.size.x * ratio37,
+		de.SHUFFLE_SLIDER_TRACK.get_center().y))
+	check(abs(de.shuffle_bet_preview - int(round(ratio37 * float(before)))) <= 1, "slider accepts arbitrary amounts")
+	check(de.shuffle_state == "bet" and int(game.score) == before, "previewing a bet does not deduct money")
+
+	# 按住拖动滑条 + 松手
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = Vector2(de.SHUFFLE_SLIDER_HIT.position.x + 20.0, de.SHUFFLE_SLIDER_TRACK.get_center().y)
+	de.handle_input(press)
+	var motion := InputEventMouseMotion.new()
+	var ratio74 := 0.74
+	motion.position = Vector2(de.SHUFFLE_SLIDER_TRACK.position.x + de.SHUFFLE_SLIDER_TRACK.size.x * ratio74,
+		de.SHUFFLE_SLIDER_TRACK.get_center().y)
+	de.handle_input(motion)
+	check(de.shuffle_dragging, "the wager slider stays active while dragging")
+	check(abs(de.shuffle_bet_preview - int(round(ratio74 * float(before)))) <= 1, "dragging picks any amount")
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = motion.position
+	de.handle_input(release)
+	check(not de.shuffle_dragging, "releasing the mouse ends the drag")
+
+	# 键盘微调与极值
+	de._set_shuffle_bet_preview(100)
+	de._shuffle_bet_key(KEY_RIGHT)
+	check(de.shuffle_bet_preview == 101, "arrow keys nudge the wager by 1")
+	de._shuffle_bet_key(KEY_PAGEUP)
+	check(de.shuffle_bet_preview == 91, "page up nudges the wager by 10")
+	de._shuffle_bet_key(KEY_END)
+	check(de.shuffle_bet_preview == before, "End selects the full balance")
+	de._shuffle_bet_key(KEY_HOME)
+	check(de.shuffle_bet_preview == de.SHUFFLE_MIN_BET, "Home selects the minimum wager")
+
+	# 确认 ¥50 上桌
+	de._set_shuffle_bet_preview(50)
+	de.handle_click(Vector2(de.SHUFFLE_CONFIRM_RECT.get_center()))
+	check(de.shuffle_bet == 50 and de.shuffle_state == "place", "confirming ¥50 moves to pig placement")
 	check(int(game.score) == before - 50, "the wager leaves the wallet immediately")
 
 	# —— 三只都是绿猪，外观不区分目标；点第 0 只放钱，它成为记忆目标 ——
@@ -95,8 +137,9 @@ func run() -> void:
 	game.score = 500
 	before = int(game.score)
 	_open()
-	de.handle_click(Vector2(de.SHUFFLE_BET_RECTS[0].get_center()))
-	check(de.shuffle_bet == 10 and int(game.score) == before - 10, "the ¥10 tier works too")
+	de._set_shuffle_bet_preview(10)
+	de.handle_click(Vector2(de.SHUFFLE_CONFIRM_RECT.get_center()))
+	check(de.shuffle_bet == 10 and int(game.score) == before - 10, "a ¥10 wager works too")
 	de.handle_click(Vector2(de.SHUFFLE_SLOTS[2]))
 	_run_swaps()
 	# 目标现在是 2 号猪：点 1 号猪的当前位置必错。
@@ -106,12 +149,31 @@ func run() -> void:
 	check(int(game.score) == before - 10, "a loss pays nothing back")
 	de.handle_key(KEY_SPACE)
 
-	# —— 余额不足：按钮不该扣钱也不该开赌 ——
+	# —— 余额为 0：不够最低注额，开桌直接被拒 ——
+	game.score = 0
+	_open()
+	check(not de.is_open() and int(game.score) == 0, "zero balance cannot open the table")
+
+	# —— 超余额下注：确认不该扣钱也不该开赌 ——
 	game.score = 5
 	_open()
-	de.handle_click(Vector2(de.SHUFFLE_BET_RECTS[2].get_center()))
-	check(de.shuffle_state == "bet" and int(game.score) == 5, "an unaffordable bet is rejected")
-	de.handle_key(KEY_SPACE)
+	de.shuffle_bet_preview = 99 # 绕过滑条 clamp，直接验证确认时的守卫
+	de.handle_click(Vector2(de.SHUFFLE_CONFIRM_RECT.get_center()))
+	check(de.shuffle_state == "bet" and int(game.score) == 5, "an over-balance wager is rejected")
+	de.handle_key(KEY_ESCAPE)
+
+	# —— 退出退款：下注前退出不扣钱，已押上后退出退还本金 ——
+	game.score = 500
+	_open()
+	de._set_shuffle_bet_preview(123)
+	de.handle_click(Vector2(de.SHUFFLE_BET_EXIT_RECT.get_center()))
+	check(not de.is_open() and int(game.score) == 500, "exiting before confirming costs nothing")
+	_open()
+	de._set_shuffle_bet_preview(77)
+	de.handle_click(Vector2(de.SHUFFLE_CONFIRM_RECT.get_center()))
+	check(int(game.score) == 423, "the arbitrary ¥77 wager leaves the wallet")
+	de.handle_click(Vector2(de.SHUFFLE_EXIT_RECT.get_center()))
+	check(not de.is_open() and int(game.score) == 500, "exiting after placing refunds the wager")
 
 	# —— 里程碑：第 8 天跨过时先预警，再开桌 ——
 	game.score = 500
