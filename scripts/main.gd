@@ -33,12 +33,12 @@ const DAY_END_SHOP_RECT := Rect2(360, 634, 170, 48)
 const DAY_END_PAY_RECT := Rect2(546, 634, 188, 48) # 底部中间「还账单」：休息前依次弹出未还账单警示
 const DAY_END_NEXT_RECT := Rect2(750, 634, 190, 48)
 ## —— 桌边钱堆：真实硬币，1 枚 = ¥1，20 枚一摞，摞满往右开新摞 ——
-const PILE_ORIGIN := Vector2(232.0, 248.0) # 第一摞硬币的落位（桌面远端左起）
+const PILE_ORIGIN := Vector2(232.0, 205.0) # 第一摞硬币的落位（桌面远端左起，靠桌后沿摆，避开锤子挥动区）
 const PILE_STACK_GAP := 33.0 # 摞与摞的横向间距（略大于币径，摞之间留一条缝）
 const PILE_COIN_RADIUS := 15.0
 const PILE_LAYER_STEP := 3.0 # 同一摞里相邻两枚的抬升（只露出一条侧壁）
 const PILE_COINS_PER_STACK := 20
-const PILE_MAX_STACKS := 26 # 一排最多摆几摞：右端停在收银机左边（超出后钱堆摆满，¥ 数字照常显示真实余额）
+const PILE_MAX_STACKS := 14 # 一排最多摆几摞：右端停在收音机左边（超出后钱堆摆满，¥ 数字照常显示真实余额）
 const PILE_MAX_COINS := PILE_MAX_STACKS * PILE_COINS_PER_STACK
 const PILE_FILL_RATE := 26.0 # 钱堆逐枚追平余额的速度（枚/秒）：再快就看不清"一枚一枚摞上去"
 const COLLECT_BOARD_RECT := Rect2(446, 152, 130, 70) # 催收预警牌：挂在体力牌和日历牌之间。只报信不可点 —— 躲债只由条件触发
@@ -196,6 +196,8 @@ var coin_frames: Dictionary = {} # "gold"/"silver" -> Array[Texture2D]
 var coin_flat_frames: Dictionary = {} # "gold"/"silver" -> [正面, 背面]，平躺币：椭圆币面 + 侧壁厚度（真 3D 俯视渲染）
 var desk_grip: Node3D # 桌面 3D 模式实际手持的「手+锤」模型节点（draw_hammer 驱动）
 var _desk_grip_path := "" # desk_grip 当前加载的模型路径，避免重复重建
+var grip3d: SubViewport # 独立透明视口：只画手+锤，叠在猪与钱堆之上（手悬在桌面上方，不该被桌上物件切掉）
+var _grip_cam: Camera3D
 var fate_view: Coin3D
 var hammer3d # 独立透明视口中的立体锤光标
 var earned_total := 0 # 本局累计赚到的钱（房租催收按它跨阈值触发）
@@ -406,12 +408,56 @@ func _ready() -> void:
 			add_child(desk3d)
 			desk3d.build(DESK_RECT, PIG_BOUNDS)
 			desk3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+			# 手+锤单独渲染到透明视口：用它跟桌面同一机位/灯光，但绘制顺序放在钱堆、猪之后，
+			# 锤子悬在桌面上方就不会被桌上的硬币堆或小猪“切穿”（穿模）。
+			grip3d = SubViewport.new()
+			grip3d.size = Vector2i(1280, 800)
+			grip3d.transparent_bg = true
+			grip3d.own_world_3d = true
+			grip3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+			add_child(grip3d)
+			_grip_cam = Camera3D.new()
+			_grip_cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+			_grip_cam.fov = Desk3D.FOV
+			_grip_cam.current = true
+			grip3d.add_child(_grip_cam)
+			var grip_key := DirectionalLight3D.new()
+			grip_key.position = Vector3(4.0, 7.0, 5.0)
+			grip_key.look_at_from_position(grip_key.position, Vector3.ZERO)
+			grip_key.light_color = Color("#ffe0ba")
+			grip_key.light_energy = 0.88
+			grip3d.add_child(grip_key)
+			var grip_fill := DirectionalLight3D.new()
+			grip_fill.position = Vector3(-5.0, 3.0, -3.0)
+			grip_fill.look_at_from_position(grip_fill.position, Vector3.ZERO)
+			grip_fill.light_color = Color("#d4b18b")
+			grip_fill.light_energy = 0.21
+			grip3d.add_child(grip_fill)
+			var grip_env := WorldEnvironment.new()
+			var grip_environment := Environment.new()
+			grip_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+			grip_environment.ambient_light_color = Color("#8d7155")
+			grip_environment.ambient_light_energy = 0.27
+			grip_environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+			grip_environment.tonemap_exposure = 0.78
+			grip_env.environment = grip_environment
+			grip3d.add_child(grip_env)
+			var lamp := desk3d.find_child("WarmDeskLamp", true, false) as SpotLight3D
+			if lamp != null:
+				var grip_lamp := SpotLight3D.new()
+				grip_lamp.light_color = lamp.light_color
+				grip_lamp.light_energy = lamp.light_energy
+				grip_lamp.spot_range = lamp.spot_range
+				grip_lamp.spot_angle = lamp.spot_angle
+				grip_lamp.shadow_enabled = false
+				grip3d.add_child(grip_lamp)
+				grip_lamp.global_transform = lamp.global_transform
 			if ResourceLoader.exists(Hammer3DScript.GRIP_ASSET):
 				var grip_scene := load(Hammer3DScript.GRIP_ASSET) as PackedScene
 				if grip_scene != null:
 					desk_grip = grip_scene.instantiate() as Node3D
 					desk_grip.hide()
-					desk3d.add_child(desk_grip) # 桌板尺寸按猪活动区反算（不再画围栏）
+					grip3d.add_child(desk_grip)
 					_desk_grip_path = Hammer3DScript.GRIP_ASSET
 					_rebuild_grip_low_table()
 		for i in range(pig_count()): # 一只猪一个 SubViewport，数量跟着网格走
@@ -5462,7 +5508,7 @@ func set_hammer_hand_model(path: String) -> void:
 	if grip == null:
 		return
 	grip.hide()
-	desk3d.add_child(grip)
+	(grip3d if grip3d != null else desk3d).add_child(grip)
 	desk_grip = grip
 	_desk_grip_path = target
 	if target.contains("golden"):
@@ -5558,6 +5604,10 @@ func draw_hammer() -> void:
 	var fist_uv := Vector2(0.426, 0.583)
 	var shared := desk_grip != null and not _gamble_stage_active()
 	if shared:
+		if _grip_cam != null and desk3d._cam != null:
+			_grip_cam.global_transform = desk3d._cam.global_transform
+			_grip_cam.fov = desk3d._cam.fov
+			_grip_cam.force_update_transform()
 		var clearance := _hammer_contact_clearance(anchor)
 		var scl := 0.85 if over else 1.24
 		var contact := Basis(Vector3.UP, Vector3.FORWARD, Vector3.LEFT)
@@ -5578,7 +5628,12 @@ func draw_hammer() -> void:
 	var height := clampf(anchor.y - 58.0, 60.0, 165.0)
 	var face := anchor + Vector2(42.0 * lift * lift, -height * lift)
 	var grip_pivot := face - (face_uv - fist_uv).rotated(angle) * HS * k
-	if not over and not shared:
+	if shared:
+		# 手+锤在独立透明视口，绘制顺序压在钱堆/小猪之后：锤子悬在桌面上方，不该被桌上物件切穿。
+		if grip3d != null:
+			draw_set_transform(Vector2.ZERO)
+			draw_texture(grip3d.get_texture(), Vector2.ZERO)
+	elif not over:
 		draw_hammer_shadow(face, grip_pivot, -0.42 * lift)
 	if impact_timer > 0.0:
 		var progress := 1.0 - impact_timer / 0.18
