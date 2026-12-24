@@ -42,7 +42,7 @@ func run() -> void:
 	game.open_gamble_bet()
 	check(game.gamble_state == "bet", "manual betting opens")
 	game._cancel_gamble_bet()
-	check(game.gamble_state == "none" and not game.gamble_used, "cancel permits another visit")
+	check(game.gamble_state == "none" and game.gamble_round == 0, "cancel permits another visit")
 	game.open_gamble_bet()
 	game._set_gamble_bet(game.score)
 	game._confirm_gamble_bet()
@@ -54,6 +54,23 @@ func run() -> void:
 	var before := int(game.score)
 	game.resolve_gamble()
 	check(game.score == before * 2, "full stake doubles on heads")
+	# 命运金币门槛逐次叠加：50 → 200 → 400
+	check(game.gamble_threshold() == 200, "threshold escalates to 200 after first gamble")
+	game.gamble_state = "none"
+	game.score = 199
+	game.open_gamble_bet()
+	check(game.gamble_state == "none", "second gamble locked below 200")
+	game.score = 200
+	game.open_gamble_bet()
+	check(game.gamble_state == "bet", "second gamble opens at 200")
+	game._cancel_gamble_bet()
+	game._set_gamble_bet(200)
+	game._confirm_gamble_bet()
+	game.gamble_t = 1.0
+	game.start_gamble()
+	game.gamble_heads = true
+	game.resolve_gamble()
+	check(game.gamble_threshold() == 400, "threshold escalates to 400 after second gamble")
 	game.reset_game()
 	game.intro_open = false
 	game.phase = "playing"

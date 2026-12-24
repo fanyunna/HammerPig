@@ -118,7 +118,7 @@ var gamble_heads := true # 这一抛是正面还是反面
 var gamble_assets_before := 0
 var gamble_bet := 0
 var gamble_dragging := false # 下注滑条是否正在被拖动
-var gamble_used := false # 本局是否已经完成或放弃这次赌局
+var gamble_round := 0 # 已结算的命运金币局数：进入门槛按 50 → 200 → 400 → 600 … 逐次叠加
 var unpaid_bills := 7 # = bills.size()：应付掉一张 -1，逾期 +1（越欠越多）
 var intro_open := false # 开场标题封面是否正在显示（headless 下自动关掉，免得挡住自动化测试）
 var cover_t := 0.0 # 封面动画计时：独立于 elapsed（_process 里一堆模态提前 return，elapsed 未必累加）
@@ -1804,7 +1804,7 @@ func reset_game() -> void:
 	gamble_state = "none"
 	gamble_t = 0.0
 	gamble_heads = true
-	gamble_used = false
+	gamble_round = 0
 	gamble_bet = 0
 	gamble_dragging = false
 	collection_mode = false
@@ -2453,11 +2453,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			Sound.play("click")
 			return
 		if phase == "playing" and GAME_MONEY_RECT.has_point(point):
-			if score >= gamble_threshold() and not gamble_used:
+			if score >= gamble_threshold():
 				open_gamble_bet()
 			else:
 				popups.append({"position": Vector2(640, 300), "life": 1.6,
-					"text": "余额达到 ¥" + str(gamble_threshold()) + " 后可下注" if not gamble_used else "本局赌局已结束"})
+					"text": "余额达到 ¥" + str(gamble_threshold()) + " 后可进入命运金币"})
 			Sound.play("click")
 			return
 		if phase in ["playing", "day_end"] and not bill_open and bill_detail < 0 \
@@ -4002,8 +4002,16 @@ const GAMBLE_FLIP_TIME := 1.3 # 抛硬币的动画时长
 const GAMBLE_RESULT_TIME := 2.2 # 结果定格的时长
 
 
+## 命运金币进入门槛：首局 50，之后每结算一局累加 200（200 → 400 → 600 …）
+const GAMBLE_FIRST_THRESHOLD := 50
+const GAMBLE_THRESHOLD_STEP := 200
+
+
 func gamble_threshold() -> int:
-	return int(settings.get("gamble_threshold", 60))
+	var base := int(settings.get("gamble_threshold", GAMBLE_FIRST_THRESHOLD))
+	if gamble_round <= 0:
+		return base
+	return GAMBLE_THRESHOLD_STEP * gamble_round + (base - GAMBLE_FIRST_THRESHOLD)
 
 
 func _set_gamble_bet(amount: int, play_sound := true) -> void:
@@ -4028,7 +4036,6 @@ func _nudge_gamble_bet(step: int) -> void:
 func _cancel_gamble_bet() -> void:
 	gamble_dragging = false
 	gamble_state = "none"
-	gamble_used = false
 	Sound.play("click")
 	queue_redraw()
 
@@ -4052,7 +4059,7 @@ func _confirm_gamble_bet() -> void:
 
 
 func open_gamble_bet() -> void:
-	if phase != "playing" or intro_open or gamble_used or gamble_state != "none" or score < gamble_threshold():
+	if phase != "playing" or intro_open or gamble_state != "none" or score < gamble_threshold():
 		return
 	gamble_state = "bet"
 	gamble_t = 0.0
@@ -4119,7 +4126,7 @@ func start_gamble() -> void:
 
 ## 硬币落定：只结算玩家选择的下注额，正面返还双倍，反面失去下注额。
 func resolve_gamble() -> void:
-	gamble_used = true
+	gamble_round += 1
 	gamble_state = "result"
 	gamble_t = 0.0
 	if gamble_heads:
@@ -4169,7 +4176,7 @@ func draw_gamble_stake_stack(c: Vector2) -> void:
 
 ## 特殊金币：攒够阈值才从画面外滚进来，滚到位后等待玩家用锤子击中。
 func draw_gamble_coin() -> void:
-	if gamble_state not in ["ready", "strike"] or gamble_used or phase != "playing":
+	if gamble_state not in ["ready", "strike"] or phase != "playing":
 		return
 	var c := COIN_SLOT.get_center()
 	_draw_fate_coin_flat(c)
@@ -4459,6 +4466,7 @@ func draw_gamble_flip() -> void:
 		text_center("正面！下注翻倍" if gamble_heads else "反面！下注归零", 640, 226, 38, Color("#ffe092") if gamble_heads else Color("#e7a6a4"))
 		text_center("下注 ¥" + str(gamble_bet) + "  →  " + ("返还 ¥" + str(gamble_bet * 2) if gamble_heads else "失去 ¥" + str(gamble_bet)), 640, 274, 26, Color("#f2d7a2"))
 		text_center("余额：¥" + str(score), 640, 540, 22, Color("#c9bfae"))
+		text_center("下一次进入门槛：¥" + str(gamble_threshold()), 640, 578, 16, Color("#c9a66b"))
 	else:
 		text_center("硬币正在翻转…", 640, 226, 30, Color("#e7c98a"))
 

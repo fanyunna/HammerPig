@@ -25,7 +25,7 @@ func run() -> void:
 	await snap("tmp_p1_intro.png")
 
 	game.intro_open = false
-	game.gamble_used = true
+	game.gamble_round = 999
 	game.score = 620
 	game.broken = 31
 	game.stamina = 168.0
@@ -123,7 +123,7 @@ func run() -> void:
 	game.day_events._close()
 	await process_frame
 	game.intro_open = false
-	game.gamble_used = true
+	game.gamble_round = 999
 	game.score = 420
 	game.stamina = 190.0
 	Input.warp_mouse(Vector2(640, 500))

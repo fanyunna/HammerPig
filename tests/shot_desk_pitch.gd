@@ -41,7 +41,7 @@ func run() -> void:
 	root.add_child(game)
 	await process_frame
 	game.intro_open = false
-	game.gamble_used = true
+	game.gamble_round = 999
 	game.score = 620
 	game.broken = 31
 	game.stamina = 168.0

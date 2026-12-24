@@ -37,7 +37,7 @@ func run() -> void:
 
 	# 3) 赌局 ready：金币躺在桌上，锤子悬在它上方，锤头必须压在币上
 	game.gamble_state = "ready"
-	game.gamble_used = false
+	game.gamble_round = 0
 	game.gamble_t = 99.0
 	game.gamble_bet = 10
 	var slot: Rect2 = game.COIN_SLOT
