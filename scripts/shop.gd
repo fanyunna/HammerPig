@@ -260,6 +260,12 @@ func hammer_name(id: String) -> String:
 	return String(data.get("hammers", {}).get(id, {}).get("name", id))
 
 
+## 每把锤子按 shop.json 里的 price 分档定价（未配置时回退到统一 hammer_price）
+func hammer_price(id: String) -> int:
+	var def: Dictionary = data.get("hammers", {}).get(id, {})
+	return int(def.get("price", data.get("hammer_price", 220)))
+
+
 # ---------- 技能 ----------
 
 func _make_skill(id: String) -> Dictionary:
@@ -312,7 +318,7 @@ func buy_hammer(index: int) -> void:
 		return
 	if hammer_stock[index] == "":
 		return
-	var price: int = int(data.get("hammer_price", 220))
+	var price: int = hammer_price(String(hammer_stock[index]))
 	if main.score < price:
 		_notice("金币不足")
 		Sound.play("deny")
@@ -754,7 +760,7 @@ func _draw_product_list() -> void:
 			var def: Dictionary = data.get("hammers", {}).get(hid, {})
 			title = String(def.get("name", "锤子"))
 			desc = String(def.get("desc", "升级锤子"))
-			price = int(data.get("hammer_price", 220))
+			price = hammer_price(hid)
 			can_buy = main.score >= price
 		else:
 			if i < 2:
@@ -814,7 +820,7 @@ func _icon_shadow(ic: Vector2) -> void:
 func _draw_shelf_hammer(cell: Rect2, index: int) -> void:
 	var id := String(hammer_stock[index])
 	var def: Dictionary = data.get("hammers", {}).get(id, {})
-	var price: int = int(data.get("hammer_price", 220))
+	var price: int = hammer_price(id)
 	var affordable: bool = main.score >= price
 	var accent := Color(String(def.get("accent", "#ffffff")))
 	var ic := Vector2(cell.get_center().x, 322)

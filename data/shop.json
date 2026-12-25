@@ -16,6 +16,7 @@
     },
     "dual": {
       "name": "连打锤",
+      "price": 100,
       "hits": 2,
       "damage": 0.65,
       "radius": 1.0,
@@ -26,6 +27,7 @@
     },
     "gravity": {
       "name": "重力锤",
+      "price": 300,
       "charge": true,
       "charge_time": 1.0,
       "damage_min": 1.0,
@@ -40,6 +42,7 @@
     },
     "magnet": {
       "name": "磁吸锤",
+      "price": 500,
       "damage": 1.0,
       "radius": 1.0,
       "pull_radius": 150.0,

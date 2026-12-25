@@ -69,10 +69,10 @@ func run() -> void:
 	game.score = 500
 	shop.try_open_shop()
 	shop.buy_hammer(0)
-	check(shop.current_hammer_id == "dual" and game.score == 280, "buy hammer equips and deducts 220")
+	check(shop.current_hammer_id == "dual" and game.score == 400, "buy hammer equips and deducts 100")
 	check(shop.hammer_stock.size() == 3 and shop.hammer_stock[0] == "dual", "hammer shelf stays after purchase (no refill / removal)")
 	shop.buy_hammer(1)
-	check(shop.current_hammer_id == "gravity" and game.score == 60, "second hammer replaces the first")
+	check(shop.current_hammer_id == "gravity" and game.score == 100, "second hammer replaces the first (deducts 300)")
 	game.score = 100
 	shop.buy_hammer(2)
 	check(game.score == 100 and shop.current_hammer_id == "gravity", "insufficient funds blocks hammer")
@@ -83,7 +83,7 @@ func run() -> void:
 	shop.try_open_shop()
 	shop.buy_hammer(0)
 	shop.buy_hammer(0) # 商品常驻，可再买
-	check(game.score == 560, "consecutive hammer purchases each deduct 220")
+	check(game.score == 800, "consecutive hammer purchases each deduct 100")
 	shop.close_all()
 
 	# 3) 技能购买/容量/满包
