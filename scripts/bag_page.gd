@@ -12,6 +12,7 @@ const DETAIL_SCROLL_BODY := DETAIL_BOX + "/DetailScroll/ScrollBody"
 const PREVIEW_FRAME := DETAIL_SCROLL_BODY + "/PreviewFrame"
 const ITEM_NAME := DETAIL_SCROLL_BODY + "/ItemName"
 const ITEM_COUNT := DETAIL_SCROLL_BODY + "/ItemCount"
+const SKILL_HEADING := DETAIL_SCROLL_BODY + "/SkillHeading"
 const SKILL_INTRO := DETAIL_SCROLL_BODY + "/SkillIntro"
 const USE_BUTTON := DETAIL_BOX + "/UseButton"
 
@@ -23,6 +24,7 @@ const GOLDEN_ROUGHNESS := 0.45
 const COLOR_GOLD := Color(0.96, 0.78, 0.25)
 const COLOR_TEXT := Color(0.97, 0.93, 0.85)
 const COLOR_DIM := Color(0.6, 0.55, 0.47)
+const COLOR_EMPTY := Color(0.6, 0.55, 0.47, 0.28) # 空格子里的「空」：更透明，不抢视觉
 const COLOR_UI_GOLD := Color("#c79a5e") # 与鼠标光标同色：格子名常态金色，选中变白
 const COLOR_BAD := Color(0.91, 0.65, 0.64)
 const COLOR_OK := Color(0.66, 0.85, 0.56)
@@ -36,6 +38,7 @@ var _selected_index := -1
 var _detail_title: Label
 var _detail_name: Label
 var _detail_count: Label
+var _detail_skill_heading: Label
 var _detail_intro: Label
 var _detail_button: Button
 var _detail_notice: Label
@@ -159,12 +162,15 @@ func _build_detail() -> void:
 	_detail_title = get_node_or_null(DETAIL_TITLE) as Label
 	_detail_name = get_node_or_null(ITEM_NAME) as Label
 	_detail_count = get_node_or_null(ITEM_COUNT) as Label
+	_detail_skill_heading = get_node_or_null(SKILL_HEADING) as Label
 	_detail_intro = get_node_or_null(SKILL_INTRO) as Label
 	_detail_button = get_node_or_null(USE_BUTTON) as Button
 	_preview_frame = get_node_or_null(PREVIEW_FRAME) as Panel
 
 	if _detail_title != null:
 		_detail_title.text = "道具详情"
+	if _detail_skill_heading != null:
+		_detail_skill_heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if _detail_intro != null:
 		_detail_intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if _preview_frame != null:
@@ -232,7 +238,7 @@ func refresh() -> void:
 		var equipped := false
 		if info.is_empty():
 			name_label.text = "空"
-			name_label.add_theme_color_override("font_color", COLOR_DIM)
+			name_label.add_theme_color_override("font_color", COLOR_EMPTY)
 			count_label.visible = false
 			tag.visible = false
 			icon.texture = null
@@ -256,7 +262,7 @@ func refresh() -> void:
 		var icon: TextureRect = view["icon"]
 		if info.is_empty():
 			name_label.text = "空"
-			name_label.add_theme_color_override("font_color", COLOR_DIM)
+			name_label.add_theme_color_override("font_color", COLOR_EMPTY)
 			count_label.visible = false
 			icon.texture = null
 		else:
@@ -314,10 +320,12 @@ func _update_detail(info: Dictionary) -> void:
 		_detail_count.visible = not is_hammer
 		if not is_hammer:
 			_detail_count.text = "数量：" + str(int(info.get("count", 1)))
-	if _detail_intro != null:
+	if _detail_skill_heading != null:
 		var skill := String(info.get("skill", ""))
-		var desc := String(info.get("desc", ""))
-		_detail_intro.text = ("技能：" + skill + "\n" + desc) if skill != "" else desc
+		_detail_skill_heading.text = ("技能：" + skill) if skill != "" else ""
+		_detail_skill_heading.visible = skill != ""
+	if _detail_intro != null:
+		_detail_intro.text = String(info.get("desc", ""))
 	if _detail_notice != null:
 		_detail_notice.text = ""
 		_detail_notice.visible = false
@@ -342,6 +350,9 @@ func _clear_detail() -> void:
 		_detail_name.text = "未选择道具"
 	if _detail_count != null:
 		_detail_count.visible = false
+	if _detail_skill_heading != null:
+		_detail_skill_heading.text = ""
+		_detail_skill_heading.visible = false
 	if _detail_intro != null:
 		_detail_intro.text = "点击左侧格子查看道具的预览、数量与技能介绍。"
 	if _detail_button != null:

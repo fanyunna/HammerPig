@@ -801,7 +801,11 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 	if float(pig.hp) < max_hp: # 挨过锤就暗一号（不能写死 2：金猪是三锤的）
 		col = col.lerp(_hurt_color, 0.35)
 	var flash := float(pig.flash)
-	if flash > 0.0:
+	var zap := float(pig.get("zap_t", 0.0))
+	if zap > 0.0: # 电击锤连锁：被电流波及的小猪短暂闪蓝
+		var zap_color: Color = pig.get("zap_color", Color(0.62, 0.86, 1.0))
+		col = col.lerp(zap_color, clampf(zap / 0.45, 0.0, 1.0))
+	elif flash > 0.0:
 		col = col.lerp(Color.WHITE, clampf(flash / 0.14, 0.0, 1.0))
 	_body_mat.albedo_color = col
 	if _shortlog_mat != null: # 短圆木猪同样跟随受击压暗/闪白

@@ -157,6 +157,9 @@ var cooldown := 0.0
 var impact_timer := 0.0
 var impact_position := Vector2.ZERO
 var impact_broken := false
+var shock_fx: Array[Dictionary] = [] # 电击锤连锁的蓝色电弧：{from, to, life, seed}
+var golden_fx: Array[Dictionary] = [] # 黄金锤命中的金光特效：{point, t, sparks}
+var toy_fx: Array[Dictionary] = [] # 玩具锤命中的白光特效：{point, t, shards}
 var charging := false # 左键按住中
 var charge_t := 0.0 # 已经蓄了多久
 var charge_time := 1.0 # 重力锤：蓄满所需时间（锤子数据注入）
@@ -177,6 +180,7 @@ var challenge_bill_tag := "" # 本次考核绑定的账单编号；空 = 不绑�
 var challenge_label := "" # 考核面板上那句"谁到期了、多少钱"
 var collection_mode := false # 本次考核是房东上门躲债：赢了是房租延期（拖延），输了当场逾期
 var swing := 0.0
+var swing_duration := SWING_TIME # 当前这一挥的总时长：玩具锤动作更快，时长 = SWING_TIME / swing_speed
 var swing_contact_clearance := 0.02
 const BillManagerScript := preload("res://scripts/bill_manager.gd")
 const Hammer3DScript := preload("res://scripts/hammer3d.gd")
@@ -221,6 +225,19 @@ var _grip_low_table := PackedFloat32Array() # 下标=仰角度数 0..90，值=�
 ## 命中点相对鼠标的偏移：系统箭头藏起来后锤子就是指针，判定点 = 鼠标 + 这个偏移。
 ## 准心画在判定点，锤头圆头（打击面）也压在判定点上 —— 所见即所判，指哪打哪。
 const AIM_OFFSET := Vector2(-42, 38)
+## 电击锤：主目标伤害由 shop.json 的 damage 给到普通锤的 140%，命中后自动放电连锁。
+## 连锁半径按桌面尺度 100px ≈ 1 米折算：2.5 米 = 250px；最多 4 只，各吃普通锤 60% 的伤害。
+const SHOCK_CHAIN_RADIUS := 250.0
+const SHOCK_CHAIN_MAX := 4
+const SHOCK_CHAIN_DAMAGE_MUL := 0.6
+const SHOCK_FX_LIFE := 0.45 # 电弧 + 被连锁小猪闪蓝的持续时间（秒）
+const SHOCK_ZAP_TINT := Color(0.62, 0.86, 1.0) # 被电流波及的小猪闪蓝的染色
+## 玩具锤：轻快短促的白光反馈 —— 快速放大的白色冲击圈 + 少量白色碎屑。
+const TOY_FX_LIFE := 0.35
+## 黄金锤：纯单体高额重击（伤害由 shop.json 的 damage 给到普通锤 180%），没有连锁/范围伤害。
+## 特效分两层：0.2 秒核心爆闪，0.6 秒双层金色冲击波 + 火星 + 地面光晕。
+const GOLDEN_FLASH_TIME := 0.2
+const GOLDEN_WAVE_TIME := 0.6
 ## 挥锤节奏（秒）：举锤 → 加速下砸 → 落地（此刻才结算命中）→ 压住 → 回弹落定。
 ## 原来是 0.48 秒走完全程、点击当帧就结算（金币比锤子早落地 0.2 秒），挥锤快得不像真人；
 ## 现在整挥 0.74 秒，命中判定跟着锤头落地走。
@@ -1526,6 +1543,22 @@ func swing_cooldown_mul() -> float:
 	return bills_fx.number("blackout", "cooldown_multiplier", 0.9)
 
 
+## 手持锤子的挥锤间隔倍率：玩具锤更快（0.72）、黄金锤更慢（1.45）。
+## 数值来自 shop.json 的 hammers[*].cooldown_mul，背包装备后通过 shop.current_hammer_id 生效。
+func hammer_cooldown_mul() -> float:
+	if shop == null:
+		return 1.0
+	return shop.hammer_cooldown_mul()
+
+
+## 手持锤子的挥锤动作速度倍率：玩具锤动作更快（1.8），动画时长 = SWING_TIME / swing_speed。
+## 只加快动画不够，冷却也跟着缩短才能真正提频（见 _begin_swing）。
+func hammer_swing_speed() -> float:
+	if shop == null:
+		return 1.0
+	return shop.hammer_swing_speed()
+
+
 ## 房东上门催收：房租欠着时，收入每跨一道门槛房东就来堵一次门。
 ## 现在只给一次警告（弹字+震动），不再排躲债小游戏；到期逾期仍由日历结算。
 func _on_collection_triggered(msg: String) -> void:
@@ -1800,6 +1833,9 @@ func reset_game() -> void:
 	hit_stop = 0.0
 	shake = 0.0
 	impact_timer = 0.0
+	shock_fx.clear()
+	golden_fx.clear()
+	toy_fx.clear()
 	shake_x = 0.0
 	shake_y = 0.0
 	dodgers.clear()
@@ -1941,7 +1977,7 @@ func _process(delta: float) -> void:
 		return
 	# 账单通知在赌局独立舞台期间让路：舞台把弹窗遮住了，若这里还在 bill_notice_open 上提前 return，
 	# 赌局状态机（含锤子跟手）就永远不推进 —— 画面看似正常、锤子却钉死在金币上（实测复现）。
-	if bill_open or (bill_notice_open and not _gamble_stage_active()) or bill_detail >= 0 or quick_bill_hover() or help_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()) or (item_system != null and item_system.is_modal()) or (bag_layer != null and bag_layer.has_method("is_panel_open") and bool(bag_layer.call("is_panel_open"))): # 账单/构筑/小游戏/商店/背包都是模态界面
+	if bill_open or (bill_notice_open and not _gamble_stage_active()) or bill_detail >= 0 or quick_bill_hover() or help_open or pigdex_open or build.panel_open or day_events.is_open() or shop_open or (shop != null and shop.is_open()) or (shop_layer != null and shop_layer.has_method("is_panel_open") and bool(shop_layer.call("is_panel_open"))) or (item_system != null and item_system.is_modal()) or (bag_layer != null and bag_layer.has_method("is_panel_open") and bool(bag_layer.call("is_panel_open"))): # 账单/图鉴/构筑/小游戏/商店/背包都是模态界面
 		queue_redraw()
 		return
 	if shop != null:
@@ -2004,6 +2040,33 @@ func _process(delta: float) -> void:
 		while not swing_queue.is_empty() and float(swing_queue[0].get("t", 0.0)) <= 0.0:
 			_land_swing(swing_queue.pop_front())
 	impact_timer = maxf(0.0, impact_timer - delta)
+	var alive_arcs: Array[Dictionary] = []
+	for arc in shock_fx:
+		arc["life"] = float(arc.get("life", 0.0)) - delta
+		if float(arc["life"]) > 0.0:
+			alive_arcs.append(arc)
+	shock_fx = alive_arcs
+	var alive_toy: Array[Dictionary] = []
+	for fx in toy_fx:
+		fx["t"] = float(fx.get("t", 0.0)) + delta
+		for shard in fx["shards"]:
+			shard["life"] = float(shard.get("life", 0.0)) - delta
+			shard["pos"] = Vector2(shard["pos"]) + Vector2(shard["vel"]) * delta
+			shard["vel"] = Vector2(shard["vel"]) * 0.88 + Vector2(0.0, 220.0) * delta # 轻飘飘的白色碎屑
+			shard["spin"] = float(shard.get("spin", 0.0)) + delta * 9.0
+		if float(fx["t"]) < TOY_FX_LIFE:
+			alive_toy.append(fx)
+	toy_fx = alive_toy
+	var alive_golden: Array[Dictionary] = []
+	for fx in golden_fx:
+		fx["t"] = float(fx.get("t", 0.0)) + delta
+		for spark in fx["sparks"]:
+			spark["life"] = float(spark.get("life", 0.0)) - delta
+			spark["pos"] = Vector2(spark["pos"]) + Vector2(spark["vel"]) * delta
+			spark["vel"] = Vector2(spark["vel"]) * 0.92 + Vector2(0.0, 260.0) * delta # 火星飞散后受重力下落
+		if float(fx["t"]) < GOLDEN_WAVE_TIME:
+			alive_golden.append(fx)
+	golden_fx = alive_golden
 	bonus_timer = maxf(0.0, bonus_timer - delta)
 	collection_flash = maxf(0.0, collection_flash - delta)
 	# 停电暗化渐入渐出（0.6 秒），不要闪
@@ -2051,6 +2114,8 @@ func _process(delta: float) -> void:
 		for i in range(pigs.size()):
 			var pig: Dictionary = pigs[i]
 			pig.flash = maxf(0.0, pig.flash - delta)
+			if float(pig.get("zap_t", 0.0)) > 0.0: # 电击锤连锁的闪蓝：独立于白闪计时
+				pig["zap_t"] = maxf(0.0, float(pig.get("zap_t", 0.0)) - delta)
 			pig.hop = maxf(0.0, pig.hop - delta)
 			if pig.hp > 0:
 				update_pig_motion(pig, delta, hammer_position)
@@ -2835,11 +2900,12 @@ func schedule_strike(point: Vector2, power := 1.0) -> void:
 		return
 	var idx := pig_index(strike_target(point))
 	_begin_swing(point, power)
-	swing_queue.append({"t": SWING_CONTACT, "point": point, "power": power, "pig": idx})
+	var contact_t := SWING_CONTACT / hammer_swing_speed() # 落地时刻跟着动作速度缩放，玩具锤挥得快也砸得快
+	swing_queue.append({"t": contact_t, "point": point, "power": power, "pig": idx})
 	if idx >= 0 and idx < pigs.size():
 		# 被瞄上的猪吓僵在原点：举锤这零点几秒里定住不动，等着挨锤。
 		# 不冻住的话快猪早就窜出锤头范围，"看见它在那却砸不到"比慢一点更难受。
-		pigs[idx]["frozen_t"] = SWING_CONTACT + 0.05
+		pigs[idx]["frozen_t"] = contact_t + 0.05
 
 
 func _can_swing() -> bool:
@@ -2885,8 +2951,9 @@ func _stamina_short(point: Vector2) -> void:
 func _begin_swing(point: Vector2, power: float) -> void:
 	# 挥锤本身不出声：只有真正砸到猪的那一刻才有声音（空挥/落锤风声全部去掉）
 	hammer_position = point - AIM_OFFSET # 锤子原点跟着鼠标走，圆头压在命中点上（见 draw_hammer）
-	swing = SWING_TIME
-	cooldown = SWING_TIME + build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0) # 动作结束后进入冷却，升级缩短间隔
+	swing_duration = SWING_TIME / hammer_swing_speed() # 玩具锤的动作本身也更快，频率才提得上去
+	swing = swing_duration
+	cooldown = (swing_duration + build.cooldown(self) * (1.0 - 0.04 * legacy_level("wrist")) * (1.0 - 0.06 * legacy_level("rhythm") if combo_count >= 3 else 1.0)) * hammer_cooldown_mul() # 动作结束后进入冷却，升级缩短间隔；手持锤子的倍率整体生效（玩具锤连敲更快）
 	stamina -= swing_stamina_cost()
 
 
@@ -2974,6 +3041,12 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 				pig.hp -= float(hit_damage) * hammer_dmg
 				if pig.hp > 0.0:
 					Sound.play("crack", 1.1, 0.6) # 打碎了就让下面的碎裂声接管，不再叠敲击声
+			if hammer_id == "shock" and hit_damage > 0:
+				_shock_chain(pig, point, float(hit_damage)) # 电击锤：命中即放电，自动连锁附近小猪
+			if hammer_id == "golden" and hit_damage > 0:
+				_golden_strike_fx(point) # 黄金锤：单体白金爆闪 + 金色冲击波，不做连锁
+			if hammer_id == "toy" and hit_damage > 0:
+				_toy_strike_fx(point) # 玩具锤：快放大的白色冲击圈 + 少量白色碎屑
 			if hit_damage <= 0:
 				# 断臂求生：打中了却没掉血，必须给一句反馈，否则玩家会以为判定坏了
 				popups.append({"position": point + Vector2(-30, -58), "life": 0.55,
@@ -2983,8 +3056,20 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 			impact_broken = pig.hp <= 0
 			if impact_broken:
 				Sound.play("ceramic", randf_range(0.9, 1.1), 0.45)
-			shake = maxf(shake, 0.22) # 命中震动增强：0.065 → 0.22
-			hit_stop = maxf(hit_stop, float(settings.get("hit_stop_hit", 0.06))) # 顿帧：不管碎没碎，手感都在
+			# 三把技能锤的打击反馈要一眼分得开：玩具锤轻、电击锤略强、黄金锤最重。
+			var impact_shake := 0.22 # 普通锤基准震动：0.065 → 0.22
+			if hammer_id == "toy":
+				impact_shake = 0.12
+			elif hammer_id == "shock":
+				impact_shake = 0.26
+			elif hammer_id == "golden":
+				impact_shake = 0.42
+			shake = maxf(shake, impact_shake)
+			# 顿帧：黄金锤额外多压 0.05 秒，砸下去那一下更"沉"
+			var impact_stop := float(settings.get("hit_stop_hit", 0.06))
+			if hammer_id == "golden":
+				impact_stop += 0.05
+			hit_stop = maxf(hit_stop, impact_stop) # 顿帧：不管碎没碎，手感都在
 			if not impact_broken:
 				Sound.play("pop", 0.9, 0.35) # 没碎才有敲击闷响；碎了由下面的材质碎裂声接管
 				spawn_hit_shards(point, String(pig.type.get("id", "piggy"))) # 没碎的猪也撒陶瓷碎屑，命中不留白
@@ -3007,7 +3092,7 @@ func _resolve_strike(point: Vector2, power: float) -> void:
 			landed = true
 			if pig.hp <= 0:
 				pig.respawn = float(settings.respawn_seconds)
-				shake = float(settings.get("shake_duration", 0.12))
+				shake = maxf(shake, float(settings.get("shake_duration", 0.12))) # 不压低刚设好的锤子专属震动
 				var kind: String = String(pig.type.get("id", "piggy"))
 				var gain := roll_pig_gain(pig.type) # 按概率档位随机掉落：贵猪更容易开出大额
 				var drop_coins := pig_coin_count(pig.type, gain) # 金额越大这一档撒的币越多
@@ -3214,6 +3299,182 @@ func settle_card_break(pig: Dictionary, secondary: bool) -> void:
 	popups.append({"position": pig.position + Vector2(0, -55), "life": 0.9,
 		"text": ("+¥" + str(gain) if gain > 0 else "-¥" + str(-gain)), "color": pcolor})
 	pig_broken.emit(gain)
+
+
+## 电击锤的自动连锁：主目标结算后立刻放电，命中点 2.5 米内最多 4 只小猪各吃 60% 普通锤伤害。
+## 不额外消耗体力、不需要按键；击碎的连锁目标走 settle_card_break 统一入账。
+func _shock_chain(source: Dictionary, point: Vector2, base_damage: float) -> void:
+	# 主目标也被电流覆盖：电弧从它身上窜出去，整只小猪一起短暂闪蓝
+	if not source.is_empty():
+		source["zap_t"] = SHOCK_FX_LIFE
+		source["zap_color"] = SHOCK_ZAP_TINT
+	# 击中点那团蓝光闪电：光球 + 向外窜的短电弧，和连锁弧一起消失
+	shock_fx.append({"from": point, "to": point, "life": SHOCK_FX_LIFE,
+		"seed": randf() * 100.0, "origin": true})
+	var candidates: Array = []
+	for pig in pigs:
+		if pig == source or pig.hp <= 0.0 or float(pig.respawn) > 0.0:
+			continue
+		var d: float = Vector2(pig.position).distance_to(point)
+		if d <= SHOCK_CHAIN_RADIUS:
+			candidates.append({"pig": pig, "d": d})
+	candidates.sort_custom(func(a, b): return float(a.d) < float(b.d))
+	for entry in candidates.slice(0, SHOCK_CHAIN_MAX):
+		var pig: Dictionary = entry.pig
+		shock_fx.append({
+			"from": point,
+			"to": Vector2(pig.position),
+			"life": SHOCK_FX_LIFE,
+			"seed": randf() * 100.0,
+		})
+		_record_fracture_origin(pig, point)
+		pig.hp -= base_damage * SHOCK_CHAIN_DAMAGE_MUL
+		pig.flash = 0.14
+		pig.hop = 0.24
+		pig["zap_t"] = SHOCK_FX_LIFE # 被电流波及：整只小猪短暂闪蓝
+		pig["zap_color"] = SHOCK_ZAP_TINT
+		if pig.hp <= 0.0:
+			settle_card_break(pig, true)
+
+
+## 电击锤的蓝白电弧：主目标 → 每只被连锁的小猪，两层折线（外圈辉光 + 白芯）。
+## 折线抖动由每条弧自己的 seed 决定，不在 _draw 里取随机数，避免打乱玩法随机序列。
+func draw_shock_fx() -> void:
+	for arc in shock_fx:
+		var k := clampf(float(arc.get("life", 0.0)) / SHOCK_FX_LIFE, 0.0, 1.0)
+		if bool(arc.get("origin", false)):
+			# 击中点的一团蓝光：由内到外三层光球 + 向外窜的短电弧，和连锁弧同寿命
+			var center: Vector2 = arc.get("from", Vector2.ZERO)
+			var seed_o: float = float(arc.get("seed", 0.0))
+			draw_circle(center, 34.0 * k + 12.0, Color(0.3, 0.6, 1.0, 0.35 * k))
+			draw_circle(center, 18.0 * k + 7.0, Color(0.7, 0.9, 1.0, 0.6 * k))
+			draw_circle(center, 9.0 * k + 3.0, Color(1.0, 1.0, 1.0, 0.85 * k))
+			for i in range(6):
+				var angle := TAU * float(i) / 6.0 + seed_o
+				var dir := Vector2.RIGHT.rotated(angle)
+				var side := dir.orthogonal()
+				var reach := (18.0 + 26.0 * k) \
+					* (0.7 + 0.6 * fposmod(sin(seed_o + float(i) * 7.31) * 43758.5453, 1.0))
+				var bolt := PackedVector2Array([
+					center + dir * 6.0,
+					center + dir * reach * 0.5 + side * (reach * 0.25),
+					center + dir * reach,
+				])
+				draw_polyline(bolt, Color(0.5, 0.8, 1.0, 0.8 * k), 3.0, true)
+				draw_polyline(bolt, Color(0.95, 0.99, 1.0, 0.9 * k), 1.2, true)
+			continue
+		var from: Vector2 = arc.get("from", Vector2.ZERO)
+		var to: Vector2 = arc.get("to", Vector2.ZERO)
+		var seed_v: float = float(arc.get("seed", 0.0))
+		var points := PackedVector2Array()
+		var segments := 8
+		var normal := (to - from).normalized().orthogonal()
+		points.append(from)
+		for i in range(1, segments):
+			var t := float(i) / float(segments)
+			var jitter := (fposmod(sin(seed_v + float(i) * 12.9898) * 43758.5453, 1.0) - 0.5) * 26.0
+			points.append(from.lerp(to, t) + normal * jitter)
+		points.append(to)
+		draw_circle(from, 10.0 + 8.0 * k, Color(0.6, 0.88, 1.0, 0.4 * k))
+		draw_polyline(points, Color(0.45, 0.78, 1.0, 0.75 * k), 7.0, true)
+		draw_polyline(points, Color(0.92, 0.97, 1.0, 0.95 * k), 2.5, true)
+		draw_circle(to, 6.0 + 5.0 * k, Color(0.55, 0.85, 1.0, 0.5 * k))
+
+
+## 黄金锤命中时生成一条特效记录：一圈向外飞散的金色火星，随记录一起在 0.6 秒内衰减。
+func _golden_strike_fx(point: Vector2) -> void:
+	var sparks: Array = []
+	for i in range(16):
+		var angle := TAU * float(i) / 16.0 + randf_range(-0.18, 0.18)
+		var speed := randf_range(120.0, 270.0)
+		var life := randf_range(0.24, 0.5)
+		sparks.append({
+			"pos": point,
+			"vel": Vector2.RIGHT.rotated(angle) * speed,
+			"life": life,
+			"max_life": life,
+			"size": randf_range(1.6, 3.2),
+		})
+	golden_fx.append({"point": point, "t": 0.0, "sparks": sparks})
+
+
+## 黄金锤的命中特效，两层：0.2 秒核心爆闪（白芯 + 金色外圈），
+## 0.6 秒双层金色冲击波圆环带火星外飞；地面再铺一层压扁的金色光晕强调砸地重量。
+func draw_golden_fx() -> void:
+	for fx in golden_fx:
+		var point: Vector2 = fx.get("point", Vector2.ZERO)
+		var t := float(fx.get("t", 0.0))
+		var prog := clampf(t / GOLDEN_WAVE_TIME, 0.0, 1.0)
+		# 地面金色光晕：压扁成椭圆、随冲击波一起淡出，像光砸进了桌面
+		draw_set_transform(point, 0.0, Vector2(1.0, 0.42))
+		draw_circle(Vector2.ZERO, 132.0 * (0.4 + 0.6 * prog), Color(1.0, 0.78, 0.32, 0.30 * (1.0 - prog)))
+		draw_set_transform(Vector2.ZERO)
+		# 两层金色冲击波圆环：第二层晚 0.12 秒起跑，叠出向外推开的层次
+		for i in range(2):
+			var shift := 0.0 if i == 0 else 0.12
+			var rp := clampf((t - shift) / (GOLDEN_WAVE_TIME - shift), 0.0, 1.0)
+			if rp <= 0.0:
+				continue
+			var radius := lerpf(12.0, 124.0 if i == 0 else 96.0, rp)
+			var alpha := (1.0 - rp) * (0.9 if i == 0 else 0.62)
+			draw_arc(point, radius, 0.0, TAU, 40, Color(1.0, 0.84, 0.42, alpha), lerpf(6.0, 1.5, rp), true)
+		# 核心白金爆闪：黄金锤的爆闪明显比玩具锤大一圈，中心纯白
+		if t < GOLDEN_FLASH_TIME:
+			var k := 1.0 - t / GOLDEN_FLASH_TIME
+			draw_circle(point, 62.0 * k, Color(1.0, 0.85, 0.45, 0.5 * k))
+			draw_circle(point, 32.0 * k, Color(1.0, 1.0, 0.96, 0.95 * k))
+		# 细碎火星：短线段拖尾，越飞越淡
+		for spark in fx["sparks"]:
+			var life := float(spark.get("life", 0.0))
+			if life <= 0.0:
+				continue
+			var pos: Vector2 = spark.get("pos", point)
+			var vel: Vector2 = spark.get("vel", Vector2.ZERO)
+			var a := clampf(life / float(spark.get("max_life", 0.4)), 0.0, 1.0)
+			var tail := pos - vel.normalized() * (6.0 + 10.0 * a)
+			draw_line(tail, pos, Color(1.0, 0.82, 0.35, a), float(spark.get("size", 2.0)) * 1.4, true)
+
+
+## 玩具锤命中：轻快短促的白光反馈，记录在 0.35 秒内自动衰减销毁。
+func _toy_strike_fx(point: Vector2) -> void:
+	var shards: Array = []
+	for i in range(6):
+		var angle := TAU * float(i) / 6.0 + randf_range(-0.3, 0.3)
+		var speed := randf_range(90.0, 170.0)
+		var life := randf_range(0.18, 0.3)
+		shards.append({
+			"pos": point,
+			"vel": Vector2.RIGHT.rotated(angle) * speed,
+			"life": life,
+			"max_life": life,
+			"size": randf_range(2.0, 3.5),
+			"spin": randf() * TAU,
+		})
+	toy_fx.append({"point": point, "t": 0.0, "shards": shards})
+
+
+## 玩具锤的白色冲击圈：半径只扩到 52px（远小于黄金锤的 124px），两层白光 + 少量白色碎屑。
+func draw_toy_fx() -> void:
+	for fx in toy_fx:
+		var point: Vector2 = fx.get("point", Vector2.ZERO)
+		var t := float(fx.get("t", 0.0))
+		var p := clampf(t / TOY_FX_LIFE, 0.0, 1.0)
+		var radius := lerpf(6.0, 52.0, p)
+		draw_arc(point, radius, 0.0, TAU, 32, Color(1.0, 1.0, 1.0, 0.88 * (1.0 - p)), lerpf(4.0, 1.0, p), true)
+		draw_arc(point, radius * 0.62, 0.0, TAU, 28, Color(1.0, 1.0, 1.0, 0.45 * (1.0 - p)), 1.0, true)
+		for shard in fx["shards"]:
+			var life := float(shard.get("life", 0.0))
+			if life <= 0.0:
+				continue
+			var pos: Vector2 = shard.get("pos", point)
+			var a := clampf(life / float(shard.get("max_life", 0.25)), 0.0, 1.0)
+			var size := float(shard.get("size", 2.5))
+			draw_set_transform(pos, float(shard.get("spin", 0.0)), Vector2.ONE)
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(-size, -size * 0.5), Vector2(size, -size * 0.7), Vector2(size * 0.6, size)
+			]), Color(1.0, 1.0, 1.0, 0.9 * a))
+			draw_set_transform(Vector2.ZERO)
+
 
 ## 补上冷却期间按下、还没落下去的那一锤。
 ## 优先砸回玩家当时瞄准的那一只：它可能已经走了几步，但"我要砸它"这个意图没变；
@@ -4136,6 +4397,7 @@ func start_gamble() -> void:
 	gamble_assets_before = score
 	gamble_state = "strike"
 	gamble_t = 0.0
+	swing_duration = GAMBLE_STRIKE_TIME
 	swing = GAMBLE_STRIKE_TIME
 	Sound.play("pop", 0.85, 0.5) # 举锤预备声，接触时再配硬币声
 
@@ -5159,6 +5421,9 @@ func _draw() -> void:
 		draw_popups()
 	draw_coin_flights()
 	build.draw_effects(self) # 卡片2.0：连锁/爆破的闪电连线
+	draw_shock_fx() # 电击锤连锁电弧：画在锤子之前，才不会被锤头压住
+	draw_toy_fx() # 玩具锤白色冲击圈 / 碎屑
+	draw_golden_fx() # 黄金锤白金爆闪 / 金色冲击波：同样压在锤子下面
 	# 聚光灯：四周压暗但保留可见环境、桌面中央留一圈更大的亮池，UI 在这之后绘制所以保持清晰。
 	# 3D 场景由实际灯光照明，避免再次叠色冲淡阴影。
 	if spotlight_tex != null:
@@ -5414,7 +5679,12 @@ func draw_pig_flat(pig: Dictionary) -> void:
 	if bool(t.get("glass", false)): # 玻璃罐：先把里面那堆钱画上，再盖一层半透明的罐壁
 		for i in range(5):
 			draw_circle(Vector2(-28 + i * 14, 12 - (i % 2) * 9), 8, Color("#d9a441"))
-	draw_circle(Vector2(0, -5), 52, body if pig.flash <= 0.0 else Color("#ffe5d3"))
+	var body_col := body
+	if float(pig.get("zap_t", 0.0)) > 0.0: # 电击锤连锁：2D 回退形象同样闪蓝
+		body_col = body.lerp(pig.get("zap_color", Color(0.62, 0.86, 1.0)), clampf(float(pig.get("zap_t", 0.0)) / 0.45, 0.0, 1.0))
+	elif pig.flash > 0.0:
+		body_col = Color("#ffe5d3")
+	draw_circle(Vector2(0, -5), 52, body_col)
 	draw_set_transform(pos, 0, Vector2(sc, sc * scale_y))
 	if bool(t.get("striped", false)): # 搪瓷条纹：2D 回退版画几条竖道就够认了
 		var stp := Color(String(t.get("stripe", "#4f7d8c")))
@@ -5622,7 +5892,7 @@ func draw_hammer() -> void:
 	var lift := 0.0
 	var elevation := 14.0
 	if swing > 0.0:
-		var t := SWING_TIME - swing
+		var t := (swing_duration - swing) * (SWING_TIME / swing_duration) # 归一化回标准挥锤节奏：动作更快的锤子只是整体压缩时间轴
 		if t < SWING_RAISE:
 			lift = smoothstep(0.0, SWING_RAISE, t)
 			elevation = lerpf(14.0, 76.0, lift)

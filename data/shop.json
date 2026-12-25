@@ -51,28 +51,29 @@
     },
     "toy": {
       "name": "玩具锤",
-      "damage": 0.85,
+      "damage": 1.2,
       "radius": 1.0,
       "cooldown_mul": 0.72,
-      "desc": "轻巧快锤，敲击频率高、单下伤害低",
+      "swing_speed": 1.8,
+      "desc": "轻巧快锤：120% 伤害，无范围伤害，挥锤更快",
       "model": "res://models/skill_harmmers/toy harmmer.glb",
       "accent": "#d9a066"
     },
     "shock": {
       "name": "电击锤",
-      "damage": 1.15,
+      "damage": 1.5,
       "radius": 1.0,
       "cooldown_mul": 1.0,
-      "desc": "电弧锤击，单锤伤害略高",
+      "desc": "电弧锤击：主目标 150% 伤害，连锁 2.5 米内最多 4 只（各 60%）",
       "model": "res://models/skill_harmmers/Shock Harmmer.glb",
       "accent": "#7fc8f8"
     },
     "golden": {
       "name": "黄金锤",
-      "damage": 1.9,
+      "damage": 2.0,
       "radius": 1.0,
       "cooldown_mul": 1.45,
-      "desc": "鎏金重锤，单锤伤害极高、挥锤最慢",
+      "desc": "单体重击：200% 伤害，无连锁范围伤害，挥锤最慢",
       "model": "res://models/skill_harmmers/Golden  Hammer.glb",
       "accent": "#f2c14e"
     }
