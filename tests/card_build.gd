@@ -133,10 +133,11 @@ func run() -> void:
 	game.score = 0
 	for n in range(3):
 		b.critical_reward(true, game)
+		b.critical_reward(false, game)
 	check(game.score == 21, "critical sequence pays base bonuses and one chain")
 	for n in range(3):
 		b.critical_reward(true, game)
-	check(game.score == 30, "lucky chain respects cooldown")
+	check(game.score == 42, "each set of three critical hits pays a bonus")
 
 	game.reset_game()
 	game.settings["pig_types"] = []

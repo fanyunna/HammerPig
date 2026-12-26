@@ -65,11 +65,15 @@ var _card_buy: Button
 var _card_notice: Label
 var _card_preview: TextureRect
 var _card_item: Node3D = null # 当前卡片对应的商品节点（购买时读 meta 定价）
+var _card_pig_id: String = "" # 非空表示当前展示的是存钱罐介绍卡，而非道具卡
 var item_system = null # 全局道具管理器：库存 / 购买校验 / 限时效果
 
 # ---- 买猪：价格 / 价格牌 / 购买反馈 ----
+var _pig_types: Dictionary = {} # id -> balance.json 里的完整猪种配置
 var _pig_prices: Dictionary = {} # id -> unlock_price
 var _pig_names: Dictionary = {} # id -> label
+var _pig_hp: Dictionary = {} # id -> hp（购买前提示「这只硬，先点握力强化」）
+var _prevent_min_hp: int = 10 # 超过这个血量的猪在 tooltip 里提醒先点技能
 var _pig_tag_labels: Dictionary = {} # id -> Label（解锁后改成「已解锁」）
 var _toast: Label # 购买/失败提示（挂在商店面板顶层）
 var _toast_timer: float = 0.0
@@ -448,6 +452,7 @@ func _build_shelf_rects(shelf_name: String, out: Array) -> void:
 ## 左右货架商品共用同一张介绍卡：大标题 → 预览 → 定价 → 技能 → 介绍 → 购买
 func _open_item_card(item: Node3D) -> void:
 	_card_item = item
+	_card_pig_id = ""
 	_card_title.text = String(item.get_meta("display_name", "道具"))
 	_card_price.text = "¥" + str(_meta_price(item))
 	_card_skill.text = "技能：" + _meta_skill(item)
@@ -462,9 +467,88 @@ func _open_item_card(item: Node3D) -> void:
 
 
 func _close_item_card() -> void:
+	_card_pig_id = ""
 	if _card_layer != null and _card_layer.visible:
 		_card_layer.visible = false
 		Sound.play("page", 1.2, 0.55) # 收起介绍卡
+
+
+## 存钱罐页点击某只猪：先弹与道具共用版式的介绍卡，看清血量与收益再决定买不买
+func _open_pig_card(id: String) -> void:
+	var t: Dictionary = _pig_types.get(id, {})
+	if t.is_empty():
+		buy_pig(id)
+		return
+	_card_item = null
+	_card_pig_id = id
+	var price := int(_pig_prices.get(id, 0))
+	_card_title.text = String(t.get("label", id))
+	_card_price.text = ("¥" + str(price)) if price > 0 else "默认拥有"
+	_card_skill.text = _pig_feature_text(t)
+	var desc := String(t.get("desc", ""))
+	_card_desc.add_theme_font_size_override("font_size", 20)
+	# 收益一律从实际掉落配置读，不写死：有概率档位就逐档列，没配档位的按基准值展示
+	var drops := _pig_drops(t)
+	if drops.is_empty():
+		var base := int(t.get("value", 0))
+		if _host != null and _host.has_method("pig_value"):
+			base = int(_host.call("pig_value", t))
+		var line := "金币掉落：基准 ¥" + str(base)
+		if _host != null and _host.has_method("pig_level_mul"):
+			var mul := float(_host.call("pig_level_mul", id))
+			if not is_equal_approx(mul, 1.0):
+				line += " ×%.2f（等级加成）≈ ¥%d" % [mul, int(round(float(base) * mul))]
+		desc += "\n" + line
+	else:
+		var parts := PackedStringArray(["金币掉落（按概率）："])
+		for d in drops:
+			var lo := int(d.get("min", 0))
+			var hi := int(d.get("max", lo))
+			var pct := int(round(float(d.get("chance", 0.0)) * 100.0))
+			var amt := ("¥" + str(lo)) if lo == hi else ("¥%d~%d" % [lo, hi])
+			parts.append("  " + amt + " · " + str(pct) + "%")
+		desc += "\n" + "\n".join(parts)
+		_card_desc.add_theme_font_size_override("font_size", 18)
+	if _host != null and _host.unlocked_pig_ids.has(id):
+		desc += "\n（已解锁，会在猪群刷新时出现）"
+	_card_desc.text = desc
+	_set_notice("", Color("#a9d98f"))
+	_show_pig_preview(t)
+	_refresh_card_buy_state()
+	if price > 0 and _balance() < price and not (_host != null and _host.unlocked_pig_ids.has(id)):
+		_set_notice("金币不足，还差 ¥" + str(price - _balance()), Color("#e7a6a4"))
+	Sound.play("card", 1.08, 0.85) # 与道具介绍卡同一套弹出音
+	_card_layer.visible = true
+
+
+## 把血量 / 硬度 / 跑速写成一行直观特性（掉落收益单独按概率展示）
+func _pig_feature_text(t: Dictionary) -> String:
+	var hp := int(t.get("hp", 2))
+	var speed := float(t.get("speed", 1.0))
+	var pace := "跑得快" if speed >= 0.9 else ("走得慢" if speed <= 0.75 else "中速")
+	var hardness := "硬" if hp >= 30 else ("偏硬" if hp >= 20 else "脆")
+	return "特性：%d 血 · %s · %s" % [hp, hardness, pace]
+
+
+## 与图鉴 / 实际掉落共用同一份概率档位配置
+func _pig_drops(t: Dictionary) -> Array:
+	if _host == null or not _host.has_method("pig_coin_drops"):
+		return []
+	var drops: Variant = _host.call("pig_coin_drops", t)
+	return drops if drops is Array else []
+
+
+## 介绍卡里的 3D 猪预览：与猪货架同一套生成函数，共用道具卡的正交取景
+func _show_pig_preview(t: Dictionary) -> void:
+	_ensure_preview_viewport()
+	if is_instance_valid(_preview_model):
+		_preview_model.free()
+		_preview_model = null
+	var pig: Node3D = Pig3DScript.make_display_model(t)
+	_preview_model = pig
+	_preview_pivot.add_child(pig)
+	_frame_preview_camera()
+	_card_preview.texture = _preview_vp.get_texture()
 
 
 func _on_card_layer_input(event: InputEvent) -> void:
@@ -481,6 +565,9 @@ func _on_card_buy_gui_input(event: InputEvent) -> void:
 
 ## 购买：依次判断已拥有 / 金币 / 背包位置，成功后按类型入包（锤子区 / 技能道具区）
 func _on_card_buy_pressed() -> void:
+	if _card_pig_id != "":
+		buy_pig(_card_pig_id) # 买猪走存钱罐解锁流程，成功后由 buy_pig 关掉介绍卡
+		return
 	if _card_item == null or item_system == null:
 		return
 	var info := {
@@ -537,6 +624,12 @@ func _block_reason(item: Node3D) -> String:
 
 func _refresh_card_buy_state() -> void:
 	if _card_buy == null:
+		return
+	if _card_pig_id != "":
+		var unlocked: bool = _host != null and _host.unlocked_pig_ids.has(_card_pig_id)
+		var price := int(_pig_prices.get(_card_pig_id, 0))
+		_card_buy.text = "已解锁" if unlocked else ("已拥有" if price <= 0 else "购买")
+		_card_buy.disabled = unlocked or price <= 0 or _balance() < price
 		return
 	var reason := _block_reason(_card_item) if _card_item != null else ""
 	_card_buy.text = "已拥有" if reason == "已拥有" else "购买"
@@ -639,8 +732,16 @@ func _load_shop_prices() -> void:
 			for entry in parsed.get("pig_types", []):
 				if entry is Dictionary:
 					var pid := String(entry.get("id", ""))
+					_pig_types[pid] = entry
 					_pig_prices[pid] = int(entry.get("unlock_price", 0))
 					_pig_names[pid] = String(entry.get("label", pid))
+					_pig_hp[pid] = int(entry.get("hp", 0))
+		var gf := FileAccess.open("res://data/guides.json", FileAccess.READ)
+		if gf != null:
+			var gp: Variant = JSON.parse_string(gf.get_as_text())
+			gf.close()
+			if gp is Dictionary:
+				_prevent_min_hp = int((gp as Dictionary).get("prevent", {}).get("min_hp", 10))
 
 
 ## 存钱罐页价格牌 + 猪的点击购买区：按模型投影定位
@@ -744,11 +845,20 @@ func _add_pig_button(pig: Node3D, cam: Camera3D, id: String, row: int) -> void:
 	btn.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
 	btn.position = rect.position
 	btn.size = rect.size
-	btn.pressed.connect(buy_pig.bind(id))
+	btn.pressed.connect(_open_pig_card.bind(id))
 	piggy_bank_page.add_child(btn) # 盖在价格牌之后 → 点击优先命中按钮
 	var tip := String(_pig_names.get(id, id))
 	var price: int = int(_pig_prices.get(id, 0))
-	btn.tooltip_text = ("解锁「" + tip + "」¥" + str(price)) if price > 0 else ("「" + tip + "」默认拥有")
+	var hp: int = int(_pig_hp.get(id, 0))
+	var base := ("解锁「" + tip + "」¥" + str(price)) if price > 0 else ("「" + tip + "」默认拥有")
+	var dmg_bonus: int = 0
+	if _host != null:
+		var raw_dmg = _host.get("hammer_damage_bonus")
+		if raw_dmg != null:
+			dmg_bonus = int(raw_dmg)
+	if hp >= _prevent_min_hp and dmg_bonus <= 0:
+		base += "\n" + str(hp) + " 血 · 建议先按 K 去技能树买「握力强化」"
+	btn.tooltip_text = base
 
 
 ## 点击某只猪：已拥有则提示；钱不够提示差额；否则扣钱并解锁
@@ -771,6 +881,11 @@ func buy_pig(id: String) -> void:
 		return
 	_host.score -= price
 	_host.unlocked_pig_ids.append(id)
+	if _card_layer != null and _card_layer.visible:
+		_card_layer.visible = false # 关掉介绍卡，接着由「XX 已解锁！」庆祝画面接手
+		_card_pig_id = ""
+	if _host.has_method("guide_on_pig_unlocked"):
+		_host.call("guide_on_pig_unlocked", id) # 卡点观测：记录新猪血量，稍后真砸不动再给指引
 	Sound.play("cash")
 	_host.queue_redraw() # 顶栏金币数字即时刷新
 	var lbl: Label = _pig_tag_labels.get(id)

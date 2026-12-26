@@ -246,7 +246,7 @@ func _screen_to_desk(p: Vector2) -> Vector3:
 	return origin + dir * (-origin.y / dir.y)
 
 
-## 桌面账单堆中心在游戏画面中的位置，供主场景绘制点击提示和接收点击。
+## 原桌面账单堆中心的历史锚点（纸堆已移除，接口保留兼容）。
 func bill_screen_position() -> Vector2:
 	if _cam == null:
 		return Vector2(112.0, 575.0)
@@ -320,7 +320,7 @@ func _build_scene() -> void:
 	var environment := Environment.new()
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#8d7155")
-	environment.ambient_light_energy = 0.27
+	environment.ambient_light_energy = 0.297
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.tonemap_exposure = 0.78
 	room_environment.environment = environment
@@ -552,9 +552,6 @@ func _decorate(_frame: Dictionary, _sc := 1.0) -> void:
 	var decor := Node3D.new()
 	decor.name = "DeskDecor"
 	add_child(decor)
-	var paper_mat := _plain_mat(Color("#e8ddc4"), 0.88)
-	var paper_shadow := _plain_mat(Color("#a58c67"), 0.9)
-	var red_mat := _plain_mat(Color("#b84d3a"), 0.8)
 
 	# 远侧桌沿的四枚黄铜嵌环（原有识别元素，压在远侧台面上）。
 	var gold_mat := _gold_mat()
@@ -601,19 +598,9 @@ func _decorate(_frame: Dictionary, _sc := 1.0) -> void:
 	var near_chip := _screen_anchor(218, 666)
 	_add_chip_stack(near_chip.x, near_chip.z, 3, chip_mats, decor, PROP_Y + 0.02)
 
-	# ── 左上角账单纸堆：保持原世界位置，_bill_anchor 供 main.gd 的“账本”卡片吸附 ──
+	# ── 左上角账单纸堆已移除：保留原世界锚点，兼容 bill_screen_position() ──
 	var bill_base := Vector3(-7.44, PROP_Y, -3.65)
-	for i in range(3):
-		var sheet := MeshInstance3D.new()
-		var sheet_mesh := BoxMesh.new()
-		sheet_mesh.size = Vector3(0.95, 0.018, 0.66)
-		sheet.mesh = sheet_mesh
-		sheet.material_override = paper_shadow if i == 0 else paper_mat
-		sheet.position = bill_base + Vector3(0.03 + float(i) * 0.06, float(i) * 0.018, 0.03 + float(i) * 0.05)
-		sheet.rotation.y = -0.12 + float(i) * 0.10
-		decor.add_child(sheet)
 	_bill_anchor = bill_base + Vector3(0.06, 0.055, 0.08)
-	_add_box(bill_base + Vector3(0.03, 0.050, -0.04), Vector3(0.62, 0.008, 0.05), red_mat, -0.12, decor)
 
 
 func _build_desk_lamp(base: Vector3, parent: Node3D, scale_factor: float) -> void:
@@ -1115,6 +1102,50 @@ func at_height(pixel: Vector2, height: float) -> Vector3:
 	var eye := _cam.project_ray_origin(pixel)
 	var ray := _cam.project_ray_normal(pixel)
 	return eye + ray * ((height - eye.y) / ray.y)
+
+var _loose_coins: Array[MeshInstance3D] = []
+var _coin_cursor := 0
+var _coin_materials: Dictionary = {}
+
+func begin_coin_frame() -> void:
+	for i in range(_coin_cursor):
+		_loose_coins[i].hide()
+	_coin_cursor = 0
+
+
+func show_loose_coin(pixel: Vector2, lift: float, radius: float, spin: float,
+		flat: float, gold: bool, back: bool, opacity := 1.0, yaw := 0.0) -> void:
+	if _coin_cursor == _loose_coins.size():
+		var coin := MeshInstance3D.new()
+		if _loose_coins.is_empty():
+			var model := preload("res://assets/models/coin_silver.glb").instantiate()
+			var source := model as MeshInstance3D
+			if source == null:
+				source = model.find_children("*", "MeshInstance3D", true)[0]
+			coin.mesh = source.mesh
+			model.free()
+			for is_gold in [false, true]:
+				var metal := coin.mesh.surface_get_material(0).duplicate() as StandardMaterial3D
+				metal.albedo_color = Color("#ffcb67") if is_gold else Color.WHITE
+				metal.metallic = 0.28
+				metal.roughness = 0.38
+				_coin_materials[is_gold] = metal
+		else:
+			coin.mesh = _loose_coins[0].mesh
+		add_child(coin)
+		_loose_coins.append(coin)
+	var instance := _loose_coins[_coin_cursor]
+	_coin_cursor += 1
+	instance.material_override = _coin_materials[gold]
+	var tilt := spin * (1.0 - flat)
+	var rotation_basis := Basis(Vector3.UP, yaw + spin * 0.43) * Basis(Vector3.RIGHT, tilt + (PI / 2 if back else -PI / 2))
+	var size := radius / 90.0 * smoothstep(0.0, 0.65, opacity)
+	# 边缘接触桌面时，币心高度由倾角和实际半厚度共同决定。
+	var clearance := size * (absf(sin(tilt)) + 0.157 * absf(cos(tilt)))
+	var center := at_height(pixel, _surface_y() + lift / 90.0) + Vector3.UP * clearance
+	instance.transform = Transform3D(rotation_basis.scaled(Vector3.ONE * size), center)
+	instance.show()
+
 
 func set_shuffle_camera(enabled: bool) -> void:
 	var angle := minf(_pitch, deg_to_rad(38.0)) if enabled else _pitch

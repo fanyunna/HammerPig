@@ -1,0 +1,14 @@
+{
+  "prevent": {
+    "min_hp": 10,
+    "text": "这只 {hp} 血，一锤 1 点很难砸碎 —— 建议先按 K 去技能树买「握力强化」，或在商店换把高伤锤子"
+  },
+  "day_end": {
+    "min_hits": 2,
+    "hammer_at_least": 100,
+    "new_pig_at_least": 65,
+    "skill_text": "{pig} {hp} 血，一锤 {dmg} 点砸不动 —— 点「技能树 [K]」买「握力强化」",
+    "shop_hammer_text": "余额 ¥{score} 够换新锤了 —— 点「商店 [T]」挑一把高伤锤子",
+    "shop_pig_text": "余额 ¥{score} 够了 —— 点「商店 [T]」解锁新存钱罐"
+  }
+}

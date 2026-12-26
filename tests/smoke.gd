@@ -41,6 +41,7 @@ func run() -> void:
 	game.score = game.gamble_threshold()
 	game.open_gamble_bet()
 	check(game.gamble_state == "bet", "manual betting opens")
+	check(game.gamble_bet == 10, "default stake is 20 percent of starting balance")
 	game._cancel_gamble_bet()
 	check(game.gamble_state == "none" and game.gamble_round == 0, "cancel permits another visit")
 	game.open_gamble_bet()
@@ -102,5 +103,22 @@ func run() -> void:
 	check(game.phase == "day_end", "exhaustion ends the day")
 	game.start_next_day()
 	check(game.phase == "playing" and game.stamina > 0, "rest starts next day")
+	game.reset_game()
+	var first: Dictionary = game.bills[0]
+	check(int(first.amount) >= 20 and int(first.amount) <= 35, "opening bill is within the tutorial budget")
+	first.due_day = game.game_day + 1
+	game.advance_calendar(true)
+	check(game.bill_notice_open and game.bills[game.bill_notice_index()] != first, "first new arrival in a run pops its notice")
+	check(bool(first.overdue), "due bill becomes overdue even with a new arrival")
+	var original_amount := int(first.amount)
+	check(game.bill_pay_amount(game.bills.find(first)) == original_amount * 2,
+		"1 day overdue doubles the bill (principal + 1x late fee)")
+	game.resolve_bill_notice(false)
+	var bills_before_next: int = int(game.bills.size())
+	game.advance_calendar(true)
+	check(not game.bill_notice_open, "later arrivals in the same run do not pop another notice")
+	check(game.bills.size() == bills_before_next + 1, "later arrival still enters the ledger silently")
+	check(game.bill_pay_amount(game.bills.find(first)) == original_amount * 3,
+		"2 days overdue triples the bill without duplicating the fee paper")
 	print("CHECKS ", checks, " FAILURES ", failures)
 	quit(1 if failures else 0)

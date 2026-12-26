@@ -2,17 +2,17 @@ extends RefCounted
 ## Run-only card state. Damage waves are iterative and visit each pig at most once.
 const DEFINITIONS = {
 	"heavy": ["重锤改造", "进化", ["伤害 +1", "累计伤害 +2 / 范围 +10%", "每三次命中产生爆破", "爆破伤害 +1 / 击碎额外 ¥5"]],
-	"lucky": ["幸运马蹄铁", "进化", ["暴击率 +5%", "累计暴击率 +10%", "暴击额外 ¥3", "连续三次暴击额外 ¥12"]],
+	"lucky": ["幸运马蹄铁", "进化", ["暴击率 +5%", "累计暴击率 +10%", "暴击额外 ¥3", "每累计三次暴击额外 ¥12"]],
 	"chain": ["连锁破碎", "进化", ["击碎伤害附近一个目标", "击碎伤害附近两个目标", "允许传播 / 最多八个目标", "连锁击碎额外 ¥5"]],
 	"overdrive": ["过载引擎", "代价", ["冷却 -20% / 每锤体力 +1"]],
 	"devil": ["恶魔契约", "代价", ["收益 +40% / 体力上限 -20%"]],
-	"tax": ["贪婪税", "代价", ["收益 +35% / 每30秒新增账单"]],
+	"tax": ["贪婪税", "代价", ["收益 +35% / 每30秒新增一张 ¥20 账单，3天后到期"]],
 	"berserker": ["狂战士训练", "任务", ["命中15/30/50次自动成长", "攻速 +10%", "每10次命中狂暴4秒", "狂暴体力消耗 -30%"]],
 	"hunter": ["猎猪执照", "任务", ["击碎10/25/50/100只成长", "收益 +10%", "收益 +20%", "收益 +30% / 百只奖励 ¥40"]],
 	"broker": ["债务操盘手", "任务", ["还清1/2/3/5张成长", "每次还款额外恢复3体力", "每次还款额外恢复6体力", "每次还款额外恢复9体力"]],
 	"loan": ["酒馆赊账", "代价", ["立得 ¥45；挥锤冷却 +15%"]],
 	"insurance": ["破罐保险", "代价", ["正收益 −10%；每三次空挥返 2 体力"]],
-	"focus": ["校准锤", "进化", ["空挥后，下次命中 +1 伤害", "蓄力伤害累计 +2", "蓄力命中返 2 体力", "蓄力命中再额外 +1 伤害"]],
+	"focus": ["校准锤", "进化", ["空挥后，下次命中 +1 伤害", "空挥后，下次命中 +2 伤害", "空挥后，下次命中 +2 伤害并恢复 2 体力", "空挥后，下次命中 +3 伤害并恢复 2 体力"]],
 	"spurs": ["赶路马刺", "进化", ["至少 3 连击时冷却 −10%", "至少 3 连击时冷却 −15%", "至少 3 连击时冷却 −20%", "至少 3 连击时冷却 −25%"]],
 	"collector": ["收据收藏家", "任务", ["还清 1/3/5 张账单自动成长", "每次还账返 ¥2", "每次还账返 ¥4", "每次还账返 ¥6"]],
 	"steadiness": ["稳手学徒", "任务", ["打出 2/4/6 组五连击成长", "挥锤体力减 0.25", "挥锤体力累计减 0.5", "挥锤体力累计减 0.75"]],
@@ -21,6 +21,7 @@ const DEFINITIONS = {
 	"scrap": ["碎瓷回收", "进化", ["每三只普通击碎奖励 ¥2", "每三只普通击碎奖励 ¥4", "每三只普通击碎奖励 ¥6", "每三只普通击碎奖励 ¥8"]],
 	"artisan": ["破罐工匠", "任务", ["普通击碎 4/8/12 只成长", "挥锤冷却 −3%", "挥锤冷却 −6%", "挥锤冷却 −9%"]]
 }
+const RETIRED_CARDS := ["insurance", "frugal", "artisan", "collector"]
 const GOALS = {
 	"berserker": [15, 30, 50], "hunter": [10, 25, 50, 100], "broker": [1, 2, 3, 5],
 	"collector": [1, 3, 5], "steadiness": [2, 4, 6], "artisan": [4, 8, 12]
@@ -41,10 +42,9 @@ var panel_open := false
 var levels: Dictionary = {}
 var counts: Dictionary = {}
 var effective_hits := 0
-var crit_streak := 0
+var lucky_crit_count := 0
 var tax_timer := 0.0
 var rage := 0.0
-var lucky_lock := 0.0
 var effects: Array[Dictionary] = []
 var final_paid: Dictionary = {}
 var base_cards: Dictionary = {} # 伤害/轻柄这类基础卡不在 DEFINITIONS 里，构筑面板单独记一份
@@ -61,10 +61,9 @@ func reset() -> void:
 	final_paid.clear()
 	base_cards.clear()
 	effective_hits = 0
-	crit_streak = 0
+	lucky_crit_count = 0
 	tax_timer = 0.0
 	rage = 0.0
-	lucky_lock = 0.0
 	effects.clear()
 	for i in range(branch_flash.size()):
 		branch_flash[i] = 0.0
@@ -74,12 +73,14 @@ func level(id: String) -> int:
 	return int(levels.get(id, 0))
 
 
-func prepare_pool(original: Array[Dictionary]) -> Array[Dictionary]:
+func prepare_pool(original: Array[Dictionary], allow_tax := false) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for card in original:
 		if String(card.id) != "heavy":
 			result.append(card)
 	for id in DEFINITIONS:
+		if id in RETIRED_CARDS or (id == "tax" and not allow_tax):
+			continue
 		var d: Array = DEFINITIONS[id]
 		var owned := level(id)
 		if (d[1] == "进化" and owned >= 4) or (d[1] != "进化" and owned > 0):
@@ -262,14 +263,17 @@ func roll_critical() -> bool:
 
 
 func critical_reward(critical: bool, game) -> void:
-	crit_streak = crit_streak + 1 if critical else 0
-	if critical and level("lucky") >= 3:
+	if not critical:
+		return
+	var rank := level("lucky")
+	if rank >= 3:
 		game.score += 3
-	if crit_streak >= 3 and level("lucky") >= 4 and lucky_lock <= 0:
-		game.score += 12
-		lucky_lock = 3.0
-		crit_streak = 0
-		notify(game, "幸运连锁 +¥12")
+	if rank >= 4:
+		lucky_crit_count += 1
+		if lucky_crit_count >= 3:
+			lucky_crit_count = 0
+			game.score += 12
+			notify(game, "幸运连锁 +¥12")
 
 
 func progress(id: String, game) -> void:
@@ -299,7 +303,6 @@ func progress(id: String, game) -> void:
 
 func tick(delta: float, game) -> void:
 	rage = maxf(0.0, rage - delta)
-	lucky_lock = maxf(0.0, lucky_lock - delta)
 	for i in range(branch_flash.size()):
 		branch_flash[i] = maxf(0.0, branch_flash[i] - delta)
 	for e in effects:
@@ -371,12 +374,11 @@ func draw_effects(game) -> void:
 
 
 func draw_status(game) -> void:
-	# 提示挪到底部「帮助 / 图鉴」按钮右边：原来在 (1000, 225)，会被桌边那一排硬币摞压住
-	game.text_at("C 查看构筑 / 成长", Vector2(312, 766), 14, Color("#ffd166"))
 	if not panel_open:
 		return
 	game.draw_rect(Rect2(0, 0, 1280, 800), Color(0.02, 0.02, 0.02, 0.90))
-	game.text_at("本局构筑 · 已暂停 · C 返回", Vector2(180, 110), 26)
+	game.text_at("本局卡牌 · 已暂停", Vector2(150, 110), 26)
+	game.button(game.BUILD_BUTTON, "返回游戏 [C]")
 	var entries: Array[Dictionary] = []
 	for id in levels:
 		var d: Array = DEFINITIONS[id]

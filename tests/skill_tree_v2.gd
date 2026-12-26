@@ -11,7 +11,7 @@ func _initialize() -> void:
 	check(SkillTree.next_cost(levels, "heavy") == -1, "locked")
 	check(SkillTree.next_cost(levels, "watch") == 20, "old cost")
 	levels = {"grip": 1, "wrist": 1, "force": 2}
-	check(SkillTree.next_cost(levels, "heavy") == 300, "unlock")
+	check(SkillTree.next_cost(levels, "heavy") == 360, "unlock")
 	levels["heavy"] = 2
 	check(SkillTree.next_cost(levels, "heavy") == -1, "max level")
 	check(SkillTree.rebate(100, 2) == 6, "rebate")

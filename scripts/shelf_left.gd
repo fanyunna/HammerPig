@@ -10,19 +10,19 @@ const GOLDEN_HAMMER := preload("res://models/skill_harmmers/Golden  Hammer.glb")
 const HAMMER_CATALOG := {
 	"toy": {
 		"name": "玩具锤",
-		"price": 100,
+		"price": 120,
 		"skill": "快速敲击",
 		"desc": "轻巧快速：单锤造成 120% 伤害，没有范围伤害；挥锤间隔最短、敲击频率最高，适合靠连击抢节奏。",
 	},
 	"shock": {
 		"name": "电击锤",
-		"price": 300,
+		"price": 360,
 		"skill": "电弧连锁",
 		"desc": "命中主目标造成 150% 伤害，并自动释放电弧连锁命中点周围 2.5 米内最多 4 只存钱罐，各受 60% 伤害；无需额外按键，命中即触发。",
 	},
 	"golden": {
 		"name": "黄金锤",
-		"price": 500,
+		"price": 600,
 		"skill": "高额重击",
 		"desc": "纯单体高额重击：命中造成 200% 伤害，没有连锁或范围伤害；挥锤间隔最长、攻速最慢，适合针对高血量存钱罐一击敲碎。",
 	},

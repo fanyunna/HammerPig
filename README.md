@@ -1,4 +1,4 @@
-# 敲猪还债 HammerPig
+# 账单必须被支付 HammerPig
 
 Godot 4.7.2 course project. Open `project.godot` in Godot to import the project. Press **F5** to run the game or **F6** to run the main scene.
 

@@ -788,18 +788,31 @@ func update_visual(pig: Dictionary, elapsed: float) -> void:
 		_pink2_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
 	if _blue_body != null and _blue_bank != null and _blue_bank.visible:
 		_blue_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
+	# 翅膀猪在桌上加宽、加长，保留原来的高度和落桌位置。
+	var winged_scale := Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
+	if desk_anchor != null:
+		winged_scale *= Vector3(1.25, 1.0, 1.20)
 	if _winged_body != null and _winged_bank != null and _winged_bank.visible:
-		_winged_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
+		_winged_bank.scale = winged_scale * (BANK_SCALE * 0.78)
 	if _blackgold_body != null and _blackgold_bank != null and _blackgold_bank.visible:
 		_blackgold_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
 	if _redwing_body != null and _redwing_bank != null and _redwing_bank.visible:
-		_redwing_bank.scale = Vector3.ONE * (BANK_SCALE * 0.78) * Vector3(2.0 - stretch, breath * stretch, (2.0 - stretch) * BODY_LENGTH)
+		_redwing_bank.scale = winged_scale * (BANK_SCALE * 0.78)
 
 	var col := _base_color
+	var hurt_color := _hurt_color
+	if desk_anchor != null:
+		var desk_tint := Color.WHITE
+		if _blue_bank != null and _blue_bank.visible:
+			desk_tint = Color(0.72, 0.85, 1.0)
+		elif _blackgold_bank != null and _blackgold_bank.visible:
+			desk_tint = Color(0.91, 0.93, 0.97)
+		col *= desk_tint
+		hurt_color *= desk_tint
 	var max_hp: float = float(pig.get("max_hp", 2))
 	_update_fracture(pig, max_hp)
 	if float(pig.hp) < max_hp: # 挨过锤就暗一号（不能写死 2：金猪是三锤的）
-		col = col.lerp(_hurt_color, 0.35)
+		col = col.lerp(hurt_color, 0.35)
 	var flash := float(pig.flash)
 	var zap := float(pig.get("zap_t", 0.0))
 	if zap > 0.0: # 电击锤连锁：被电流波及的小猪短暂闪蓝

@@ -69,10 +69,10 @@ func run() -> void:
 	game.score = 500
 	shop.try_open_shop()
 	shop.buy_hammer(0)
-	check(shop.current_hammer_id == "dual" and game.score == 400, "buy hammer equips and deducts 100")
+	check(shop.current_hammer_id == "dual" and game.score == 380, "buy hammer equips and deducts 120")
 	check(shop.hammer_stock.size() == 3 and shop.hammer_stock[0] == "dual", "hammer shelf stays after purchase (no refill / removal)")
 	shop.buy_hammer(1)
-	check(shop.current_hammer_id == "gravity" and game.score == 100, "second hammer replaces the first (deducts 300)")
+	check(shop.current_hammer_id == "gravity" and game.score == 20, "second hammer replaces the first (deducts 360)")
 	game.score = 100
 	shop.buy_hammer(2)
 	check(game.score == 100 and shop.current_hammer_id == "gravity", "insufficient funds blocks hammer")
@@ -83,22 +83,22 @@ func run() -> void:
 	shop.try_open_shop()
 	shop.buy_hammer(0)
 	shop.buy_hammer(0) # 商品常驻，可再买
-	check(game.score == 800, "consecutive hammer purchases each deduct 100")
+	check(game.score == 760, "consecutive hammer purchases each deduct 120")
 	shop.close_all()
 
 	# 3) 技能购买/容量/满包
 	game.score = 500
 	shop.try_open_shop()
 	shop.buy_skill(0)
-	check(shop.backpack.size() == 1 and game.score == 320, "buy skill stores in backpack")
+	check(shop.backpack.size() == 1 and game.score == 280, "buy skill stores in backpack")
 	check(shop.skill_stock.size() == 2 and shop.skill_stock[0] == "hourglass", "skill shelf stays after purchase")
 	shop.buy_skill(1)
-	check(shop.backpack.size() == 2 and game.score == 140, "second skill also stored")
+	check(shop.backpack.size() == 2 and game.score == 60, "second skill also stored")
 	game.score = 500
 	shop.buy_skill(0)
-	check(shop.backpack.size() == 3 and game.score == 320, "third skill fills backpack")
+	check(shop.backpack.size() == 3 and game.score == 280, "third skill fills backpack")
 	shop.buy_skill(1)
-	check(shop.backpack.size() == 3 and game.score == 320, "full backpack blocks purchase")
+	check(shop.backpack.size() == 3 and game.score == 280, "full backpack blocks purchase")
 	shop.close_all()
 
 	# 3.5) 技能区第三格路由：_buy_cell(2) -> 盲盒
@@ -109,7 +109,7 @@ func run() -> void:
 	shop._set_tab(1)
 	shop.box_result_override = 2 # coins +25
 	shop._buy_cell(2)
-	check(game.score == 125, "skill-tab third cell routes to mystery box")
+	check(game.score == 85, "skill-tab third cell routes to mystery box")
 	shop.close_all()
 
 	# 4) 盲盒五种奖励（覆写随机）
@@ -119,7 +119,7 @@ func run() -> void:
 	shop.try_open_shop()
 	shop.box_result_override = 2 # coins
 	shop.buy_box()
-	check(game.score == 125, "box coins +25")
+	check(game.score == 85, "box coins +25")
 	check(shop.box_stock, "box stays available after purchase (fixed catalog)")
 
 	game.score = 300
@@ -153,7 +153,7 @@ func run() -> void:
 	shop.box_stock = true
 	shop.box_result_override = 1 # skill，但背包已满
 	shop.buy_box()
-	check(shop.backpack.size() == 3 and game.score == 100, "full backpack wastes box skill but still deducts")
+	check(shop.backpack.size() == 3 and game.score == 60, "full backpack wastes box skill but still deducts")
 	shop.close_all()
 
 	# 4.5) 悬停气泡文案（与需求逐字一致）+ 自动换行
@@ -166,7 +166,7 @@ func run() -> void:
 	shop._set_tab(1)
 	check(shop._cell_tip(0) == "全场小猪移速降至40%，持续2.5秒。技能可重复释放，刷新持续时间。", "tip: hourglass")
 	check(shop._cell_tip(1) == "4秒内击杀小猪得分×2，金币不翻倍。技能持续时间内可叠加击杀收益。", "tip: abacus")
-	check(shop._cell_tip(2) == "消耗200金币抽取随机奖励，可能获得锤子、技能、金币、伤害加成或分数倍率。", "tip: mystery box")
+	check(shop._cell_tip(2) == "消耗240金币抽取随机奖励，可能获得锤子、技能、金币、伤害加成或分数倍率。", "tip: mystery box")
 	check(shop._wrap_text("一二三四五六七八九十一二三四五六", 14, 100).size() >= 2, "tooltip text wraps by width")
 	# 3D 模型管线：7 个内置低模经单视口烘焙成各自独立的 ImageTexture
 	var model_keys := ["hammer:iron", "hammer:dual", "hammer:gravity", "hammer:magnet", "skill:hourglass", "skill:abacus", "box:box"]
